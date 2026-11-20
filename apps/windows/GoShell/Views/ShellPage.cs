@@ -209,7 +209,7 @@ internal sealed class ShellPage : Grid
     private UIElement AccountFooter()
     {
         var avatar = Ui.Avatar(M.ProfileName, M.AccountEmail, 30);
-        var failed = M.Sync is SyncKind.Failed or SyncKind.NeedsLogin;
+        var failed = M.Sync is SyncKind.Failed or SyncKind.NeedsLogin or SyncKind.NeedsPassword;
         var status = Ui.Text(M.SyncStatusText, 11, fg: failed ? Theme.Brush(Theme.Orange) : Theme.Text2);
         var text = Ui.Col(1, Ui.Text(M.ProfileName ?? M.AccountEmail ?? "Tanpa akun", 12, FontWeights.Medium), status);
         var menu = Ui.IconBtn(G.More, "Akun", () => { });
@@ -217,6 +217,7 @@ internal sealed class ShellPage : Grid
         void Item(string t, Action a) { var i = new MenuFlyoutItem { Text = t }; i.Click += (_, _) => a(); f.Items.Add(i); }
         if (M.AccountEmail == null) Item("Hubungkan Google Drive…", () => _ = ConnectGoogle());
         else if (M.Sync == SyncKind.NeedsLogin) Item("Masuk ulang Google…", () => _ = ConnectGoogle());
+        else if (M.Sync == SyncKind.NeedsPassword) Item("Masukkan master password baru…", () => M.Navigate(Section.Account));
         else { Item("Sinkronkan sekarang", M.SyncNow); f.Items.Add(new MenuFlyoutSeparator()); Item("Putuskan akun Google", M.DisconnectGoogle); }
         f.Items.Add(new MenuFlyoutSeparator());
         Item("Lihat profil", () => M.Navigate(Section.Account));
@@ -414,6 +415,7 @@ internal sealed class ShellPage : Grid
             Section.Snippets => new SnippetsPage(),
             Section.KnownHosts => new KnownHostsPage(),
             Section.Logs => new LogsPage(),
+            Section.Audit => new AuditPage(),
             Section.About => new AboutPage(),
             _ => new AccountPage(),
         };

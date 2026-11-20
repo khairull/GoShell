@@ -130,6 +130,40 @@ internal sealed class DatabasePage : PageBase
         var pass = new PasswordBox { PlaceholderText = "Password", Password = c.Password ?? "", PasswordRevealMode = PasswordRevealMode.Peek };
         var db = Ui.Field(c.Engine == DbEngine.Redis ? "Nomor database (0–15)" : "Database (kosong = semua)", c.Database);
         var tls = new ToggleSwitch { IsOn = c.Tls, OnContent = "TLS / SSL", OffContent = "TLS / SSL" };
+        // Opsi TLS (docs/RANCANGAN.md §8.3): validasi sertifikat default aktif, CA internal opsional
+        var verify = new ToggleSwitch { IsOn = c.TlsVerify, OnContent = "Validasi sertifikat server", OffContent = "Validasi sertifikat server" };
+        var ca = new TextBox
+        {
+            PlaceholderText = "CA tambahan (opsional) — tempel sertifikat PEM\n-----BEGIN CERTIFICATE-----", Text = c.TlsCaPem ?? "",
+            AcceptsReturn = true, TextWrapping = TextWrapping.NoWrap, Height = 96, FontFamily = new Microsoft.UI.Xaml.Media.FontFamily("Cascadia Mono, Consolas"), FontSize = 11,
+        };
+        var pickCa = Ui.Secondary("Muat dari file…", G.Document, async () =>
+        {
+            var picker = new Windows.Storage.Pickers.FileOpenPicker();
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, App.Window!.Hwnd);
+            foreach (var ext in new[] { ".pem", ".crt", ".cer" }) picker.FileTypeFilter.Add(ext);
+            var f = await picker.PickSingleFileAsync();
+            if (f != null) ca.Text = await File.ReadAllTextAsync(f.Path);
+        });
+        var insecure = new InfoBar
+        {
+            IsOpen = true, IsClosable = false, Severity = InfoBarSeverity.Warning, Title = "Sertifikat tidak divalidasi",
+            Message = "Koneksi tetap terenkripsi, tetapi tidak terlindung dari serangan man-in-the-middle. Gunakan hanya untuk server internal dengan sertifikat self-signed, atau lebih baik isi CA di bawah.",
+        };
+        var plain = new InfoBar
+        {
+            IsOpen = true, IsClosable = false, Severity = InfoBarSeverity.Informational,
+            Message = "Tanpa TLS, password dan data dikirim tanpa enkripsi. Aktifkan TLS atau gunakan tunnel SSH untuk server di jaringan yang tidak tepercaya.",
+        };
+        var tlsBox = Ui.Col(8, verify, insecure, ca, pickCa);
+        void UpdateTls()
+        {
+            tlsBox.Visibility = tls.IsOn ? Visibility.Visible : Visibility.Collapsed;
+            insecure.Visibility = tls.IsOn && !verify.IsOn ? Visibility.Visible : Visibility.Collapsed;
+        }
+        tls.Toggled += (_, _) => UpdateTls();
+        verify.Toggled += (_, _) => UpdateTls();
+        UpdateTls();
         var tunnel = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch };
         tunnel.Items.Add(new ComboBoxItem { Content = "Tanpa tunnel — koneksi langsung", Tag = "" });
         foreach (var h in M.Hosts) tunnel.Items.Add(new ComboBoxItem { Content = $"Lewat {h.Title()}", Tag = h.Id });
@@ -146,6 +180,7 @@ internal sealed class DatabasePage : PageBase
             Label = label.Text.Trim(), FilePath = file.Text.Trim(), Host = host.Text.Trim(),
             Port = (ushort)(double.IsNaN(port.Value) ? 0 : port.Value), Username = user.Text.Trim(),
             Password = pass.Password.Length == 0 ? null : pass.Password, Database = db.Text.Trim(), Tls = tls.IsOn,
+            TlsVerify = verify.IsOn, TlsCaPem = string.IsNullOrWhiteSpace(ca.Text) ? null : ca.Text.Trim(),
             SshHostId = (tunnel.SelectedItem as ComboBoxItem)?.Tag is string s && s.Length > 0 ? s : null,
         };
 
@@ -177,8 +212,14 @@ internal sealed class DatabasePage : PageBase
             col.Children.Add(Ui.Columns("*,Auto", 8, host, port));
             if (c.Engine != DbEngine.Redis || true) col.Children.Add(Ui.Columns("*,*", 8, user, pass));
             col.Children.Add(db);
-            col.Children.Add(tls);
+            col.Children.Add(Ui.Card(Ui.Col(6, Ui.Text("Keamanan koneksi", 12, FontWeights.SemiBold), tls, tlsBox), 12, 10));
             col.Children.Add(Ui.Card(Ui.Col(6, Ui.Text("Tunnel SSH", 12, FontWeights.SemiBold), tunnel, tunnelNote), 12, 10));
+            // Info "tanpa TLS" hanya relevan untuk koneksi langsung
+            void UpdatePlain() => plain.Visibility = !tls.IsOn && string.IsNullOrEmpty((tunnel.SelectedItem as ComboBoxItem)?.Tag as string) ? Visibility.Visible : Visibility.Collapsed;
+            tls.Toggled += (_, _) => UpdatePlain();
+            tunnel.SelectionChanged += (_, _) => UpdatePlain();
+            UpdatePlain();
+            col.Children.Add(plain);
         }
         col.Children.Add(result);
         col.Children.Add(Ui.Row(8, test, testing));

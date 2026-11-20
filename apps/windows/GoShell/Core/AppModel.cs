@@ -12,34 +12,34 @@ namespace GoShell;
 
 internal enum Phase { Welcome, CreatePassword, Restore, Locked, Main }
 
-internal enum Section { Hosts, Keychain, Forwarding, Sftp, Database, Snippets, KnownHosts, Logs, About, Account }
+internal enum Section { Hosts, Keychain, Forwarding, Sftp, Database, Snippets, KnownHosts, Logs, Audit, About, Account }
 
-internal enum SyncKind { Off, Idle, Syncing, Synced, Failed, NeedsLogin }
+internal enum SyncKind { Off, Idle, Syncing, Synced, Failed, NeedsLogin, NeedsPassword }
 
 internal static class SectionInfo
 {
-    public static readonly Section[] Main = [Section.Hosts, Section.Keychain, Section.Forwarding, Section.Sftp, Section.Database, Section.Snippets, Section.KnownHosts, Section.Logs];
+    public static readonly Section[] Main = [Section.Hosts, Section.Keychain, Section.Forwarding, Section.Sftp, Section.Database, Section.Snippets, Section.KnownHosts, Section.Logs, Section.Audit];
     public static readonly Section[] Community = [Section.About];
 
     public static string Title(this Section s) => s switch
     {
         Section.Hosts => "Hosts", Section.Keychain => "Keychain", Section.Forwarding => "Port Forwarding", Section.Sftp => "SFTP",
         Section.Database => "Database", Section.Snippets => "Snippets", Section.KnownHosts => "Known Hosts", Section.Logs => "Logs",
-        Section.About => "Tentang", _ => "Akun",
+        Section.Audit => "Audit", Section.About => "Tentang", _ => "Akun",
     };
 
     public static string Glyph(this Section s) => s switch
     {
         Section.Hosts => G.Server, Section.Keychain => G.Key, Section.Forwarding => G.Forward, Section.Sftp => G.Folder,
         Section.Database => G.Database, Section.Snippets => G.Code, Section.KnownHosts => G.Fingerprint, Section.Logs => G.History,
-        Section.About => G.Info, _ => G.Person,
+        Section.Audit => G.Shield, Section.About => G.Info, _ => G.Person,
     };
 
     public static string Tint(this Section s) => s switch
     {
         Section.Hosts => "#3B82F6", Section.Keychain => "#F59E0B", Section.Forwarding => "#10B981", Section.Sftp => "#06B6D4",
         Section.Database => "#F97316", Section.Snippets => "#8B5CF6", Section.KnownHosts => "#EC4899", Section.Logs => "#64748B",
-        Section.About => "#6366F1", _ => "#14B8A6",
+        Section.Audit => "#0EA5E9", Section.About => "#6366F1", _ => "#14B8A6",
     };
 }
 
@@ -526,9 +526,80 @@ internal sealed class AppModel
             Sync = SyncKind.Synced; LastSynced = DateTimeOffset.Now; SyncError = null;
         }
         catch (NotSignedInException) { Sync = SyncKind.NeedsLogin; }
+        catch (CoreException.KeyMismatch)
+        {
+            // Master password diganti di perangkat lain: minta password baru lalu AdoptRemote
+            Sync = SyncKind.NeedsPassword;
+            SyncError = "Master password vault diganti di perangkat lain. Masukkan master password yang baru untuk melanjutkan sync.";
+            Audit("sync.pull", AccountEmail ?? "", "salinan Drive memakai master password lain", false);
+        }
         catch (Exception e) { Sync = SyncKind.Failed; SyncError = Errors.Text(e); }
         Raise("sync");
     }
+
+    // MARK: Master password
+
+    /// <summary>
+    /// Ganti master password. Bila sync aktif: tarik & gabungkan salinan Drive dulu (supaya perubahan dari
+    /// perangkat lain tidak hilang), ganti password, lalu unggah vault baru. Kunci Windows Hello ikut diperbarui.
+    /// </summary>
+    public async Task ChangePassword(string oldPassword, string newPassword)
+    {
+        if (_vault == null) throw new InvalidOperationException("Vault terkunci");
+        try { await ChangePasswordCore(_vault, oldPassword, newPassword); }
+        catch
+        {
+            if (Sync == SyncKind.Syncing) { Sync = SyncKind.Idle; Raise("sync"); }
+            throw;
+        }
+    }
+
+    private async Task ChangePasswordCore(Vault vault, string oldPassword, string newPassword)
+    {
+        _syncCts?.Cancel();
+        DriveClient.RemoteFile? remote = null;
+        var syncing = AccountEmail != null && GoogleTokens.HasRefreshToken;
+        if (syncing)
+        {
+            Sync = SyncKind.Syncing; Raise("sync");
+            remote = await DriveClient.Find();
+            if (remote != null)
+            {
+                var outcome = vault.MergeRemote(await DriveClient.Download(remote)); // KeyMismatch → dilempar ke pemanggil
+                if (outcome.LocalChanged) { Reload(); Raise("data"); }
+            }
+        }
+        await Task.Run(() => vault.ChangePassword(oldPassword, newPassword));
+        if (HelloUnlock.HasStoredKey) HelloUnlock.Store(vault.ExportKey());
+        if (syncing)
+        {
+            await DriveClient.Upload(vault.EncryptedBlob(), remote);
+            Audit("sync.push", AccountEmail ?? "", "vault dengan master password baru");
+            Sync = SyncKind.Synced; LastSynced = DateTimeOffset.Now; SyncError = null; Raise("sync");
+        }
+    }
+
+    /// <summary>Lanjutkan sync setelah master password diganti di perangkat lain.</summary>
+    public async Task AdoptRemotePassword(string newPassword)
+    {
+        if (_vault == null) throw new InvalidOperationException("Vault terkunci");
+        var vault = _vault;
+        var remote = await DriveClient.Find() ?? throw new Exception("Salinan vault di Google Drive tidak ditemukan");
+        var blob = await DriveClient.Download(remote);
+        var outcome = await Task.Run(() => vault.AdoptRemote(blob, newPassword));
+        if (HelloUnlock.HasStoredKey) HelloUnlock.Store(vault.ExportKey());
+        Reload(); Raise("data");
+        if (outcome.RemoteOutdated) await DriveClient.Upload(vault.EncryptedBlob(), remote);
+        Sync = SyncKind.Synced; LastSynced = DateTimeOffset.Now; SyncError = null; Raise("sync");
+    }
+
+    // MARK: Audit
+
+    public AuditReport? AuditEntries(DateTimeOffset from, DateTimeOffset to)
+        => _vault?.AuditEntries(from.ToUnixTimeMilliseconds(), to.ToUnixTimeMilliseconds());
+
+    public uint ExportAudit(string path, DateTimeOffset from, DateTimeOffset to)
+        => _vault?.AuditExportCsv(path, from.ToUnixTimeMilliseconds(), to.ToUnixTimeMilliseconds()) ?? 0;
 
     public string SyncStatusText => Sync switch
     {
@@ -537,6 +608,7 @@ internal sealed class AppModel
         SyncKind.Syncing => "Menyinkronkan…",
         SyncKind.Synced => LastSynced is { } d && DateTimeOffset.Now - d < TimeSpan.FromMinutes(1) ? "Tersinkron" : $"Sinkron {Ui.Relative(LastSynced ?? DateTimeOffset.Now)}",
         SyncKind.Failed => "Sync gagal — klik untuk ulang",
+        SyncKind.NeedsPassword => "Perlu master password baru",
         _ => "Masuk ulang Google",
     };
 

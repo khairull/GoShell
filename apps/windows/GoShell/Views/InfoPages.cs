@@ -32,7 +32,7 @@ internal sealed class KnownHostsPage : PageBase
         var entries = KnownHostsFile.Read();
         if (entries.Count == 0)
         {
-            _list.Children.Add(Ui.EmptyState(G.Fingerprint, "Belum ada known host", "Fingerprint server otomatis tercatat di sini saat pertama kali kamu connect."));
+            _list.Children.Add(Ui.EmptyState(G.Fingerprint, "Belum ada known host", "Fingerprint server tercatat di sini setelah kamu memverifikasi dan mempercayainya saat connect pertama kali."));
             return;
         }
         var q = _query.ToLowerInvariant();
@@ -45,7 +45,7 @@ internal sealed class KnownHostsPage : PageBase
                 Ui.Text(e.Fingerprint, 11, fg: Theme.Text2, mono: true).With(t => { t.IsTextSelectionEnabled = true; t.TextTrimming = TextTrimming.CharacterEllipsis; }));
             var del = Ui.IconBtn(G.Delete, "Hapus dari known hosts", async () =>
             {
-                if (!await Ui.Confirm("Hapus fingerprint ini?", "Saat connect berikutnya, fingerprint server akan dicatat ulang. Hapus hanya jika kamu yakin server memang berganti kunci.")) return;
+                if (!await Ui.Confirm("Hapus fingerprint ini?", "Saat connect berikutnya kamu akan diminta memverifikasi fingerprint server lagi. Hapus hanya jika kamu yakin server memang berganti kunci.")) return;
                 try { KnownHostsFile.Remove(e.Line); M.Flash("Fingerprint dihapus"); } catch (Exception ex) { M.Flash(ex.Message); }
                 Render();
             }, Theme.Brush("#E5484D"));
@@ -177,12 +177,13 @@ internal sealed class AccountPage : PageBase
         }
         else
         {
-            var st = Ui.Row(8, Ui.Icon(M.Sync is SyncKind.Failed or SyncKind.NeedsLogin ? G.Warning : G.Cloud, 14,
-                M.Sync is SyncKind.Failed or SyncKind.NeedsLogin ? Theme.Brush(Theme.Orange) : Theme.AccentBrush), Ui.Text(M.SyncStatusText, 13));
+            var warn = M.Sync is SyncKind.Failed or SyncKind.NeedsLogin or SyncKind.NeedsPassword;
+            var st = Ui.Row(8, Ui.Icon(warn ? G.Warning : G.Cloud, 14, warn ? Theme.Brush(Theme.Orange) : Theme.AccentBrush), Ui.Text(M.SyncStatusText, 13));
             syncCol.Children.Add(st);
             if (M.SyncError is { } err) syncCol.Children.Add(Ui.Text(err, 12, fg: Theme.Brush(Theme.Orange), wrap: true));
             var row = Ui.Row(8);
             if (M.Sync == SyncKind.NeedsLogin) row.Children.Add(Ui.Primary("Masuk ulang Google", G.Globe, () => _ = Connect()));
+            else if (M.Sync == SyncKind.NeedsPassword) row.Children.Add(Ui.Primary("Masukkan master password baru", G.Key, () => _ = AdoptRemote()));
             else row.Children.Add(Ui.Secondary("Sinkronkan sekarang", G.Sync, M.SyncNow));
             row.Children.Add(Ui.Secondary("Putuskan akun Google", null, M.DisconnectGoogle, Theme.Brush("#E5484D")));
             syncCol.Children.Add(row);
@@ -195,8 +196,26 @@ internal sealed class AccountPage : PageBase
         hello.Toggled += (_, _) => { if (hello.IsOn != HelloUnlock.HasStoredKey) M.EnableHello(hello.IsOn); };
         var helloRow = Ui.Columns("Auto,*,Auto", 12, Ui.Icon(G.Hello, 18, Theme.AccentBrush),
             Ui.Col(1, Ui.Text("Buka dengan Windows Hello", 13, FontWeights.Medium), Ui.Secondary("Kunci vault disimpan di Credential Manager PC ini", 11.5)), hello);
-        var lockBtn = Ui.Secondary("Kunci vault sekarang  (Ctrl+Shift+L)", G.Lock, M.Lock).With(b => b.HorizontalAlignment = HorizontalAlignment.Left);
-        _body.Children.Add(Ui.Card(Ui.Col(12, Ui.Text("Keamanan", 15, FontWeights.SemiBold), helloRow, lockBtn), 18, 14));
+        var pwRow = Ui.Columns("Auto,*,Auto", 12, Ui.Icon(G.Key, 18, Theme.AccentBrush),
+            Ui.Col(1, Ui.Text("Master password", 13, FontWeights.Medium), Ui.Secondary("Ganti password & salt vault. Perangkat lain akan diminta password baru saat sync.", 11.5, true)),
+            Ui.Secondary("Ganti…", null, () => _ = ChangePassword()));
+        var history = new ToggleSwitch { IsOn = CommandHistory.Enabled, OnContent = "", OffContent = "", MinWidth = 0 };
+        history.Toggled += (_, _) => { Settings.Set(Settings.History, history.IsOn); M.Audit("settings.history", "", history.IsOn ? "riwayat perintah aktif" : "riwayat perintah nonaktif"); };
+        var historyRow = Ui.Columns("Auto,*,Auto", 12, Ui.Icon(G.History, 18, Theme.AccentBrush),
+            Ui.Col(1, Ui.Text("Simpan riwayat perintah terminal", 13, FontWeights.Medium),
+                Ui.Secondary($"Untuk autocomplete, hanya di PC ini. Perintah berisi password/token tidak pernah disimpan. Tersimpan: {CommandHistory.Count} perintah.", 11.5, true)),
+            history);
+        var clearHistory = Ui.Secondary("Hapus riwayat perintah", G.Delete, async () =>
+        {
+            if (!await Ui.Confirm("Hapus riwayat perintah?", "Riwayat autocomplete di PC ini dihapus. Tidak bisa dibatalkan.", "Hapus")) return;
+            CommandHistory.Clear();
+            M.Audit("settings.history", "", "riwayat perintah dihapus");
+            M.Flash("Riwayat perintah dihapus");
+            Render();
+        });
+        var lockBtn = Ui.Secondary("Kunci vault sekarang  (Ctrl+Shift+L)", G.Lock, M.Lock);
+        var buttons = Ui.Row(8, lockBtn, clearHistory);
+        _body.Children.Add(Ui.Card(Ui.Col(12, Ui.Text("Keamanan", 15, FontWeights.SemiBold), helloRow, Ui.Divider(), pwRow, Ui.Divider(), historyRow, buttons), 18, 14));
 
         // Keluar
         var outCol = Ui.Col(10, Ui.Text("Keluar", 15, FontWeights.SemiBold),
@@ -210,6 +229,70 @@ internal sealed class AccountPage : PageBase
                 }, Theme.Brush("#E5484D"))));
         _body.Children.Add(Ui.Card(outCol, 18, 14));
         Ui.StaggerIn(_body, 0);
+    }
+
+    private static PasswordBox Pw(string placeholder) => new() { PlaceholderText = placeholder, PasswordRevealMode = PasswordRevealMode.Peek, Width = 360 };
+
+    private async Task ChangePassword()
+    {
+        var oldPw = Pw("Master password sekarang");
+        var newPw = Pw("Master password baru (min. 10 karakter)");
+        var confirm = Pw("Ulangi master password baru");
+        var error = new InfoBar { IsOpen = false, IsClosable = false, Severity = InfoBarSeverity.Error };
+        var busy = new ProgressRing { Width = 16, Height = 16, IsActive = false };
+        var note = Ui.Secondary(M.AccountEmail != null
+            ? "Salinan di Google Drive digabung dulu, lalu diganti dengan vault ber-password baru. Perangkat lain akan diminta password baru."
+            : "Vault di PC ini dienkripsi ulang dengan password dan salt baru.", 12, true).With(t => t.MaxWidth = 360);
+        var d = Ui.Dialog("Ganti master password", Ui.Col(10, note, oldPw, newPw, confirm, error, busy), "Ganti password");
+        d.PrimaryButtonClick += async (s, args) =>
+        {
+            var deferral = args.GetDeferral();
+            try
+            {
+                error.IsOpen = false;
+                if (newPw.Password != confirm.Password) throw new Exception("Konfirmasi password baru tidak sama");
+                if (newPw.Password.Length < 10) throw new Exception("Master password baru minimal 10 karakter");
+                if (newPw.Password == oldPw.Password) throw new Exception("Password baru harus berbeda dari yang lama");
+                busy.IsActive = true; s.IsPrimaryButtonEnabled = false;
+                await M.ChangePassword(oldPw.Password, newPw.Password);
+                M.Flash("Master password diganti");
+            }
+            catch (Exception e)
+            {
+                args.Cancel = true;
+                error.Message = Errors.Text(e); error.IsOpen = true;
+            }
+            finally { busy.IsActive = false; s.IsPrimaryButtonEnabled = true; deferral.Complete(); }
+        };
+        await d.ShowAsync();
+        Render();
+    }
+
+    private async Task AdoptRemote()
+    {
+        var pw = Pw("Master password baru");
+        var error = new InfoBar { IsOpen = false, IsClosable = false, Severity = InfoBarSeverity.Error };
+        var busy = new ProgressRing { Width = 16, Height = 16, IsActive = false };
+        var note = Ui.Secondary("Master password vault diganti di perangkat lain. Masukkan password baru itu; data di PC ini digabung dan vault lokal ikut memakai password baru.", 12, true).With(t => t.MaxWidth = 360);
+        var d = Ui.Dialog("Master password baru", Ui.Col(10, note, pw, error, busy), "Lanjutkan sync");
+        d.PrimaryButtonClick += async (s, args) =>
+        {
+            var deferral = args.GetDeferral();
+            try
+            {
+                error.IsOpen = false; busy.IsActive = true; s.IsPrimaryButtonEnabled = false;
+                await M.AdoptRemotePassword(pw.Password);
+                M.Flash("Vault mengikuti master password baru");
+            }
+            catch (Exception e)
+            {
+                args.Cancel = true;
+                error.Message = e is CoreException.WrongPassword ? "Master password salah" : Errors.Text(e); error.IsOpen = true;
+            }
+            finally { busy.IsActive = false; s.IsPrimaryButtonEnabled = true; deferral.Complete(); }
+        };
+        await d.ShowAsync();
+        Render();
     }
 
     private static async Task EnableHelloToggle(ToggleSwitch t) => t.IsEnabled = await HelloUnlock.IsAvailable() || HelloUnlock.HasStoredKey;
