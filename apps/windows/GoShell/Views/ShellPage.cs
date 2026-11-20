@@ -326,6 +326,8 @@ internal sealed class ShellPage : Grid
         };
         if (s.State == TerminalSession.Status.Connecting && !s.IsLocal) Ui.Pulse(dot);
         UIElement mark = s.IsLocal ? Ui.Icon(G.Terminal, 11, active ? Theme.Text : Theme.Text2) : dot;
+        // Penanda rekam sesi (merah) agar selalu terlihat bahwa output sedang disimpan ke file
+        if (s.Recording) mark = Ui.Row(4, mark, new Border { Width = 7, Height = 7, CornerRadius = new CornerRadius(4), Background = Theme.Brush("#E5484D") }.With(b => ToolTipService.SetToolTip(b, $"Merekam ke {s.RecordingPath}")));
         var title = Ui.Text(s.Title, 12, FontWeights.Medium, active ? Theme.Text : Theme.Text2).With(t => t.MaxWidth = 150);
         var close = Ui.IconBtn(G.Close, "Tutup tab (Ctrl+Shift+W)", () => M.Close(s), size: 8);
         close.Padding = new Thickness(4);
@@ -336,6 +338,7 @@ internal sealed class ShellPage : Grid
         var menu = new MenuFlyout();
         void Item(string t, Action a) { var i = new MenuFlyoutItem { Text = t }; i.Click += (_, _) => a(); menu.Items.Add(i); }
         Item(s.IsLocal ? "Buka ulang" : "Sambung ulang", s.Reconnect);
+        Item(s.Recording ? "Hentikan rekam sesi" : "Rekam sesi ke file", () => { if (s.Recording) s.StopRecording(); else s.StartRecording(); });
         Item("Duplikat tab", () => { if (s.Local is { } l) M.OpenLocalTerminal(l); else M.Connect([s.Host.Id]); });
         if (!s.IsLocal) Item("Buka SFTP", () => _ = M.OpenSftp(s.Host));
         menu.Items.Add(new MenuFlyoutSeparator());

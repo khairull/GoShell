@@ -100,6 +100,9 @@ internal static class Settings
     public const string DbShowTree = "db.showTree";
     public const string LinuxMode = "terminal.linuxMode";                // keyboard & mouse ala PuTTY/Termius (default aktif)
     public const string ConfirmMultiline = "terminal.confirmMultiline";  // konfirmasi tempel multi-baris (default aktif)
+    public const string LogAll = "terminal.logAll";                      // rekam semua sesi otomatis (default mati)
+    public const string LogDir = "terminal.logDir";                      // folder log sesi (kosong = Dokumen\GoShell Logs)
+    public const string LogRaw = "terminal.logRaw";                      // simpan mentah dengan escape ANSI (default: teks bersih)
     public const string History = "terminal.history";       // simpan riwayat perintah (default aktif)
     public const string LocalShell = "terminal.localShell";   // shell bawaan tab terminal lokal        // daftar database & tabel di kiri
 }

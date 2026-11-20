@@ -205,7 +205,25 @@ internal sealed class AccountPage : PageBase
             Ui.Col(1, Ui.Text("Konfirmasi tempel beberapa baris", 13, FontWeights.Medium),
                 Ui.Secondary("Tampilkan pratinjau sebelum menempel teks multi-baris, karena setiap baris bisa langsung dijalankan.", 11.5, true)),
             Toggle(Settings.ConfirmMultiline));
-        _body.Children.Add(Ui.Card(Ui.Col(12, Ui.Text("Terminal", 15, FontWeights.SemiBold), puttyRow, Ui.Divider(), multiRow), 18, 14));
+        var logAll = new ToggleSwitch { IsOn = Settings.Bool(Settings.LogAll, false), OnContent = "", OffContent = "", MinWidth = 0 };
+        logAll.Toggled += (_, _) => { Settings.Set(Settings.LogAll, logAll.IsOn); M.Audit("settings.log", "", logAll.IsOn ? "rekam semua sesi: aktif" : "rekam semua sesi: mati"); };
+        var logRow = Ui.Columns("Auto,*,Auto", 12, Ui.Icon(G.Save, 18, Theme.AccentBrush),
+            Ui.Col(1, Ui.Text("Rekam semua sesi ke file", 13, FontWeights.Medium),
+                Ui.Secondary($"Folder: {SessionRecorder.Dir}. Rekaman berisi semua yang tampil di layar dan bisa memuat data sensitif — simpan di lokasi aman. Per sesi: klik kanan tab → Rekam sesi.", 11.5, true)),
+            logAll);
+        var logRaw = new CheckBox { Content = "Simpan mentah (dengan kode warna ANSI)", IsChecked = Settings.Bool(Settings.LogRaw, false), MinWidth = 0 };
+        logRaw.Checked += (_, _) => Settings.Set(Settings.LogRaw, true);
+        logRaw.Unchecked += (_, _) => Settings.Set(Settings.LogRaw, false);
+        var pickDir = Ui.Secondary("Ganti folder…", G.Folder, async () =>
+        {
+            var picker = new Windows.Storage.Pickers.FolderPicker();
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, App.Window!.Hwnd);
+            picker.FileTypeFilter.Add("*");
+            var f = await picker.PickSingleFolderAsync();
+            if (f != null) { Settings.Set(Settings.LogDir, f.Path); Render(); }
+        });
+        var openDir = Ui.Secondary("Buka folder", null, () => { System.IO.Directory.CreateDirectory(SessionRecorder.Dir); Ui.Open(SessionRecorder.Dir); });
+        _body.Children.Add(Ui.Card(Ui.Col(12, Ui.Text("Terminal", 15, FontWeights.SemiBold), puttyRow, Ui.Divider(), multiRow, Ui.Divider(), logRow, Ui.Row(10, logRaw, pickDir, openDir)), 18, 14));
 
         // Keamanan
         var hello = new ToggleSwitch { IsOn = HelloUnlock.HasStoredKey, OnContent = "", OffContent = "", MinWidth = 0, IsEnabled = false };

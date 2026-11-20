@@ -70,6 +70,8 @@ Diperbarui: 2026-11-21. Legenda: ✅ selesai & teruji · 🟡 terkompilasi, **be
 | Mode terminal Linux (PuTTY/Termius), bawaan aktif | ✅ diuji: blok = salin, klik kanan = tempel, Ctrl+C tidak menyalin (diteruskan ke shell), Ctrl+Shift+C menyalin; klik tengah = tempel, Shift + klik kanan = menu |
 | Konfirmasi tempel multi-baris (pratinjau, tombol bawaan Batal) | ✅ diuji |
 | Mode gaya Windows Terminal (toggle Akun → Terminal) | 🟡 terkompilasi |
+| Rekam sesi ke file (per sesi lewat menu tab/terminal, atau semua sesi otomatis; teks bersih atau mentah; penanda merah di tab; tercatat di audit) | ✅ rekam otomatis diuji (teks bersih benar); 🟡 rekam manual via menu & mode mentah belum diklik |
+| Split pane, multi-exec, SFTP ikut folder, X11, Telnet/serial, Zmodem | ⬜ tahap 3–8 |
 
 ## Langkah berikutnya
 

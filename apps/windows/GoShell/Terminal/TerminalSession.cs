@@ -38,6 +38,11 @@ internal sealed class TerminalSession
     private PtyProcess? _pty;
     private SshCommand? _cmd;
     private string? _logId;
+    private SessionRecorder? _recorder;
+
+    /// <summary>Sedang merekam output ke file.</summary>
+    public bool Recording => _recorder != null;
+    public string? RecordingPath => _recorder?.FilePath;
     private bool _ready, _gotData, _terminated;
     private int _cols = 100, _rows = 30;
     private readonly StringBuilder _pending = new();
@@ -186,6 +191,11 @@ internal sealed class TerminalSession
         clear.Click += (_, _) => Send("\u000C");
         f.Items.Add(copy); f.Items.Add(paste); f.Items.Add(all);
         f.Items.Add(new MenuFlyoutSeparator()); f.Items.Add(clear);
+        var rec = new MenuFlyoutItem { Text = Recording ? "Hentikan rekam sesi" : "Rekam sesi ke file…", Icon = new FontIcon { Glyph = Recording ? G.Stop : G.Save } };
+        rec.Click += (_, _) => { if (Recording) StopRecording(); else StartRecording(); };
+        var folder = new MenuFlyoutItem { Text = "Buka folder log" };
+        folder.Click += (_, _) => { System.IO.Directory.CreateDirectory(SessionRecorder.Dir); Ui.Open(SessionRecorder.Dir); };
+        f.Items.Add(new MenuFlyoutSeparator()); f.Items.Add(rec); f.Items.Add(folder);
         if (State == Status.Disconnected)
         {
             var re = new MenuFlyoutItem { Text = "Sambung ulang", Icon = new FontIcon { Glyph = G.Refresh } };
@@ -193,6 +203,39 @@ internal sealed class TerminalSession
             f.Items.Add(re);
         }
         f.ShowAt(View, new FlyoutShowOptions { Position = new Windows.Foundation.Point(x, y) });
+    }
+
+    // MARK: Rekam sesi
+
+    private string RecordTarget => IsLocal ? Local!.Name : $"{Host.Username}@{Host.Hostname}:{Host.Port}";
+
+    public void StartRecording()
+    {
+        if (_recorder != null) return;
+        try
+        {
+            _recorder = SessionRecorder.Start(Title, RecordTarget);
+            _model.Audit("session.log.start", RecordTarget, _recorder.FilePath);
+            _model.Flash($"Merekam sesi ke {System.IO.Path.GetFileName(_recorder.FilePath)}");
+        }
+        catch (Exception e)
+        {
+            _recorder = null;
+            _model.Flash($"Gagal mulai rekam: {e.Message}");
+        }
+        Changed?.Invoke();
+        _model.SessionStatusChanged();
+    }
+
+    public void StopRecording()
+    {
+        if (_recorder is not { } r) return;
+        _recorder = null;
+        r.Dispose();
+        _model.Audit("session.log.stop", RecordTarget, r.FilePath);
+        _model.Flash($"Rekaman disimpan: {System.IO.Path.GetFileName(r.FilePath)}");
+        Changed?.Invoke();
+        _model.SessionStatusChanged();
     }
 
     public void ApplyTheme(string? id) { ThemeId = id; PushTheme(); Changed?.Invoke(); }
@@ -257,6 +300,7 @@ internal sealed class TerminalSession
         ExitCode = null;
         Changed?.Invoke();
         _logId = _model.LogStart(Host);
+        if (Settings.Bool(Settings.LogAll, false) && _recorder == null) StartRecording();
         try
         {
             var pty = PtyProcess.Start(_cmd.CommandLine, _cmd.Env, _cols, _rows);
@@ -273,6 +317,7 @@ internal sealed class TerminalSession
 
     private void OnOutput(string s)
     {
+        _recorder?.Write(s);
         lock (_pending)
         {
             _pending.Append(s);
@@ -313,6 +358,7 @@ internal sealed class TerminalSession
     private void Ended(int code)
     {
         Flush();
+        StopRecording();
         _cmd?.Cleanup();
         _model.LogEnd(_logId, code);
         _logId = null;
@@ -345,6 +391,7 @@ internal sealed class TerminalSession
     {
         if (_terminated) return;
         _terminated = true;
+        StopRecording();
         Kill();
         try { View.Close(); } catch { }
     }
