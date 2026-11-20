@@ -56,6 +56,7 @@ dipercaya di terminal juga dikenali SFTP/DB dan sebaliknya.
 | `%LOCALAPPDATA%\GoShell\settings.json` | Preferensi UI (tema, layout, autocomplete, retensi audit) | Tidak (tidak ada rahasia) | Tidak | Tidak |
 | `%LOCALAPPDATA%\GoShell\command-history.json` | Riwayat perintah untuk autocomplete (sudah difilter, §8.5) | Tidak | Tidak | Tidak |
 | `%LOCALAPPDATA%\GoShell\audit\audit-YYYY-MM.log` | Audit log per bulan | **Ya** (per baris, berantai) | Tidak | Tidak |
+| `%LOCALAPPDATA%\GoShell\pending-audit.jsonl` | Antrean kejadian dari proses askpass (host, fingerprint, keputusan — tanpa rahasia), dipindah ke audit log saat app memakai vault | Tidak (sementara) | Tidak | Tidak |
 | `%LOCALAPPDATA%\GoShell\session-keys\<uuid>` | Private key sementara untuk `ssh.exe -i` | Tidak, tetapi ACL hanya user ini; dihapus saat sesi selesai & saat app start | Tidak | Ya |
 | `%LOCALAPPDATA%\GoShell\WebView2\` | Profil WebView2 terminal | — | Tidak | Tidak |
 | `%LOCALAPPDATA%\GoShell\error.log` | Crash log (tanpa rahasia) | Tidak | Tidak | Tidak |

@@ -1,0 +1,11 @@
+# Server SSH uji untuk GoShell (target & jump host). Hanya untuk tes lokal.
+FROM alpine:3.20
+RUN apk add --no-cache openssh openssh-sftp-server bash \
+ && ssh-keygen -A \
+ && adduser -D -s /bin/bash uji \
+ && echo 'uji:UjiPassword123' | chpasswd \
+ && mkdir -p /home/uji/.ssh && chown -R uji:uji /home/uji/.ssh && chmod 700 /home/uji/.ssh \
+ && sed -i -E 's/^#?PasswordAuthentication .*/PasswordAuthentication yes/; s/^#?AllowTcpForwarding .*/AllowTcpForwarding yes/; s/^#?GatewayPorts .*/GatewayPorts no/' /etc/ssh/sshd_config \
+ && grep -q '^AllowTcpForwarding yes' /etc/ssh/sshd_config || echo 'AllowTcpForwarding yes' >> /etc/ssh/sshd_config
+# Host key dibuat ulang saat container start agar target & jump host punya kunci berbeda
+CMD ["/bin/sh", "-c", "rm -f /etc/ssh/ssh_host_* && ssh-keygen -A >/dev/null && exec /usr/sbin/sshd -D -e"]

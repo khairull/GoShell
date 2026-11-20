@@ -81,7 +81,11 @@ internal static class Askpass
     {
         // Konfirmasi host baru dari OpenSSH: "Are you sure you want to continue connecting (yes/no/[fingerprint])?"
         if (prompt.Contains("continue connecting", StringComparison.OrdinalIgnoreCase))
-            return HostKeys.ConfirmOpenSsh(prompt) ? "yes" : "no";
+        {
+            var trusted = HostKeys.ConfirmOpenSsh(prompt);
+            PendingAudit.HostKeyDecision(prompt, trusted);
+            return trusted ? "yes" : "no";
+        }
 
         var secret = Environment.GetEnvironmentVariable("GOSHELL_SECRET");
         if (string.IsNullOrEmpty(secret)) return null;

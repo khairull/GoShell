@@ -51,3 +51,7 @@ futures-util = "0.3"
 lto = true
 opt-level = 3
 strip = true
+
+[dev-dependencies]
+# Contoh uji_sshd (Ctrl+C)
+tokio = { version = "1", features = ["signal"] }

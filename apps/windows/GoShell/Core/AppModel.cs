@@ -596,7 +596,11 @@ internal sealed class AppModel
     // MARK: Audit
 
     public AuditReport? AuditEntries(DateTimeOffset from, DateTimeOffset to)
-        => _vault?.AuditEntries(from.ToUnixTimeMilliseconds(), to.ToUnixTimeMilliseconds());
+    {
+        if (_vault == null) return null;
+        PendingAudit.Drain((k, t, d, o) => { try { _vault.Audit(k, t, d, o); } catch { } });
+        return _vault.AuditEntries(from.ToUnixTimeMilliseconds(), to.ToUnixTimeMilliseconds());
+    }
 
     public uint ExportAudit(string path, DateTimeOffset from, DateTimeOffset to)
         => _vault?.AuditExportCsv(path, from.ToUnixTimeMilliseconds(), to.ToUnixTimeMilliseconds()) ?? 0;
@@ -761,7 +765,9 @@ internal sealed class AppModel
     /// <summary>Catat kejadian sisi app ke audit log (tidak pernah melempar exception).</summary>
     public void Audit(string kind, string target, string detail = "", bool ok = true)
     {
-        try { _vault?.Audit(kind, target, detail, ok); } catch { }
+        if (_vault == null) return;
+        PendingAudit.Drain((k, t, d, o) => { try { _vault.Audit(k, t, d, o); } catch { } });
+        try { _vault.Audit(kind, target, detail, ok); } catch { }
     }
 
     public string? LogStart(Host h)
@@ -773,7 +779,8 @@ internal sealed class AppModel
     public void LogEnd(string? id, int? code)
     {
         if (id == null || _vault == null) return;
-        Audit("ssh.session.end", id, $"exit code {code?.ToString() ?? "-"}", code is null or 0);
+        var log = Logs.FirstOrDefault(l => l.Id == id);
+        Audit("ssh.session.end", log?.Address ?? id, $"{log?.HostLabel} · exit code {code?.ToString() ?? "-"}".TrimStart(' ', '·'), code is null or 0);
         try { _vault.FinishLog(id, code); } catch { }
         Reload();
         Raise("logs");
