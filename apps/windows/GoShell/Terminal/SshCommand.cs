@@ -39,8 +39,8 @@ internal sealed class SshCommand
     /// <param name="noTty">true untuk proses tanpa terminal (port forwarding): semua prompt lewat askpass/dialog.</param>
     public SshCommand(Host host, SshKey? key, Host? jump, IEnumerable<string>? extra = null, bool noTty = false)
     {
-        GoShellCoreMethods.ValidateHost(host);
-        if (jump != null) GoShellCoreMethods.ValidateHost(jump);
+        GoshellCoreMethods.ValidateHost(host);
+        if (jump != null) GoshellCoreMethods.ValidateHost(jump);
         if (extra != null) Args.AddRange(extra);
         Args.AddRange(["-p", host.Port.ToString(), "-o", "ServerAliveInterval=30",
             // Host baru harus dikonfirmasi pengguna; fingerprint berubah selalu ditolak OpenSSH.

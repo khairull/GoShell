@@ -58,7 +58,7 @@ internal static class HostKeys
         catch (CoreException.UnknownHostKey u)
         {
             if (!ConfirmNew(u.host, u.port, u.algorithm, u.fingerprint, via)) throw;
-            GoShellCoreMethods.KnownHostsTrust(u.host, u.port, u.pubkey);
+            GoshellCoreMethods.KnownHostsTrust(u.host, u.port, u.pubkey);
             return await connect();
         }
         catch (CoreException.HostKeyChanged c)

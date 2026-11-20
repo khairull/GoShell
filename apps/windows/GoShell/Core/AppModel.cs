@@ -126,7 +126,7 @@ internal sealed class AppModel
     public AppModel()
     {
         _dq = DispatcherQueue.GetForCurrentThread();
-        Phase = GoShellCoreMethods.VaultExists(Config.VaultPath) ? Phase.Locked : Phase.Welcome;
+        Phase = GoshellCoreMethods.VaultExists(Config.VaultPath) ? Phase.Locked : Phase.Welcome;
         Sftp = new SftpModel(this);
         Tunnels.Changed += () => Raise("tunnels");
         IsDark = ComputeDark();

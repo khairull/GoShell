@@ -1,10 +1,12 @@
 # Status Implementasi — GoShell v0.1.0
 
-Diperbarui: 2026-11-21. Legenda: ✅ selesai & teruji · 🟡 kode ada, **belum dikompilasi/diuji** · ⬜ belum dikerjakan
+Diperbarui: 2026-11-21. Legenda: ✅ selesai & teruji · 🟡 terkompilasi, **belum diuji end-to-end** · ⬜ belum dikerjakan
 
-> Lingkungan pengembangan saat ini belum memiliki .NET 9 SDK, sehingga perubahan di `apps/windows`
-> belum pernah dikompilasi. Core Rust sudah dikompilasi dan diuji (`cargo test`: 23 tes unit lulus;
-> tes integrasi DB/SFTP butuh Docker via `scripts/test-*.sh` dan belum dijalankan).
+> Build: core Rust lulus `cargo test` (23 tes unit; tes integrasi DB/SFTP via Docker belum dijalankan).
+> App Windows **terkompilasi** (x64, .NET 9.0.321, 0 error) dan installer x64 berhasil dibuat.
+> Uji manual 2026-11-21: app terbuka, vault dibuat lewat onboarding, audit log terbentuk;
+> askpass diuji 6 kasus (host tujuan & key sesi dijawab; jump host, OTP, key lain ditolak).
+> Legenda 🟡 di bawah kini berarti **terkompilasi, belum diuji end-to-end** dengan server SSH sungguhan.
 
 ## Rebrand & fondasi
 
@@ -26,7 +28,7 @@ Diperbarui: 2026-11-21. Legenda: ✅ selesai & teruji · 🟡 kode ada, **belum 
 | 4 | Argument injection hostname | ✅ `validate_host`, dipanggil saat simpan | 🟡 validasi + `--` di `SshCommand` |
 | 5 | Injeksi `ProxyCommand` | ✅ validasi host proxy | 🟡 parameter via environment |
 | 6 | Error known_hosts ≠ diterima | ✅ | — |
-| 7 | Password ke jump host / OTP | ✅ keyboard-interactive | 🟡 askpass terarah (`Askpass` di `Program.cs`) |
+| 7 | Password ke jump host / OTP | ✅ keyboard-interactive | ✅ askpass terarah (diuji 6 kasus) |
 | 8 | OAuth macOS `state` | N/A | — |
 | 9 | Checksum rilis & updater | — | 🟡 `SHA256SUMS.txt` di CI, verifikasi di updater; Actions di-pin SHA ✅ |
 | 10 | Rahasia di riwayat perintah | — | 🟡 filter C# & JS (regex teruji di .NET dan Node) |
@@ -38,15 +40,14 @@ Diperbarui: 2026-11-21. Legenda: ✅ selesai & teruji · 🟡 kode ada, **belum 
 | Verifikasi fingerprint host | ✅ `UnknownHostKey`, `known_hosts_trust`, `key_fingerprint` | 🟡 dialog (MessageBox) untuk SFTP/DB/info server & askpass OpenSSH |
 | Ganti master password | ✅ `change_password`, `adopt_remote` | ⬜ halaman pengaturan + alur `KeyMismatch` saat sync + perbarui kunci Windows Hello |
 | Opsi TLS per koneksi DB | ✅ `tls_verify`, `tls_ca_pem` | ⬜ toggle + kolom CA + peringatan |
-| Audit log & ekspor CSV | ✅ `enable_audit`, `audit`, `audit_entries`, `audit_export_csv` | 🟡 aktif saat unlock + event sesi/sync/update; ⬜ halaman Audit |
+| Audit log & ekspor CSV | ✅ `enable_audit`, `audit`, `audit_entries`, `audit_export_csv` | ✅ aktif saat unlock (terverifikasi), 🟡 + event sesi/sync/update; ⬜ halaman Audit |
 | Pengaturan riwayat perintah | — | 🟡 kunci `terminal.history`; ⬜ toggle di UI |
 
 ## Langkah berikutnya
 
-1. Pasang .NET 9 SDK + VS Build Tools (C++ & Clang) + Inno Setup → jalankan `scripts\build-core-windows.ps1`
-   lalu build app; perbaiki error kompilasi (terutama nama properti binding UniFFI untuk varian error baru:
-   `host`, `port`, `algorithm`, `fingerprint`, `pubkey`, `prompt`, `name`, `reason`).
-2. UI: halaman Audit, ganti master password (+ `adopt_remote` saat `KeyMismatch`), opsi TLS di editor DB,
+1. UI: halaman Audit, ganti master password (+ `adopt_remote` saat `KeyMismatch`), opsi TLS di editor DB,
    toggle riwayat perintah.
-3. Jalankan `scripts/test-sftp.sh` dan `scripts/test-db.sh` (Docker) untuk uji integrasi TLS & host key.
-4. Uji manual: terminal dengan/ tanpa password tersimpan, jump host, proxy, port forwarding (dialog askpass).
+2. Uji end-to-end dengan server SSH (Docker): dialog fingerprint untuk terminal, SFTP, tunnel DB; jump host; proxy;
+   port forwarding. Jalankan `scripts/test-sftp.sh` dan `scripts/test-db.sh`.
+3. Build ARM64 (`-Arch ARM64`) dan uji di perangkat ARM bila tersedia.
+4. Siapkan OAuth Client ID Google milik GoShell bila sync dibutuhkan.

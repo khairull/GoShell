@@ -27,7 +27,7 @@ public static class Program
                 Environment.GetEnvironmentVariable("GOSHELL_PROXY_USER"), Environment.GetEnvironmentVariable("GOSHELL_PROXY_PASS"));
             try
             {
-                GoShellCoreMethods.ProxyStdio(proxy, args[1], ushort.TryParse(args[2], out var tp) ? tp : (ushort)22);
+                GoshellCoreMethods.ProxyStdio(proxy, args[1], ushort.TryParse(args[2], out var tp) ? tp : (ushort)22);
                 return 0;
             }
             catch (Exception e)

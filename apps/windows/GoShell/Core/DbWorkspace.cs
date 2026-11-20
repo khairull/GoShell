@@ -75,7 +75,7 @@ internal static class DbExt
     };
 
     public static DbConnection Blank(DbPreset p) => new("", "", p.Engine, p.Engine == DbEngine.Sqlite ? "" : "127.0.0.1", p.Port,
-        DefaultUser(p.Engine), null, "", "", p.Tls, null, p.Color, 0, false);
+        DefaultUser(p.Engine), null, "", "", p.Tls, true, null, null, p.Color, 0, false);
 
     public static string Title(this DbConnection c) =>
         !string.IsNullOrEmpty(c.Label) ? c.Label : c.Engine == DbEngine.Sqlite ? Path.GetFileName(c.FilePath) : c.Host;
