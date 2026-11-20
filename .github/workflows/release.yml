@@ -1,0 +1,91 @@
+name: Release
+
+# Push tag versi (mis. `git tag v0.1.0 && git push --tags`) untuk build installer Windows
+# (x64 + ARM64), membuat SHA256SUMS.txt, dan draft GitHub Release.
+# Semua action di-pin ke commit SHA (tag hanya sebagai komentar) — lihat docs/RANCANGAN.md §10.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          targets: aarch64-pc-windows-msvc,x86_64-pc-windows-msvc
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: core -> target
+
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
+        with:
+          dotnet-version: 9.0.x
+
+      - name: Tes core
+        working-directory: core
+        run: cargo test --lib
+
+      - name: Build goshell-core (DLL ARM64 + x64 + binding C#)
+        shell: pwsh
+        run: ./scripts/build-core-windows.ps1
+
+      - name: Pasang Inno Setup
+        shell: pwsh
+        run: if (-not (Get-ChildItem "${env:ProgramFiles(x86)}\Inno Setup *\ISCC.exe" -ErrorAction SilentlyContinue)) { choco install innosetup -y --no-progress }
+
+      - name: Build app & installer .exe
+        shell: pwsh
+        env:
+          # Opsional: secret repo berisi OAuth Client ID Google milik GoShell (kosong = sync nonaktif)
+          GOSHELL_GOOGLE_CLIENT_ID: ${{ secrets.GOSHELL_GOOGLE_CLIENT_ID }}
+        run: ./scripts/build-windows-installer.ps1 -Version $env:GITHUB_REF_NAME.TrimStart('v')
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: windows
+          path: dist/*-Setup.exe
+
+  release:
+    needs: [windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Salinan nama tetap + SHA256SUMS
+        run: |
+          cd dist
+          cp *-Windows-x64-Setup.exe GoShell-Windows-x64-Setup.exe
+          cp *-Windows-arm64-Setup.exe GoShell-Windows-arm64-Setup.exe
+          sha256sum *-Setup.exe > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
+        with:
+          draft: true
+          name: GoShell ${{ github.ref_name }}
+          files: |
+            dist/*-Setup.exe
+            dist/SHA256SUMS.txt
+          body: |
+            Installer Windows 10/11: `-Windows-x64-Setup.exe` untuk PC biasa, `-Windows-arm64-Setup.exe` untuk PC ARM.
+
+            **Verifikasi sebelum memasang** (PowerShell):
+            ```powershell
+            Get-FileHash .\GoShell-Windows-x64-Setup.exe -Algorithm SHA256
+            ```
+            Bandingkan hasilnya dengan baris yang sama di `SHA256SUMS.txt`.

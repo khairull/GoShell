@@ -1,0 +1,746 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use zeroize::Zeroizing;
+
+use crate::audit::{self, AuditReport};
+use crate::crypto::{self, Header, Key};
+use crate::keys;
+use crate::model::{DbConnection, Host, PortForward, Record, SessionLog, Snippet, SshKey, SyncOutcome, VaultData, now_ms};
+use crate::CoreError;
+
+/// Panjang minimal master password.
+pub const MIN_PASSWORD_CHARS: usize = 10;
+
+/// Kunci vault + header (parameter KDF & salt). Kunci di-zeroize saat dilepas.
+struct Secrets {
+    key: Key,
+    header: Header,
+}
+
+/// Vault terbuka (sudah di-unlock). Semua perubahan langsung ditulis ke disk terenkripsi.
+#[derive(uniffi::Object)]
+pub struct Vault {
+    path: PathBuf,
+    secrets: Mutex<Secrets>,
+    data: Mutex<VaultData>,
+    audit_dir: Mutex<Option<PathBuf>>,
+}
+
+impl Drop for Vault {
+    fn drop(&mut self) {
+        if self.audit_dir.lock().map(|d| d.is_some()).unwrap_or(false) {
+            audit::uninstall();
+        }
+    }
+}
+
+#[uniffi::export]
+pub fn vault_exists(path: String) -> bool {
+    Path::new(&path).exists()
+}
+
+fn check_new_password(password: &str) -> Result<(), CoreError> {
+    if password.chars().count() < MIN_PASSWORD_CHARS {
+        return Err(CoreError::WeakPassword);
+    }
+    Ok(())
+}
+
+#[uniffi::export]
+impl Vault {
+    /// Buat vault baru dengan master password.
+    #[uniffi::constructor]
+    pub fn create(path: String, password: String) -> Result<Arc<Self>, CoreError> {
+        if Path::new(&path).exists() {
+            return Err(CoreError::AlreadyExists);
+        }
+        check_new_password(&password)?;
+        let header = Header::new_random();
+        let key = crypto::derive_key(&password, &header)?;
+        let vault = Self::new(path.into(), key, header, VaultData::default());
+        vault.persist(&vault.data.lock().unwrap())?;
+        Ok(Arc::new(vault))
+    }
+
+    /// Buka vault dengan master password.
+    #[uniffi::constructor]
+    pub fn unlock(path: String, password: String) -> Result<Arc<Self>, CoreError> {
+        let blob = fs::read(&path)?;
+        let header = crypto::read_header(&blob)?;
+        let key = crypto::derive_key(&password, &header)?;
+        Self::open_with(path.into(), key, header, &blob)
+    }
+
+    /// Buka vault dengan kunci mentah (disimpan di Credential Manager, dibuka dengan Windows Hello).
+    #[uniffi::constructor]
+    pub fn unlock_with_key(path: String, key: Vec<u8>) -> Result<Arc<Self>, CoreError> {
+        let key = Zeroizing::new(key);
+        let arr: [u8; 32] = key.as_slice().try_into().map_err(|_| CoreError::WrongPassword)?;
+        let blob = fs::read(&path)?;
+        let header = crypto::read_header(&blob)?;
+        Self::open_with(path.into(), Zeroizing::new(arr), header, &blob)
+    }
+
+    /// Kunci mentah untuk disimpan di Credential Manager (Windows Hello). Jangan ditulis ke file biasa.
+    pub fn export_key(&self) -> Vec<u8> {
+        self.secrets.lock().unwrap().key.to_vec()
+    }
+
+    /// Ganti master password: verifikasi password lama, buat salt & kunci baru, simpan ulang.
+    /// Setelah ini app harus memperbarui kunci Windows Hello dan mengunggah vault ke Drive.
+    pub fn change_password(&self, old_password: String, new_password: String) -> Result<(), CoreError> {
+        check_new_password(&new_password)?;
+        let data = self.data.lock().unwrap();
+        let mut sec = self.secrets.lock().unwrap();
+        let old_key = crypto::derive_key(&old_password, &sec.header)?;
+        if !crypto::ct_eq(old_key.as_ref(), sec.key.as_ref()) {
+            audit::record("vault.password_changed", "", "password lama salah", false);
+            return Err(CoreError::WrongPassword);
+        }
+        let header = Header::new_random();
+        let key = crypto::derive_key(&new_password, &header)?;
+        let old = std::mem::replace(&mut *sec, Secrets { key, header });
+        drop(sec);
+        if let Err(e) = self.persist(&data) {
+            *self.secrets.lock().unwrap() = old; // gagal menulis: tetap pakai kunci lama
+            return Err(e);
+        }
+        audit::record("vault.password_changed", "", "", true);
+        Ok(())
+    }
+
+    /// Semua host aktif, urut berdasarkan label.
+    pub fn hosts(&self) -> Vec<Host> {
+        let mut list: Vec<Host> =
+            self.data.lock().unwrap().hosts.iter().filter(|h| !h.deleted).cloned().collect();
+        list.sort_by_key(|h| h.label.to_lowercase());
+        list
+    }
+
+    /// Tambah host (jika `id` kosong) atau perbarui host yang ada.
+    pub fn upsert_host(&self, mut host: Host) -> Result<Host, CoreError> {
+        crate::validate::validate_host(host.clone())?;
+        let mut data = self.data.lock().unwrap();
+        host.updated_at = now_ms();
+        host.deleted = false;
+        if host.id.is_empty() {
+            host.id = uuid::Uuid::new_v4().to_string();
+            data.hosts.push(host.clone());
+        } else {
+            let slot = data.hosts.iter_mut().find(|h| h.id == host.id).ok_or(CoreError::NotFound)?;
+            *slot = host.clone();
+        }
+        self.persist(&data)?;
+        Ok(host)
+    }
+
+    /// Hapus host (tombstone, agar penghapusan ikut tersinkron).
+    pub fn delete_host(&self, id: String) -> Result<(), CoreError> {
+        let mut data = self.data.lock().unwrap();
+        let h = data.hosts.iter_mut().find(|h| h.id == id).ok_or(CoreError::NotFound)?;
+        h.deleted = true;
+        h.updated_at = now_ms();
+        let what = format!("{} ({}@{})", h.label, h.username, h.hostname);
+        self.persist(&data)?;
+        audit::record("host.delete", &what, "", true);
+        Ok(())
+    }
+
+    // ---- Keychain ----
+
+    /// Semua SSH key aktif, urut berdasarkan label.
+    pub fn keys(&self) -> Vec<SshKey> {
+        let mut list: Vec<SshKey> =
+            self.data.lock().unwrap().keys.iter().filter(|k| !k.deleted).cloned().collect();
+        list.sort_by_key(|k| k.label.to_lowercase());
+        list
+    }
+
+    /// Generate key Ed25519 baru dan simpan ke vault.
+    pub fn generate_key(&self, label: String) -> Result<SshKey, CoreError> {
+        let key = keys::generate_ed25519(&label)?;
+        let key = self.push_key(key)?;
+        audit::record("key.generate", &key.label, &key.fingerprint, true);
+        Ok(key)
+    }
+
+    /// Import private key OpenSSH (isi file, mis. dari `~/.ssh/id_ed25519`).
+    pub fn import_key(&self, label: String, private_key: String, passphrase: Option<String>) -> Result<SshKey, CoreError> {
+        let key = keys::import(&label, &private_key, passphrase)?;
+        let key = self.push_key(key)?;
+        audit::record("key.import", &key.label, &key.fingerprint, true);
+        Ok(key)
+    }
+
+    pub fn rename_key(&self, id: String, label: String) -> Result<(), CoreError> {
+        let mut data = self.data.lock().unwrap();
+        let k = data.keys.iter_mut().find(|k| k.id == id).ok_or(CoreError::NotFound)?;
+        k.label = label;
+        k.updated_at = now_ms();
+        self.persist(&data)
+    }
+
+    /// Hapus key (tombstone). Host yang memakai key ini dikembalikan ke auth password.
+    pub fn delete_key(&self, id: String) -> Result<(), CoreError> {
+        let mut data = self.data.lock().unwrap();
+        let now = now_ms();
+        let k = data.keys.iter_mut().find(|k| k.id == id).ok_or(CoreError::NotFound)?;
+        k.deleted = true;
+        k.updated_at = now;
+        let what = (k.label.clone(), k.fingerprint.clone());
+        for h in data.hosts.iter_mut().filter(|h| h.key_id.as_deref() == Some(id.as_str())) {
+            h.key_id = None;
+            h.updated_at = now;
+        }
+        self.persist(&data)?;
+        audit::record("key.delete", &what.0, &what.1, true);
+        Ok(())
+    }
+
+    // ---- Sync ----
+
+    /// Isi file vault terenkripsi apa adanya — ini yang di-upload ke Google Drive.
+    pub fn encrypted_blob(&self) -> Result<Vec<u8>, CoreError> {
+        Ok(fs::read(&self.path)?)
+    }
+
+    /// Gabungkan salinan vault dari Google Drive ke vault lokal.
+    ///
+    /// Per record: versi dengan `updated_at` terbaru menang, termasuk tombstone penghapusan.
+    /// Salinan Drive harus dibuat dengan master password yang sama (header sama); jika tidak,
+    /// `KeyMismatch` → app meminta master password baru lalu memanggil `adopt_remote`.
+    pub fn merge_remote(&self, blob: Vec<u8>) -> Result<SyncOutcome, CoreError> {
+        let header = crypto::read_header(&blob)?;
+        let plain = {
+            let sec = self.secrets.lock().unwrap();
+            if header != sec.header {
+                return Err(CoreError::KeyMismatch);
+            }
+            crypto::open(&sec.key, &blob).map_err(|_| CoreError::KeyMismatch)?
+        };
+        let remote: VaultData = serde_json::from_slice(&Zeroizing::new(plain))?;
+        self.merge_data(remote)
+    }
+
+    /// Master password diganti di perangkat lain: buka salinan Drive dengan password barunya,
+    /// gabungkan data lokal, lalu pakai kunci & salt dari salinan Drive untuk vault lokal.
+    pub fn adopt_remote(&self, blob: Vec<u8>, password: String) -> Result<SyncOutcome, CoreError> {
+        let header = crypto::read_header(&blob)?;
+        let key = crypto::derive_key(&password, &header)?;
+        let plain = Zeroizing::new(crypto::open(&key, &blob)?);
+        let remote: VaultData = serde_json::from_slice(&plain)?;
+        *self.secrets.lock().unwrap() = Secrets { key, header };
+        let mut out = self.merge_data(remote)?;
+        // Selalu tulis ulang: file lokal masih memakai kunci lama
+        self.persist(&self.data.lock().unwrap())?;
+        out.local_changed = true;
+        audit::record("vault.adopt_remote", "", "kunci vault diganti mengikuti salinan Drive", true);
+        Ok(out)
+    }
+
+    pub fn account_email(&self) -> Option<String> {
+        self.data.lock().unwrap().account_email.clone()
+    }
+
+    pub fn set_account_email(&self, email: Option<String>) -> Result<(), CoreError> {
+        let mut data = self.data.lock().unwrap();
+        data.account_email = email;
+        self.persist(&data)
+    }
+}
+
+/// Audit log (docs/RANCANGAN.md §8.4).
+#[uniffi::export]
+impl Vault {
+    /// Aktifkan audit log di `dir` (mis. `%LOCALAPPDATA%\GoShell\audit`). File lebih tua dari
+    /// `retention_months` bulan dihapus (0 = simpan selamanya).
+    pub fn enable_audit(&self, dir: String, retention_months: u32) -> Result<(), CoreError> {
+        let key = self.audit_key()?;
+        audit::install(PathBuf::from(&dir), *key, retention_months)?;
+        *self.audit_dir.lock().unwrap() = Some(dir.into());
+        audit::record("vault.unlock", &audit::device_name(), "", true);
+        Ok(())
+    }
+
+    /// Catat kejadian dari sisi app (sesi terminal, port forwarding, sync, dsb.).
+    pub fn audit(&self, kind: String, target: String, detail: String, ok: bool) {
+        audit::record(&kind, &target, &detail, ok);
+    }
+
+    /// Entri audit dalam rentang waktu (epoch ms), beserta hasil verifikasi rantai.
+    pub fn audit_entries(&self, from_ms: i64, to_ms: i64) -> Result<AuditReport, CoreError> {
+        let dir = self.audit_dir.lock().unwrap().clone().ok_or(CoreError::Invalid { msg: "audit log belum diaktifkan".into() })?;
+        audit::read(&dir, &*self.audit_key()?, from_ms, to_ms)
+    }
+
+    /// Ekspor audit log ke CSV. Mengembalikan jumlah entri yang diekspor.
+    pub fn audit_export_csv(&self, path: String, from_ms: i64, to_ms: i64) -> Result<u32, CoreError> {
+        let report = self.audit_entries(from_ms, to_ms)?;
+        let n = audit::write_csv(&report, Path::new(&path))?;
+        audit::record("audit.export", &path, &format!("{n} entri, integritas {}", if report.verified { "OK" } else { "BERMASALAH" }), true);
+        Ok(n)
+    }
+}
+
+/// Snippet, port forwarding, dan log sesi.
+#[uniffi::export]
+impl Vault {
+    pub fn snippets(&self) -> Vec<Snippet> {
+        let mut v = active(&self.data.lock().unwrap().snippets);
+        v.sort_by_key(|s| s.label.to_lowercase());
+        v
+    }
+
+    pub fn upsert_snippet(&self, snippet: Snippet) -> Result<Snippet, CoreError> {
+        self.mutate(|d| upsert(&mut d.snippets, snippet))
+    }
+
+    pub fn delete_snippet(&self, id: String) -> Result<(), CoreError> {
+        self.mutate(|d| remove(&mut d.snippets, &id))
+    }
+
+    pub fn forwards(&self) -> Vec<PortForward> {
+        let mut v = active(&self.data.lock().unwrap().forwards);
+        v.sort_by_key(|f| f.label.to_lowercase());
+        v
+    }
+
+    pub fn upsert_forward(&self, forward: PortForward) -> Result<PortForward, CoreError> {
+        self.mutate(|d| upsert(&mut d.forwards, forward))
+    }
+
+    pub fn delete_forward(&self, id: String) -> Result<(), CoreError> {
+        self.mutate(|d| remove(&mut d.forwards, &id))
+    }
+
+    /// Riwayat sesi, terbaru di atas (maksimal 500 entri disimpan).
+    pub fn logs(&self) -> Vec<SessionLog> {
+        let mut v = active(&self.data.lock().unwrap().logs);
+        v.sort_by_key(|l| std::cmp::Reverse(l.started_at));
+        v
+    }
+
+    /// Catat sesi baru dimulai. Kembalikan id log untuk ditutup nanti.
+    pub fn start_log(&self, host_id: String, host_label: String, address: String) -> Result<String, CoreError> {
+        let log = SessionLog {
+            id: String::new(), host_id, host_label, address,
+            started_at: now_ms(), ended_at: None, exit_code: None, updated_at: 0, deleted: false,
+        };
+        self.mutate(|d| {
+            let saved = upsert(&mut d.logs, log)?;
+            // Batasi ukuran: buang log tertua (tombstone) jika lebih dari 500
+            let mut alive: Vec<(i64, String)> =
+                d.logs.iter().filter(|l| !l.deleted).map(|l| (l.started_at, l.id.clone())).collect();
+            if alive.len() > 500 {
+                alive.sort();
+                for (_, id) in alive.iter().take(alive.len() - 500) {
+                    remove(&mut d.logs, id)?;
+                }
+            }
+            Ok(saved.id)
+        })
+    }
+
+    pub fn finish_log(&self, id: String, exit_code: Option<i32>) -> Result<(), CoreError> {
+        self.mutate(|d| {
+            let l = d.logs.iter_mut().find(|l| l.id == id).ok_or(CoreError::NotFound)?;
+            l.ended_at = Some(now_ms());
+            l.exit_code = exit_code;
+            l.touch(false);
+            Ok(())
+        })
+    }
+
+    pub fn databases(&self) -> Vec<DbConnection> {
+        let mut v = active(&self.data.lock().unwrap().databases);
+        v.sort_by_key(|d| d.label.to_lowercase());
+        v
+    }
+
+    pub fn upsert_database(&self, conn: DbConnection) -> Result<DbConnection, CoreError> {
+        self.mutate(|d| upsert(&mut d.databases, conn))
+    }
+
+    pub fn delete_database(&self, id: String) -> Result<(), CoreError> {
+        self.mutate(|d| remove(&mut d.databases, &id))
+    }
+
+    pub fn clear_logs(&self) -> Result<(), CoreError> {
+        self.mutate(|d| {
+            for l in d.logs.iter_mut().filter(|l| !l.deleted) {
+                l.touch(true);
+            }
+            Ok(())
+        })
+    }
+}
+
+fn active<T: Record>(list: &[T]) -> Vec<T>
+where
+    T: HasDeleted,
+{
+    list.iter().filter(|x| !x.is_deleted()).cloned().collect()
+}
+
+pub trait HasDeleted { fn is_deleted(&self) -> bool; }
+macro_rules! has_deleted { ($($t:ty),*) => {$( impl HasDeleted for $t { fn is_deleted(&self) -> bool { self.deleted } } )*}; }
+has_deleted!(Snippet, PortForward, SessionLog, DbConnection);
+
+/// Tambah (id kosong) atau ganti record.
+fn upsert<T: Record>(list: &mut Vec<T>, mut item: T) -> Result<T, CoreError> {
+    item.touch(false);
+    if item.id().is_empty() {
+        item.set_id(uuid::Uuid::new_v4().to_string());
+        list.push(item.clone());
+    } else {
+        let slot = list.iter_mut().find(|x| x.id() == item.id()).ok_or(CoreError::NotFound)?;
+        *slot = item.clone();
+    }
+    Ok(item)
+}
+
+fn remove<T: Record>(list: &mut [T], id: &str) -> Result<(), CoreError> {
+    list.iter_mut().find(|x| x.id() == id).ok_or(CoreError::NotFound)?.touch(true);
+    Ok(())
+}
+
+impl Vault {
+    /// Ubah data lalu langsung simpan terenkripsi.
+    fn mutate<R>(&self, f: impl FnOnce(&mut VaultData) -> Result<R, CoreError>) -> Result<R, CoreError> {
+        let mut data = self.data.lock().unwrap();
+        let out = f(&mut data)?;
+        self.persist(&data)?;
+        Ok(out)
+    }
+
+    fn push_key(&self, key: SshKey) -> Result<SshKey, CoreError> {
+        let mut data = self.data.lock().unwrap();
+        if data.keys.iter().any(|k| !k.deleted && k.fingerprint == key.fingerprint) {
+            return Err(CoreError::InvalidKey { msg: "key ini sudah ada di Keychain".into() });
+        }
+        data.keys.push(key.clone());
+        self.persist(&data)?;
+        Ok(key)
+    }
+
+    fn new(path: PathBuf, key: Key, header: Header, data: VaultData) -> Self {
+        Self { path, secrets: Mutex::new(Secrets { key, header }), data: Mutex::new(data), audit_dir: Mutex::new(None) }
+    }
+
+    fn open_with(path: PathBuf, key: Key, header: Header, blob: &[u8]) -> Result<Arc<Self>, CoreError> {
+        let plain = Zeroizing::new(crypto::open(&key, blob)?);
+        let data: VaultData = serde_json::from_slice(&plain)?;
+        Ok(Arc::new(Self::new(path, key, header, data)))
+    }
+
+    /// Kunci audit dari vault; dibuat & disimpan bila belum ada.
+    fn audit_key(&self) -> Result<Zeroizing<[u8; 32]>, CoreError> {
+        let mut data = self.data.lock().unwrap();
+        if let Some(k) = data.audit_key.as_deref().and_then(crypto::unhex).and_then(|v| <[u8; 32]>::try_from(v).ok()) {
+            return Ok(Zeroizing::new(k));
+        }
+        let k: [u8; 32] = crypto::random();
+        data.audit_key = Some(crypto::hex(&k));
+        self.persist(&data)?;
+        Ok(Zeroizing::new(k))
+    }
+
+    fn merge_data(&self, remote: VaultData) -> Result<SyncOutcome, CoreError> {
+        let mut data = self.data.lock().unwrap();
+        if data.audit_key.is_none() {
+            data.audit_key = remote.audit_key.clone();
+        }
+        let results = [
+            merge_records(&mut data.hosts, remote.hosts),
+            merge_records(&mut data.keys, remote.keys),
+            merge_records(&mut data.snippets, remote.snippets),
+            merge_records(&mut data.forwards, remote.forwards),
+            merge_records(&mut data.logs, remote.logs),
+            merge_records(&mut data.databases, remote.databases),
+        ];
+        let outcome = SyncOutcome {
+            local_changed: results.iter().any(|r| r.0),
+            remote_outdated: results.iter().any(|r| r.1),
+        };
+        if outcome.local_changed {
+            self.persist(&data)?;
+        }
+        Ok(outcome)
+    }
+
+    /// Tulis atomik: file sementara lalu rename.
+    fn persist(&self, data: &VaultData) -> Result<(), CoreError> {
+        if let Some(dir) = self.path.parent() {
+            fs::create_dir_all(dir)?;
+        }
+        let plain = Zeroizing::new(serde_json::to_vec(data)?);
+        let blob = {
+            let sec = self.secrets.lock().unwrap();
+            crypto::seal(&sec.key, &sec.header, &plain)
+        };
+        let tmp = self.path.with_extension("tmp");
+        fs::write(&tmp, blob)?;
+        fs::rename(&tmp, &self.path)?;
+        Ok(())
+    }
+}
+
+/// Gabungkan `remote` ke `local` (last-write-wins per id).
+/// Mengembalikan (lokal berubah, remote tertinggal).
+fn merge_records<T: Record>(local: &mut Vec<T>, remote: Vec<T>) -> (bool, bool) {
+    let remote_ts: std::collections::HashMap<String, i64> =
+        remote.iter().map(|r| (r.id().to_string(), r.ts())).collect();
+    let mut local_changed = false;
+    for r in remote {
+        match local.iter_mut().find(|l| l.id() == r.id()) {
+            Some(l) if r.ts() > l.ts() => {
+                *l = r;
+                local_changed = true;
+            }
+            Some(_) => {}
+            None => {
+                local.push(r);
+                local_changed = true;
+            }
+        }
+    }
+    // Remote tertinggal jika ada record lokal yang belum ada di remote atau lebih baru.
+    let remote_outdated = local
+        .iter()
+        .any(|l| remote_ts.get(l.id()).is_none_or(|&t| l.ts() > t));
+    (local_changed, remote_outdated)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::AuthMethod;
+
+    fn tmp_path(name: &str) -> String {
+        let p = std::env::temp_dir().join(format!("goshell-test-{name}-{}.goshell", uuid::Uuid::new_v4()));
+        p.to_string_lossy().into_owned()
+    }
+
+    fn sample() -> Host {
+        Host {
+            id: String::new(),
+            label: "prod".into(),
+            hostname: "10.0.0.1".into(),
+            group: None,
+            port: 22,
+            username: "root".into(),
+            auth: AuthMethod::Password,
+            password: Some("s3cret".into()),
+            key_id: None,
+            agent_forwarding: false,
+            startup_snippet: None,
+            jump_host_id: None,
+            proxy: None,
+            env: vec![],
+            charset: "UTF-8".into(),
+            terminal_theme: None,
+            tags: vec!["production".into()],
+            color: "#3fd0b4".into(),
+            updated_at: 0,
+            deleted: false,
+        }
+    }
+
+    #[test]
+    fn roundtrip_and_wrong_password() {
+        let path = tmp_path("rt");
+        let v = Vault::create(path.clone(), "rahasia123".into()).unwrap();
+        let saved = v.upsert_host(sample()).unwrap();
+        assert!(!saved.id.is_empty());
+
+        let v2 = Vault::unlock(path.clone(), "rahasia123".into()).unwrap();
+        assert_eq!(v2.hosts(), vec![saved.clone()]);
+
+        assert!(matches!(Vault::unlock(path.clone(), "salah-salah".into()), Err(CoreError::WrongPassword)));
+
+        let v3 = Vault::unlock_with_key(path.clone(), v2.export_key()).unwrap();
+        v3.delete_host(saved.id).unwrap();
+        assert!(Vault::unlock(path.clone(), "rahasia123".into()).unwrap().hosts().is_empty());
+        fs::remove_file(path).ok();
+    }
+
+    #[test]
+    fn keychain_generate_import_delete() {
+        let path = tmp_path("keys");
+        let v = Vault::create(path.clone(), "rahasia123".into()).unwrap();
+        let k = v.generate_key("laptop".into()).unwrap();
+        assert_eq!(k.key_type, "ssh-ed25519");
+        assert!(k.public_key.starts_with("ssh-ed25519 "));
+        assert!(k.fingerprint.starts_with("SHA256:"));
+
+        // import key yang sama → ditolak sebagai duplikat
+        assert!(v.import_key("dup".into(), k.private_key.clone(), None).is_err());
+        assert!(v.import_key("x".into(), "bukan key".into(), None).is_err());
+
+        let mut h = sample();
+        h.auth = AuthMethod::Key;
+        h.key_id = Some(k.id.clone());
+        let h = v.upsert_host(h).unwrap();
+        v.delete_key(k.id).unwrap();
+        let v2 = Vault::unlock(path.clone(), "rahasia123".into()).unwrap();
+        assert!(v2.keys().is_empty());
+        assert_eq!(v2.hosts().into_iter().find(|x| x.id == h.id).unwrap().key_id, None);
+        fs::remove_file(path).ok();
+    }
+
+    #[test]
+    fn sync_merge_last_write_wins() {
+        let a_path = tmp_path("sync-a");
+        let b_path = tmp_path("sync-b");
+        let a = Vault::create(a_path.clone(), "rahasia123".into()).unwrap();
+        let h1 = a.upsert_host(sample()).unwrap();
+
+        // Perangkat B memulihkan vault dari "Drive" (salinan file A)
+        fs::write(&b_path, a.encrypted_blob().unwrap()).unwrap();
+        let b = Vault::unlock(b_path.clone(), "rahasia123".into()).unwrap();
+        assert_eq!(b.merge_remote(a.encrypted_blob().unwrap()).unwrap(),
+                   SyncOutcome { local_changed: false, remote_outdated: false });
+
+        // B mengubah host & menambah host baru; A menambah host lain
+        std::thread::sleep(std::time::Duration::from_millis(3));
+        let mut edited = h1.clone();
+        edited.label = "prod-baru".into();
+        b.upsert_host(edited).unwrap();
+        let mut extra = sample();
+        extra.label = "dari-b".into();
+        b.upsert_host(extra).unwrap();
+        let mut other = sample();
+        other.label = "dari-a".into();
+        a.upsert_host(other).unwrap();
+
+        // A menerima perubahan B
+        let out = a.merge_remote(b.encrypted_blob().unwrap()).unwrap();
+        assert!(out.local_changed && out.remote_outdated);
+        let labels: Vec<String> = a.hosts().into_iter().map(|h| h.label).collect();
+        assert_eq!(labels, vec!["dari-a", "dari-b", "prod-baru"]);
+
+        // B menerima hasil gabungan A → identik, tidak perlu upload lagi
+        let out = b.merge_remote(a.encrypted_blob().unwrap()).unwrap();
+        assert_eq!(out, SyncOutcome { local_changed: true, remote_outdated: false });
+        assert_eq!(b.hosts(), a.hosts());
+
+        // Penghapusan ikut tersinkron
+        let gone = a.hosts()[0].id.clone();
+        a.delete_host(gone.clone()).unwrap();
+        b.merge_remote(a.encrypted_blob().unwrap()).unwrap();
+        assert!(b.hosts().iter().all(|h| h.id != gone));
+
+        // Vault dengan password lain ditolak
+        let c_path = tmp_path("sync-c");
+        let c = Vault::create(c_path.clone(), "passwordlain".into()).unwrap();
+        assert!(matches!(a.merge_remote(c.encrypted_blob().unwrap()), Err(CoreError::KeyMismatch)));
+        for p in [a_path, b_path, c_path] { fs::remove_file(p).ok(); }
+    }
+
+    #[test]
+    fn snippets_forwards_logs() {
+        use crate::model::ForwardKind;
+        let path = tmp_path("extras");
+        let v = Vault::create(path.clone(), "rahasia123".into()).unwrap();
+        let s = v.upsert_snippet(Snippet { id: String::new(), label: "disk".into(), command: "df -h".into(), updated_at: 0, deleted: false }).unwrap();
+        let f = v.upsert_forward(PortForward {
+            id: String::new(), label: "db".into(), host_id: "h".into(), kind: ForwardKind::Local,
+            bind_address: "127.0.0.1".into(), bind_port: 5433, dest_host: "localhost".into(), dest_port: 5432,
+            updated_at: 0, deleted: false,
+        }).unwrap();
+        let log = v.start_log("h".into(), "prod".into(), "root@x".into()).unwrap();
+        v.finish_log(log.clone(), Some(0)).unwrap();
+
+        let v2 = Vault::unlock(path.clone(), "rahasia123".into()).unwrap();
+        assert_eq!(v2.snippets(), vec![s.clone()]);
+        assert_eq!(v2.forwards(), vec![f]);
+        assert_eq!(v2.logs()[0].exit_code, Some(0));
+        v2.delete_snippet(s.id).unwrap();
+        v2.clear_logs().unwrap();
+        assert!(v2.snippets().is_empty() && v2.logs().is_empty());
+        fs::remove_file(path).ok();
+    }
+
+    #[test]
+    fn rejects_weak_password_and_existing() {
+        let path = tmp_path("weak");
+        assert!(matches!(Vault::create(path.clone(), "123".into()), Err(CoreError::WeakPassword)));
+        Vault::create(path.clone(), "cukupkuat1".into()).unwrap();
+        assert!(matches!(Vault::create(path.clone(), "cukupkuat1".into()), Err(CoreError::AlreadyExists)));
+        assert!(matches!(Vault::create(tmp_path("weak2"), "sembilan9".into()), Err(CoreError::WeakPassword)));
+        fs::remove_file(path).ok();
+    }
+
+    #[test]
+    fn change_password_and_adopt_remote() {
+        let a_path = tmp_path("pw-a");
+        let b_path = tmp_path("pw-b");
+        let a = Vault::create(a_path.clone(), "rahasia123".into()).unwrap();
+        a.upsert_host(sample()).unwrap();
+        fs::write(&b_path, a.encrypted_blob().unwrap()).unwrap();
+        let b = Vault::unlock(b_path.clone(), "rahasia123".into()).unwrap();
+
+        assert!(matches!(a.change_password("salah-salah".into(), "baru-sekali-123".into()), Err(CoreError::WrongPassword)));
+        assert!(matches!(a.change_password("rahasia123".into(), "pendek".into()), Err(CoreError::WeakPassword)));
+        a.change_password("rahasia123".into(), "baru-sekali-123".into()).unwrap();
+        assert!(matches!(Vault::unlock(a_path.clone(), "rahasia123".into()), Err(CoreError::WrongPassword)));
+        assert_eq!(Vault::unlock(a_path.clone(), "baru-sekali-123".into()).unwrap().hosts().len(), 1);
+
+        // Perangkat B: salinan Drive (A) memakai password baru → KeyMismatch → adopt_remote
+        let mut extra = sample();
+        extra.label = "dari-b".into();
+        b.upsert_host(extra).unwrap();
+        assert!(matches!(b.merge_remote(a.encrypted_blob().unwrap()), Err(CoreError::KeyMismatch)));
+        assert!(matches!(b.adopt_remote(a.encrypted_blob().unwrap(), "rahasia123".into()), Err(CoreError::WrongPassword)));
+        let out = b.adopt_remote(a.encrypted_blob().unwrap(), "baru-sekali-123".into()).unwrap();
+        assert!(out.remote_outdated, "host dari B belum ada di Drive");
+        let b2 = Vault::unlock(b_path.clone(), "baru-sekali-123".into()).unwrap();
+        assert_eq!(b2.hosts().len(), 2);
+        // Setelah adopt, sync biasa jalan lagi
+        assert!(a.merge_remote(b2.encrypted_blob().unwrap()).unwrap().local_changed);
+        for p in [a_path, b_path] { fs::remove_file(p).ok(); }
+    }
+
+    #[test]
+    fn rejects_dangerous_host() {
+        let path = tmp_path("val");
+        let v = Vault::create(path.clone(), "rahasia123".into()).unwrap();
+        let mut h = sample();
+        h.hostname = "-oProxyCommand=calc.exe".into();
+        assert!(matches!(v.upsert_host(h), Err(CoreError::Invalid { .. })));
+        let mut h = sample();
+        h.proxy = Some(crate::model::HostProxy {
+            kind: crate::model::ProxyKind::Socks5, host: "proxy;calc".into(), port: 1080, username: None, password: None,
+        });
+        assert!(v.upsert_host(h).is_err());
+        fs::remove_file(path).ok();
+    }
+
+    #[test]
+    fn audit_survives_password_change() {
+        let _g = crate::audit::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let path = tmp_path("audit");
+        let dir = std::env::temp_dir().join(format!("goshell-vault-audit-{}", uuid::Uuid::new_v4()));
+        let v = Vault::create(path.clone(), "rahasia123".into()).unwrap();
+        v.enable_audit(dir.to_string_lossy().into_owned(), 12).unwrap();
+        let k = v.generate_key("laptop".into()).unwrap();
+        v.audit("ssh.session.start".into(), "root@10.0.0.1:22".into(), "".into(), true);
+        v.change_password("rahasia123".into(), "baru-sekali-123".into()).unwrap();
+        drop(v);
+
+        let v = Vault::unlock(path.clone(), "baru-sekali-123".into()).unwrap();
+        v.enable_audit(dir.to_string_lossy().into_owned(), 12).unwrap();
+        let r = v.audit_entries(0, i64::MAX).unwrap();
+        assert!(r.verified, "{:?}", r.problems);
+        let kinds: Vec<&str> = r.entries.iter().map(|e| e.kind.as_str()).collect();
+        assert_eq!(kinds, ["vault.unlock", "key.generate", "ssh.session.start", "vault.password_changed", "vault.unlock"]);
+        assert_eq!(r.entries[1].detail, k.fingerprint);
+        let csv = dir.join("audit.csv");
+        assert_eq!(v.audit_export_csv(csv.to_string_lossy().into_owned(), 0, i64::MAX).unwrap(), 5);
+        drop(v);
+        fs::remove_file(path).ok();
+        fs::remove_dir_all(dir).ok();
+    }
+}

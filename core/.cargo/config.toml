@@ -1,0 +1,3 @@
+[env]
+# aws-lc-sys (dipakai russh) di Windows: pakai objek NASM prebuilt, tidak perlu memasang NASM
+AWS_LC_SYS_PREBUILT_NASM = "1"

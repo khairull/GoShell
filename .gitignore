@@ -1,0 +1,22 @@
+# OS
+.DS_Store
+Thumbs.db
+
+# Rust
+core/target/
+
+# Windows (dibuat dari scripts/build-core-windows.ps1)
+apps/windows/GoShell/Core/Generated/
+apps/windows/GoShell/Native/
+apps/windows/**/bin/
+apps/windows/**/obj/
+apps/windows/publish/
+dist/
+
+# macOS (ditunda; disiapkan untuk aplikasi SwiftUI nanti)
+apps/macos/build/
+apps/macos/*.xcodeproj/
+apps/macos/Frameworks/
+apps/macos/GoShell/Core/Generated/
+xcuserdata/
+DerivedData/

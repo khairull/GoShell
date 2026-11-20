@@ -1,0 +1,42 @@
+//! goshell-core — inti bersama GoShell untuk macOS (Swift) dan Windows (C#).
+//!
+//! Diekspor lewat UniFFI. Modul:
+//! - [`model`]  : struktur data (Host, AuthMethod, ...)
+//! - [`vault`]  : penyimpanan terenkripsi (Argon2id + XChaCha20-Poly1305)
+//! - [`crypto`] : primitif enkripsi & format file
+//! - [`audit`]  : audit log terenkripsi & berantai
+//! - [`validate`]: validasi host/nama file (cegah injeksi argumen & path traversal)
+//!
+//! Rancangan lengkap: docs/RANCANGAN.md
+
+mod audit;
+mod crypto;
+mod db;
+mod error;
+mod keys;
+mod model;
+mod proxy;
+mod server_info;
+mod sftp;
+mod ssh;
+mod validate;
+mod vault;
+
+pub use audit::{AuditEntry, AuditReport};
+pub use error::CoreError;
+pub use db::{DbFilter, DbSession, DbTable, QueryResult};
+pub use model::{AuthMethod, DbConnection, DbEngine, EnvVar, ForwardKind, Host, HostProxy, PortForward, ProxyKind, SessionLog, Snippet, SshKey, SyncOutcome};
+pub use proxy::proxy_stdio;
+pub use server_info::{DiskInfo, ServerInfo, ServerMonitor, ServerSample};
+pub use sftp::{RemoteEntry, SftpClient, TransferProgress};
+pub use ssh::{SshTarget, key_fingerprint, known_hosts_trust};
+pub use validate::validate_host;
+pub use vault::{Vault, vault_exists};
+
+uniffi::setup_scaffolding!();
+
+/// Versi core, ditampilkan di Settings / About.
+#[uniffi::export]
+pub fn core_version() -> String {
+    env!("CARGO_PKG_VERSION").to_string()
+}
