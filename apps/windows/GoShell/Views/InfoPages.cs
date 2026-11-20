@@ -190,6 +190,23 @@ internal sealed class AccountPage : PageBase
         }
         _body.Children.Add(Ui.Card(syncCol, 18, 14));
 
+        // Terminal
+        ToggleSwitch Toggle(string key)
+        {
+            var t = new ToggleSwitch { IsOn = Settings.Bool(key, true), OnContent = "", OffContent = "", MinWidth = 0 };
+            t.Toggled += (_, _) => { Settings.Set(key, t.IsOn); foreach (var s in M.Sessions) s.PushConfig(); };
+            return t;
+        }
+        var puttyRow = Ui.Columns("Auto,*,Auto", 12, Ui.Icon(G.Terminal, 18, Theme.AccentBrush),
+            Ui.Col(1, Ui.Text("Mode terminal Linux (PuTTY / Termius)", 13, FontWeights.Medium),
+                Ui.Secondary("Ctrl+C selalu interrupt, Ctrl+Shift+C/V atau Ctrl/Shift+Insert untuk salin/tempel, blok = salin, klik kanan / tengah = tempel (Shift + klik kanan = menu), popup autocomplete mati. Matikan untuk gaya Windows Terminal.", 11.5, true)),
+            Toggle(Settings.LinuxMode));
+        var multiRow = Ui.Columns("Auto,*,Auto", 12, Ui.Icon(G.Warning, 18, Theme.AccentBrush),
+            Ui.Col(1, Ui.Text("Konfirmasi tempel beberapa baris", 13, FontWeights.Medium),
+                Ui.Secondary("Tampilkan pratinjau sebelum menempel teks multi-baris, karena setiap baris bisa langsung dijalankan.", 11.5, true)),
+            Toggle(Settings.ConfirmMultiline));
+        _body.Children.Add(Ui.Card(Ui.Col(12, Ui.Text("Terminal", 15, FontWeights.SemiBold), puttyRow, Ui.Divider(), multiRow), 18, 14));
+
         // Keamanan
         var hello = new ToggleSwitch { IsOn = HelloUnlock.HasStoredKey, OnContent = "", OffContent = "", MinWidth = 0, IsEnabled = false };
         _ = EnableHelloToggle(hello);

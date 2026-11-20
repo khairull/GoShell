@@ -24,6 +24,38 @@ pub struct SshTarget {
     pub use_agent: bool,
     /// Sambung lewat proxy SOCKS5 / HTTP.
     pub proxy: Option<crate::model::HostProxy>,
+    /// Sambung lewat jump host (seperti ProxyJump): koneksi ke tujuan dibuka sebagai kanal
+    /// direct-tcpip dari jump host. Host key jump host dan tujuan sama-sama diverifikasi.
+    pub jump: Option<JumpTarget>,
+}
+
+/// Jump host untuk [`SshTarget`] (satu lompatan). Bisa lewat proxy sendiri.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct JumpTarget {
+    pub hostname: String,
+    pub port: u16,
+    pub username: String,
+    pub password: Option<String>,
+    pub private_key: Option<String>,
+    pub passphrase: Option<String>,
+    pub use_agent: bool,
+    pub proxy: Option<crate::model::HostProxy>,
+}
+
+impl JumpTarget {
+    fn to_target(&self) -> SshTarget {
+        SshTarget {
+            hostname: self.hostname.clone(),
+            port: self.port,
+            username: self.username.clone(),
+            password: self.password.clone(),
+            private_key: self.private_key.clone(),
+            passphrase: self.passphrase.clone(),
+            use_agent: self.use_agent,
+            proxy: self.proxy.clone(),
+            jump: None,
+        }
+    }
 }
 
 /// Handler russh: memverifikasi kunci server terhadap known_hosts.
@@ -36,6 +68,8 @@ pub struct Client {
     port: u16,
     /// Alasan penolakan kunci server, diisi oleh `check_server_key`.
     pub(crate) verdict: Arc<std::sync::Mutex<Option<CoreError>>>,
+    /// Koneksi jump host yang membawa sesi ini; disimpan agar tetap hidup selama sesi tujuan.
+    _jump: Option<Arc<Handle<Client>>>,
 }
 
 impl client::Handler for Client {
@@ -185,9 +219,20 @@ async fn connect_inner(t: &SshTarget) -> Result<Handle<Client>, CoreError> {
     });
     crate::validate::check_hostname("hostname", &t.hostname)?;
     let verdict = Arc::new(std::sync::Mutex::new(None));
-    let handler = Client { host: t.hostname.clone(), port: t.port, verdict: verdict.clone() };
+    let mut handler = Client { host: t.hostname.clone(), port: t.port, verdict: verdict.clone(), _jump: None };
 
     let connecting = async {
+        if let Some(j) = &t.jump {
+            // Lompatan 1: jump host (host key & login diverifikasi seperti koneksi biasa)
+            let jh = Box::pin(connect(&j.to_target())).await.map_err(Err)?;
+            // Lompatan 2: kanal direct-tcpip dari jump host ke tujuan, lalu SSH di atasnya
+            let ch = jh
+                .channel_open_direct_tcpip(t.hostname.clone(), t.port as u32, "127.0.0.1", 0)
+                .await
+                .map_err(|e| Err(ssh_err(format!("jump host {} tidak bisa membuka koneksi ke {}:{} ({e})", j.hostname, t.hostname, t.port))))?;
+            handler._jump = Some(Arc::new(jh));
+            return client::connect_stream(config, ch.into_stream(), handler).await.map_err(Ok);
+        }
         match &t.proxy {
             Some(p) => {
                 let stream = crate::proxy::open(p, &t.hostname, t.port).await.map_err(Err)?;
@@ -196,8 +241,9 @@ async fn connect_inner(t: &SshTarget) -> Result<Handle<Client>, CoreError> {
             None => client::connect(config, (t.hostname.as_str(), t.port), handler).await.map_err(Ok),
         }
     };
-    let mut h = match tokio::time::timeout(Duration::from_secs(30), connecting).await {
-        Err(_) => return Err(CoreError::Ssh { msg: "waktu koneksi habis (30 detik)".into() }),
+    let limit = Duration::from_secs(if t.jump.is_some() { 60 } else { 30 });
+    let mut h = match tokio::time::timeout(limit, connecting).await {
+        Err(_) => return Err(CoreError::Ssh { msg: format!("waktu koneksi habis ({} detik)", limit.as_secs()) }),
         // Gagal di proxy: teruskan pesan proxy apa adanya
         Ok(Err(Err(e))) => return Err(e),
         Ok(Err(Ok(e))) => {

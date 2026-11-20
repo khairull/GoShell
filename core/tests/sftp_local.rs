@@ -19,7 +19,7 @@ async fn sftp_roundtrip() {
     let root = std::env::var("GOSHELL_TEST_ROOT").unwrap();
     let target = SshTarget {
         hostname: "127.0.0.1".into(), port: port.parse().unwrap(), username: std::env::var("USER").unwrap(),
-        password: None, private_key: Some(key), passphrase: None, use_agent: false, proxy: None,
+        password: None, private_key: Some(key), passphrase: None, use_agent: false, proxy: None, jump: None,
     };
 
     // Host belum dikenal → UnknownHostKey (tidak diterima otomatis); setelah dipercaya → lanjut

@@ -32,14 +32,14 @@ fn progress() -> Arc<P> {
 fn target(port: u16, key: &str) -> SshTarget {
     SshTarget {
         hostname: "127.0.0.1".into(), port, username: sshd::USER.into(), password: None,
-        private_key: Some(key.to_string()), passphrase: None, use_agent: false, proxy: None,
+        private_key: Some(key.to_string()), passphrase: None, use_agent: false, proxy: None, jump: None,
     }
 }
 
 fn with_password(port: u16, user: &str, pw: &str) -> SshTarget {
     SshTarget {
         hostname: "127.0.0.1".into(), port, username: user.into(), password: Some(pw.into()),
-        private_key: None, passphrase: None, use_agent: false, proxy: None,
+        private_key: None, passphrase: None, use_agent: false, proxy: None, jump: None,
     }
 }
 
@@ -169,6 +169,32 @@ async fn end_to_end_server_uji() {
     let plog = std::fs::read_to_string(&log).unwrap_or_default();
     assert!(plog.contains(&format!("socks 127.0.0.1:{port}")) && plog.contains(&format!("http 127.0.0.1:{port}")), "{plog}");
     eprintln!("[7] proxy SOCKS5 & HTTP: tersambung, login salah ditolak");
+
+    // ---- 8. Lewat jump host (server B) ke target (server A) ----
+    let jump = goshell_core::JumpTarget {
+        hostname: "127.0.0.1".into(), port: port_b, username: sshd::USER.into(), password: Some(sshd::PASSWORD.into()),
+        private_key: None, passphrase: None, use_agent: false, proxy: None,
+    };
+    let mut via = target(port, &client_pem);
+    via.jump = Some(jump.clone());
+    // Jump host belum dikenal → ditolak dulu (host key jump juga diverifikasi)
+    match SftpClient::connect(via.clone()).await {
+        Err(CoreError::UnknownHostKey { host, port: p, pubkey, .. }) => {
+            assert_eq!(p, port_b, "yang belum dikenal harus jump host");
+            goshell_core::known_hosts_trust(host, p, pubkey).unwrap();
+        }
+        other => panic!("harus UnknownHostKey jump host, dapat {:?}", other.map(|_| ())),
+    }
+    let c = SftpClient::connect(via.clone()).await.expect("SFTP lewat jump host");
+    assert_eq!(c.home().await.unwrap(), "/");
+    let names: Vec<String> = c.list("/".into()).await.unwrap().into_iter().map(|e| e.name).collect();
+    assert!(names.contains(&"jebakan".to_string()), "{names:?}");
+    c.close().await;
+    // Password jump salah → gagal di jump host
+    let mut bad = via.clone();
+    bad.jump.as_mut().unwrap().password = Some("salah".into());
+    assert!(matches!(SftpClient::connect(bad).await, Err(CoreError::AuthFailed)));
+    eprintln!("[8] jump host: host key jump diverifikasi, SFTP lewat jump OK, password jump salah ditolak");
 
     let _ = std::fs::remove_dir_all(&dir);
 }

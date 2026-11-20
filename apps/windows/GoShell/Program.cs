@@ -98,6 +98,10 @@ internal static class Askpass
         var keyFile = Environment.GetEnvironmentVariable("GOSHELL_KEYFILE");
         if (!string.IsNullOrEmpty(secret) && !string.IsNullOrEmpty(keyFile) && lower.Contains("passphrase") && prompt.Contains(keyFile, StringComparison.OrdinalIgnoreCase))
             return secret;
+        // Passphrase key sementara milik jump host
+        var jumpKeyFile = Environment.GetEnvironmentVariable("GOSHELL_JUMP_KEYFILE");
+        if (!string.IsNullOrEmpty(jumpSecret) && !string.IsNullOrEmpty(jumpKeyFile) && lower.Contains("passphrase") && prompt.Contains(jumpKeyFile, StringComparison.OrdinalIgnoreCase))
+            return jumpSecret;
         if (!lower.Contains("password")) return null;
 
         // Password: "user@host's password:" atau "(user@host) Password:" (keyboard-interactive).

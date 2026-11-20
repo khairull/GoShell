@@ -98,6 +98,8 @@ internal static class Settings
     public const string ProfileName = "profile.name";
     public const string ProfilePicture = "profile.picture";
     public const string DbShowTree = "db.showTree";
+    public const string LinuxMode = "terminal.linuxMode";                // keyboard & mouse ala PuTTY/Termius (default aktif)
+    public const string ConfirmMultiline = "terminal.confirmMultiline";  // konfirmasi tempel multi-baris (default aktif)
     public const string History = "terminal.history";       // simpan riwayat perintah (default aktif)
     public const string LocalShell = "terminal.localShell";   // shell bawaan tab terminal lokal        // daftar database & tabel di kiri
 }

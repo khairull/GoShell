@@ -56,12 +56,20 @@ Diperbarui: 2026-11-21. Legenda: ✅ selesai & teruji · 🟡 terkompilasi, **be
 | Audit log & ekspor CSV | ✅ `enable_audit`, `audit`, `audit_entries`, `audit_export_csv` | ✅ halaman Audit, ekspor CSV (UTF-8 BOM), event sesi/SFTP/host key (diuji); 🟡 event sync/update belum diuji |
 | Pengaturan riwayat perintah | — | ✅ toggle + hapus riwayat; 🟡 filter rahasia belum diuji lewat ketikan sungguhan (regex teruji) |
 
-## Temuan terbuka
+## Temuan yang sudah ditutup
 
-| Tingkat | Temuan | Catatan |
-|---|---|---|
-| Rendah | Subproses ProxyJump (`-J`) dibuat OpenSSH tanpa opsi `-o` GoShell, jadi kebijakan `StrictHostKeyChecking=ask` tidak dipaksakan untuk jump host; bila `~/.ssh/config` pengguna berisi `StrictHostKeyChecking no` untuk host itu, kunci jump diterima tanpa dialog | Bawaan OpenSSH = `ask`. Opsi perbaikan: ganti `-J` dengan `ProxyCommand` eksplisit `ssh -o StrictHostKeyChecking=ask -W %h:%p -- <jump>` |
-| Rendah | SFTP, tunnel DB, dan info server (jalur core) belum mendukung jump host — tersambung langsung ke host tujuan | Warisan Djie Shell; perlu `SshTarget.jump` di core |
+| Temuan | Penyelesaian |
+|---|---|
+| Subproses `-J` tanpa opsi GoShell (StrictHostKeyChecking, known_hosts) | `-J` diganti `ProxyCommand` eksplisit `ssh -o StrictHostKeyChecking=ask ... -W %h:%p -- <jump>`; jump host bisa memakai key sendiri. Diuji di app: kunci jump masuk known_hosts GoShell, file asli tidak berubah |
+| Jalur core (SFTP/DB/info server) tanpa jump host | `SshTarget.jump` (`JumpTarget`) + kanal direct-tcpip; host key jump & tujuan diverifikasi. Diuji E2E (`ssh_server.rs` [8]) dan SFTP lewat jump di app |
+
+## Terminal
+
+| Fitur | Status |
+|---|---|
+| Mode terminal Linux (PuTTY/Termius), bawaan aktif | ✅ diuji: blok = salin, klik kanan = tempel, Ctrl+C tidak menyalin (diteruskan ke shell), Ctrl+Shift+C menyalin; klik tengah = tempel, Shift + klik kanan = menu |
+| Konfirmasi tempel multi-baris (pratinjau, tombol bawaan Batal) | ✅ diuji |
+| Mode gaya Windows Terminal (toggle Akun → Terminal) | 🟡 terkompilasi |
 
 ## Langkah berikutnya
 

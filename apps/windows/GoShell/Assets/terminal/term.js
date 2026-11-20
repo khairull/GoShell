@@ -171,6 +171,9 @@
     term.focus();
   }
 
+  // Mode terminal: linux = perilaku PuTTY/Termius (bawaan), false = gaya Windows Terminal
+  const mode = { linux: true, lastCopy: '' };
+
   // ---- Keyboard ----
   term.attachCustomKeyEventHandler((e) => {
     if (e.type !== 'keydown') return true;
@@ -181,12 +184,15 @@
       if (e.key === 'ArrowUp') { e.preventDefault(); ac.index = (ac.index - 1 + ac.items.length) % ac.items.length; render(); return false; }
       if (e.key === 'Escape') { e.preventDefault(); ac.dismissed = true; hide(); return false; }
     }
-    // Salin / tempel ala Windows Terminal
-    if (e.ctrlKey && !e.altKey && (e.key === 'c' || e.key === 'C') && (e.shiftKey || term.hasSelection())) {
-      if (term.hasSelection()) { post({ t: 'copy', s: term.getSelection() }); term.clearSelection(); }
-      e.preventDefault(); return false;
+    // Salin / tempel. Mode Linux (PuTTY/Termius): Ctrl+C & Ctrl+V selalu ke shell, salin/tempel lewat
+    // Ctrl+Shift+C/V atau Ctrl/Shift+Insert. Mode Windows: Ctrl+C menyalin bila ada blok, Ctrl+V menempel.
+    const isC = e.key === 'c' || e.key === 'C', isV = e.key === 'v' || e.key === 'V';
+    if (e.ctrlKey && e.shiftKey && !e.altKey && isC) { if (term.hasSelection()) post({ t: 'copy', s: term.getSelection() }); e.preventDefault(); return false; }
+    if (e.ctrlKey && e.shiftKey && !e.altKey && isV) { e.preventDefault(); post({ t: 'paste' }); return false; }
+    if (!mode.linux) {
+      if (e.ctrlKey && !e.altKey && isC && term.hasSelection()) { post({ t: 'copy', s: term.getSelection() }); term.clearSelection(); e.preventDefault(); return false; }
+      if (e.ctrlKey && !e.altKey && isV) { e.preventDefault(); post({ t: 'paste' }); return false; }
     }
-    if (e.ctrlKey && !e.altKey && (e.key === 'v' || e.key === 'V')) { e.preventDefault(); post({ t: 'paste' }); return false; }
     if (e.ctrlKey && e.key === 'Insert') { if (term.hasSelection()) post({ t: 'copy', s: term.getSelection() }); return false; }
     if (e.shiftKey && e.key === 'Insert') { post({ t: 'paste' }); return false; }
     // Pintasan app (diteruskan ke C#)
@@ -209,8 +215,25 @@
   term.onTitleChange((s) => post({ t: 'title', s }));
   term.onScroll(() => { if (ac.items.length) render(); });
 
+  // Mouse mode Linux (PuTTY/Termius): blok = salin otomatis, klik kanan / klik tengah = tempel,
+  // Shift + klik kanan = menu. Mode Windows: klik kanan = menu.
+  el.addEventListener('mouseup', (e) => {
+    if (!mode.linux || e.button !== 0) return;
+    setTimeout(() => {
+      if (!term.hasSelection()) return;
+      const s = term.getSelection();
+      if (s && s !== mode.lastCopy) { mode.lastCopy = s; post({ t: 'copy', s }); }
+    }, 0);
+  });
+  term.onSelectionChange(() => { if (!term.hasSelection()) mode.lastCopy = ''; });
+  el.addEventListener('mousedown', (e) => {
+    // Klik tengah: cegah autoscroll browser, tempel seperti di X11/PuTTY
+    if (e.button === 1 && mode.linux) { e.preventDefault(); post({ t: 'paste' }); }
+  });
+  el.addEventListener('auxclick', (e) => { if (e.button === 1) e.preventDefault(); });
   el.addEventListener('contextmenu', (e) => {
     e.preventDefault();
+    if (mode.linux && !e.shiftKey) { post({ t: 'paste' }); return; }
     post({ t: 'menu', x: e.clientX, y: e.clientY, sel: term.hasSelection() });
   });
 
@@ -232,6 +255,7 @@
       case 'theme': applyTheme(m); break;
       case 'cfg':
         ac.enabled = m.enabled; ac.hostId = m.hostId; ac.history = m.history || []; ac.snippets = m.snippets || [];
+        mode.linux = m.linuxMode !== false;
         if (m.common) ac.common = m.common;
         if (!ac.enabled) hide();
         break;

@@ -29,7 +29,7 @@ pub use model::{AuthMethod, DbConnection, DbEngine, EnvVar, ForwardKind, Host, H
 pub use proxy::proxy_stdio;
 pub use server_info::{DiskInfo, ServerInfo, ServerMonitor, ServerSample};
 pub use sftp::{RemoteEntry, SftpClient, TransferProgress};
-pub use ssh::{SshTarget, key_fingerprint, known_hosts_trust};
+pub use ssh::{JumpTarget, SshTarget, key_fingerprint, known_hosts_trust};
 pub use validate::validate_host;
 pub use vault::{Vault, vault_exists};
 

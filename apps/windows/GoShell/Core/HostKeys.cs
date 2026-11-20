@@ -51,20 +51,23 @@ internal static class HostKeys
     /// </summary>
     public static async Task<T> Connect<T>(string via, Func<Task<T>> connect)
     {
-        try
+        // Lewat jump host, jump host dan tujuan bisa sama-sama belum dikenal: verifikasi satu per satu
+        for (var attempt = 0; ; attempt++)
         {
-            return await connect();
-        }
-        catch (CoreException.UnknownHostKey u)
-        {
-            if (!ConfirmNew(u.host, u.port, u.algorithm, u.fingerprint, via)) throw;
-            GoshellCoreMethods.KnownHostsTrust(u.host, u.port, u.pubkey);
-            return await connect();
-        }
-        catch (CoreException.HostKeyChanged c)
-        {
-            ShowChanged(Errors.Text(c));
-            throw;
+            try
+            {
+                return await connect();
+            }
+            catch (CoreException.UnknownHostKey u) when (attempt < 3)
+            {
+                if (!ConfirmNew(u.host, u.port, u.algorithm, u.fingerprint, via)) throw;
+                GoshellCoreMethods.KnownHostsTrust(u.host, u.port, u.pubkey);
+            }
+            catch (CoreException.HostKeyChanged c)
+            {
+                ShowChanged(Errors.Text(c));
+                throw;
+            }
         }
     }
 }

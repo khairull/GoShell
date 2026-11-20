@@ -87,10 +87,11 @@ internal sealed class SftpModel
         Host = host;
         State = Status.Connecting;
         Raise();
-        var target = new SshTarget(host.Hostname, host.Port, host.Username,
+        // Target lengkap (termasuk jump host) dari host tersimpan
+        var target = _model.SshTarget(host.Id) ?? new SshTarget(host.Hostname, host.Port, host.Username,
             host.Auth == AuthMethod.Password ? host.Password : null,
             host.Auth == AuthMethod.Key ? key?.PrivateKey : null,
-            host.Auth == AuthMethod.Key ? key?.Passphrase : null, true, host.Proxy);
+            host.Auth == AuthMethod.Key ? key?.Passphrase : null, true, host.Proxy, null);
         try
         {
             var c = await HostKeys.Connect("SFTP", () => SftpClient.Connect(target));

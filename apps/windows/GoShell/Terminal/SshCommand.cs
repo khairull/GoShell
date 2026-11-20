@@ -50,10 +50,29 @@ internal sealed class SshCommand
 #endif
         if (!string.IsNullOrEmpty(host.Username)) Args.AddRange(["-l", host.Username]);
         if (host.AgentForwarding) Args.Add("-A");
+        // Jump host: ProxyCommand eksplisit (bukan -J) agar kebijakan host key GoShell juga berlaku untuk
+        // jump host, dan jump host bisa memakai key-nya sendiri. Data sudah divalidasi (ValidateHost).
+        string? jumpKeyFile = null;
+        SshKey? jumpKey = null;
         if (jump != null)
         {
-            var jh = jump.Hostname.Contains(':') ? $"[{jump.Hostname}]" : jump.Hostname;
-            Args.AddRange(["-J", string.IsNullOrEmpty(jump.Username) ? $"{jh}:{jump.Port}" : $"{jump.Username}@{jh}:{jump.Port}"]);
+            var jargs = new List<string> { "-o", "StrictHostKeyChecking=ask", "-o", "ServerAliveInterval=30" };
+#if DEBUG
+            if (Environment.GetEnvironmentVariable("GOSHELL_TEST_KNOWN_HOSTS") is { Length: > 0 } jkh) jargs.AddRange(["-o", $"UserKnownHostsFile={jkh}"]);
+#endif
+            if (!string.IsNullOrEmpty(jump.Username)) jargs.AddRange(["-l", jump.Username]);
+            jargs.AddRange(["-p", jump.Port.ToString()]);
+            if (jump.Auth == AuthMethod.Key && App.Model.KeyById(jump.KeyId) is { } jk && WriteKey(jk) is { } jf)
+            {
+                TempFiles.Add(jf);
+                jumpKeyFile = jf;
+                jumpKey = jk;
+                jargs.AddRange(["-i", jf, "-o", "IdentitiesOnly=yes"]);
+            }
+            else if (jump.Auth == AuthMethod.Password)
+                jargs.AddRange(["-o", "PreferredAuthentications=password,keyboard-interactive,publickey"]);
+            jargs.AddRange(["-W", "%h:%p", "--", jump.Hostname.Trim()]);
+            Args.AddRange(["-o", "ProxyCommand=" + Quote(SshExe) + " " + string.Join(" ", jargs.Select(Quote))]);
         }
         // Proxy SOCKS5/HTTP: GoShell.exe sendiri jadi ProxyCommand (lihat Program.cs).
         // Semua parameter proxy lewat environment; ProxyCommand hanya berisi path exe + token %h %p.
@@ -99,8 +118,8 @@ internal sealed class SshCommand
         foreach (var (k, v) in proxyEnv) Env[k] = v;
         // Askpass dipakai bila ada rahasia tersimpan atau tidak ada terminal. Tanpa keduanya, ssh bertanya
         // langsung di tab terminal (termasuk konfirmasi fingerprint host baru).
-        // Password jump host (ProxyJump) hanya untuk prompt jump host itu sendiri
-        var jumpSecret = jump is { Auth: AuthMethod.Password } ? jump.Password : null;
+        // Rahasia jump host (password, atau passphrase key-nya) hanya untuk prompt jump host itu sendiri
+        var jumpSecret = jump?.Auth switch { AuthMethod.Password => jump.Password, AuthMethod.Key => jumpKey?.Passphrase, _ => null };
         if ((!string.IsNullOrEmpty(secret) || !string.IsNullOrEmpty(jumpSecret) || noTty) && Environment.ProcessPath is { } exe)
         {
             Env["SSH_ASKPASS"] = exe;
@@ -114,6 +133,7 @@ internal sealed class SshCommand
             {
                 Env["GOSHELL_JUMP_HOST"] = jump!.Hostname.Trim();
                 Env["GOSHELL_JUMP_SECRET"] = jumpSecret;
+                if (jumpKeyFile != null) Env["GOSHELL_JUMP_KEYFILE"] = jumpKeyFile;
             }
         }
     }

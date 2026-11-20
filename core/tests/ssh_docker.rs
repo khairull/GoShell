@@ -36,6 +36,7 @@ fn target(dir: &str) -> SshTarget {
         passphrase: None,
         use_agent: false,
         proxy: None,
+        jump: None,
     }
 }
 

@@ -346,7 +346,7 @@ internal sealed class ShellPage : Grid
 
     private UIElement AutocompleteMenu()
     {
-        var on = Settings.Bool(Settings.Autocomplete, true);
+        var on = Settings.Bool(Settings.Autocomplete, !Settings.Bool(Settings.LinuxMode, true));
         var b = new DropDownButton
         {
             Content = Ui.Row(6, Ui.Icon(on ? "" : "", 12, on ? Theme.AccentBrush : Theme.Text2), Ui.Text("Autocomplete", 12, fg: on ? Theme.AccentBrush : Theme.Text2)),

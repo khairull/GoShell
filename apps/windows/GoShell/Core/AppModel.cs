@@ -747,10 +747,19 @@ internal sealed class AppModel
     {
         if (HostById(id) is not { } h) return null;
         var k = KeyById(h.KeyId);
+        JumpTarget? jump = null;
+        if (HostById(h.JumpHostId) is { } j && j.Id != h.Id)
+        {
+            var jk = KeyById(j.KeyId);
+            jump = new JumpTarget(j.Hostname, j.Port, j.Username,
+                j.Auth == AuthMethod.Password ? j.Password : null,
+                j.Auth == AuthMethod.Key ? jk?.PrivateKey : null,
+                j.Auth == AuthMethod.Key ? jk?.Passphrase : null, true, j.Proxy);
+        }
         return new SshTarget(h.Hostname, h.Port, h.Username,
             h.Auth == AuthMethod.Password ? h.Password : null,
             h.Auth == AuthMethod.Key ? k?.PrivateKey : null,
-            h.Auth == AuthMethod.Key ? k?.Passphrase : null, true, h.Proxy);
+            h.Auth == AuthMethod.Key ? k?.Passphrase : null, true, jump == null ? h.Proxy : null, jump);
     }
 
     // MARK: SFTP

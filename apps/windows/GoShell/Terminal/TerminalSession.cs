@@ -143,15 +143,34 @@ internal sealed class TerminalSession
 
     public void PushConfig() => Post(new
     {
-        t = "cfg", enabled = Settings.Bool(Settings.Autocomplete, true), hostId = Host.Id,
+        // Mode Linux: popup autocomplete mati kecuali dinyalakan sendiri oleh pengguna
+        t = "cfg", enabled = Settings.Bool(Settings.Autocomplete, !Settings.Bool(Settings.LinuxMode, true)), hostId = Host.Id,
+        linuxMode = Settings.Bool(Settings.LinuxMode, true),
         history = CommandHistory.Commands(Host.Id), common = CommonCommands,
         snippets = _model.Snippets.Select(s => new { label = s.Label, command = s.Command }).ToArray()
     });
 
+    private bool _pasting;
+
     private async Task PasteAsync()
     {
-        var text = await Ui.PasteText();
-        if (!string.IsNullOrEmpty(text)) Post(new { t = "paste", d = text.Replace("\r\n", "\n") });
+        if (_pasting) return;
+        _pasting = true;
+        try
+        {
+            var text = await Ui.PasteText();
+            if (string.IsNullOrEmpty(text)) return;
+            text = text.Replace("\r\n", "\n");
+            // Teks multi-baris bisa langsung dieksekusi shell baris demi baris: minta konfirmasi dulu
+            var lines = text.TrimEnd('\n').Split('\n');
+            if (lines.Length > 1 && Settings.Bool(Settings.ConfirmMultiline, true))
+            {
+                var preview = string.Join("\n", lines.Take(6).Select(l => l.Length > 90 ? l[..90] + "…" : l)) + (lines.Length > 6 ? $"\n… (+{lines.Length - 6} baris)" : "");
+                if (!await Ui.Confirm($"Tempel {lines.Length} baris?", $"Setiap baris bisa langsung dijalankan di server.\n\n{preview}", "Tempel", false)) return;
+            }
+            Post(new { t = "paste", d = text });
+        }
+        finally { _pasting = false; }
     }
 
     private void ShowMenu(double x, double y, bool hasSelection)
