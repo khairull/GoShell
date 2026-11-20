@@ -210,6 +210,19 @@ internal sealed class AppModel
             // GOSHELL_TEST_PROXY=socks5|http,host,port,user,pass
             if (Environment.GetEnvironmentVariable("GOSHELL_TEST_PROXY") is { Length: > 0 } px && px.Split(',') is { Length: 5 } pp)
                 h = h with { Proxy = new HostProxy(pp[0] == "http" ? ProxyKind.Http : ProxyKind.Socks5, pp[1], ushort.Parse(pp[2]), pp[3], pp[4]) };
+            // GOSHELL_TEST_JUMP=user@host:port,password → server-tes lewat jump host "jump-tes"
+            if (Environment.GetEnvironmentVariable("GOSHELL_TEST_JUMP") is { Length: > 0 } jv && jv.Split(',', 2) is [var jaddr, var jpw])
+            {
+                var ja = jaddr.IndexOf('@'); var jc = jaddr.LastIndexOf(':');
+                var jh = HostExt.Blank() with
+                {
+                    Label = "jump-tes", Username = jaddr[..ja], Hostname = jaddr[(ja + 1)..jc], Port = ushort.Parse(jaddr[(jc + 1)..]),
+                    Color = "#9D7CF2", Password = jpw,
+                };
+                var oldJ = v.Hosts().FirstOrDefault(x => x.Label == "jump-tes");
+                var savedJ = v.UpsertHost(oldJ == null ? jh : jh with { Id = oldJ.Id });
+                h = h with { JumpHostId = savedJ.Id };
+            }
             var old = v.Hosts().FirstOrDefault(x => x.Label == "server-tes");
             v.UpsertHost(old == null ? h : h with { Id = old.Id });
         }

@@ -14,7 +14,10 @@ Diperbarui: 2026-11-21. Legenda: ✅ selesai & teruji · 🟡 terkompilasi, **be
 > path traversal server jahat ditolak, proxy SOCKS5/HTTP. App — dialog fingerprint OpenSSH (setuju & tolak),
 > known_hosts bersama terminal↔SFTP, password lewat askpass, shell, port forwarding (-L), SFTP & jebakan ditolak,
 > audit + ekspor CSV.
-> Belum diuji: jump host (-J) & ProxyCommand di app, TLS PostgreSQL (Docker Desktop di PC ini gagal start;
+> Uji E2E lanjutan: app lewat proxy SOCKS5 (log proxy mencatat koneksi; ProxyCommand hanya berisi path exe + %h %p)
+> dan lewat jump host (-J) dengan password jump terpisah — dialog fingerprint jump muncul, kedua login berhasil.
+> Askpass jump diuji 7 kasus (tiap host hanya dapat password miliknya; nama host sama + password beda → ditolak).
+> Belum diuji: TLS PostgreSQL (Docker Desktop di PC ini gagal start;
 > `scripts/test-docker.ps1` + `tests/ssh_docker.rs` sudah disiapkan tetapi belum pernah dijalankan), riwayat perintah
 > lewat ketikan sungguhan, sync Google Drive, build ARM64.
 
@@ -36,9 +39,9 @@ Diperbarui: 2026-11-21. Legenda: ✅ selesai & teruji · 🟡 terkompilasi, **be
 | 2 | Path traversal SFTP | ✅ ditolak terhadap server jahat (E2E) | ✅ ditolak di UI, folder tujuan tetap kosong |
 | 3 | TLS DB terverifikasi default, CA kustom, tanpa fallback plaintext | ✅ (kompilasi; uji integrasi belum) | ✅ toggle validasi, CA PEM (ketik/file), peringatan |
 | 4 | Argument injection hostname | ✅ `validate_host`, dipanggil saat simpan (E2E) | ✅ `--` sebelum tujuan (terlihat di command line ssh.exe) |
-| 5 | Injeksi `ProxyCommand` | ✅ validasi host proxy; proxy SOCKS5/HTTP diuji E2E | 🟡 ProxyCommand via environment belum diuji di app |
+| 5 | Injeksi `ProxyCommand` | ✅ validasi host proxy; proxy SOCKS5/HTTP diuji E2E | ✅ parameter via environment, diuji lewat proxy SOCKS5 |
 | 6 | Error known_hosts ≠ diterima | ✅ host baru & kunci berubah ditolak (E2E) | ✅ `StrictHostKeyChecking=ask` |
-| 7 | Password ke jump host / OTP | ✅ keyboard-interactive | ✅ askpass terarah (diuji 6 kasus) |
+| 7 | Password ke jump host / OTP | ✅ keyboard-interactive (E2E) | ✅ askpass terarah + password jump host sendiri (diuji 13 kasus & koneksi -J sungguhan) |
 | 8 | OAuth macOS `state` | N/A | — |
 | 9 | Checksum rilis & updater | — | 🟡 `SHA256SUMS.txt` di CI, verifikasi di updater; Actions di-pin SHA ✅ |
 | 10 | Rahasia di riwayat perintah | — | 🟡 filter C# & JS (regex teruji di .NET dan Node) |
@@ -53,12 +56,18 @@ Diperbarui: 2026-11-21. Legenda: ✅ selesai & teruji · 🟡 terkompilasi, **be
 | Audit log & ekspor CSV | ✅ `enable_audit`, `audit`, `audit_entries`, `audit_export_csv` | ✅ halaman Audit, ekspor CSV (UTF-8 BOM), event sesi/SFTP/host key (diuji); 🟡 event sync/update belum diuji |
 | Pengaturan riwayat perintah | — | ✅ toggle + hapus riwayat; 🟡 filter rahasia belum diuji lewat ketikan sungguhan (regex teruji) |
 
+## Temuan terbuka
+
+| Tingkat | Temuan | Catatan |
+|---|---|---|
+| Rendah | Subproses ProxyJump (`-J`) dibuat OpenSSH tanpa opsi `-o` GoShell, jadi kebijakan `StrictHostKeyChecking=ask` tidak dipaksakan untuk jump host; bila `~/.ssh/config` pengguna berisi `StrictHostKeyChecking no` untuk host itu, kunci jump diterima tanpa dialog | Bawaan OpenSSH = `ask`. Opsi perbaikan: ganti `-J` dengan `ProxyCommand` eksplisit `ssh -o StrictHostKeyChecking=ask -W %h:%p -- <jump>` |
+| Rendah | SFTP, tunnel DB, dan info server (jalur core) belum mendukung jump host — tersambung langsung ke host tujuan | Warisan Djie Shell; perlu `SshTarget.jump` di core |
+
 ## Langkah berikutnya
 
-1. Uji jump host (-J) dan proxy (ProxyCommand) di app terhadap `uji_sshd` (target 2222, jump 2223).
-2. Uji TLS PostgreSQL: `scripts/test-docker.ps1` (butuh Docker Desktop yang berfungsi) atau server PostgreSQL lain.
-3. Build ARM64 (`-Arch ARM64`) dan uji di perangkat ARM bila tersedia.
-4. Siapkan OAuth Client ID Google milik GoShell, lalu uji sync & ganti password di dua perangkat.
+1. Uji TLS PostgreSQL: `scripts/test-docker.ps1` (butuh Docker Desktop yang berfungsi) atau server PostgreSQL lain.
+2. Build ARM64 (`-Arch ARM64`) dan uji di perangkat ARM bila tersedia.
+3. Siapkan OAuth Client ID Google milik GoShell, lalu uji sync & ganti password di dua perangkat.
 
 ## Cara menguji ulang
 

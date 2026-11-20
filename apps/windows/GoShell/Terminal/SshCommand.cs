@@ -99,7 +99,9 @@ internal sealed class SshCommand
         foreach (var (k, v) in proxyEnv) Env[k] = v;
         // Askpass dipakai bila ada rahasia tersimpan atau tidak ada terminal. Tanpa keduanya, ssh bertanya
         // langsung di tab terminal (termasuk konfirmasi fingerprint host baru).
-        if ((!string.IsNullOrEmpty(secret) || noTty) && Environment.ProcessPath is { } exe)
+        // Password jump host (ProxyJump) hanya untuk prompt jump host itu sendiri
+        var jumpSecret = jump is { Auth: AuthMethod.Password } ? jump.Password : null;
+        if ((!string.IsNullOrEmpty(secret) || !string.IsNullOrEmpty(jumpSecret) || noTty) && Environment.ProcessPath is { } exe)
         {
             Env["SSH_ASKPASS"] = exe;
             Env["SSH_ASKPASS_REQUIRE"] = "force";
@@ -108,6 +110,11 @@ internal sealed class SshCommand
             Env["GOSHELL_TARGET_HOST"] = host.Hostname.Trim();
             if (keyFile != null) Env["GOSHELL_KEYFILE"] = keyFile;
             if (!string.IsNullOrEmpty(secret)) Env["GOSHELL_SECRET"] = secret;
+            if (!string.IsNullOrEmpty(jumpSecret))
+            {
+                Env["GOSHELL_JUMP_HOST"] = jump!.Hostname.Trim();
+                Env["GOSHELL_JUMP_SECRET"] = jumpSecret;
+            }
         }
     }
 

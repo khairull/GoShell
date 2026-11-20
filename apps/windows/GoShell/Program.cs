@@ -72,8 +72,9 @@ public static class Program
 }
 
 /// <summary>
-/// Jawaban askpass untuk ssh.exe. Rahasia hanya diberikan ke prompt yang jelas milik host tujuan
-/// (bukan jump host) atau passphrase key sesi ini; prompt lain (OTP, pertanyaan) ditolak.
+/// Jawaban askpass untuk ssh.exe. Rahasia hanya diberikan ke prompt yang jelas milik pemiliknya:
+/// password host tujuan → host tujuan, password jump host → jump host, passphrase → key sesi ini.
+/// Prompt lain (OTP, pertanyaan) ditolak.
 /// </summary>
 internal static class Askpass
 {
@@ -88,22 +89,31 @@ internal static class Askpass
         }
 
         var secret = Environment.GetEnvironmentVariable("GOSHELL_SECRET");
-        if (string.IsNullOrEmpty(secret)) return null;
+        var jumpSecret = Environment.GetEnvironmentVariable("GOSHELL_JUMP_SECRET");
+        if (string.IsNullOrEmpty(secret) && string.IsNullOrEmpty(jumpSecret)) return null;
         var lower = prompt.ToLowerInvariant();
         if (Regex.IsMatch(lower, @"\b(otp|token|code|kode|verification|one-time)\b")) return null;
 
         // Passphrase key sementara milik sesi ini
         var keyFile = Environment.GetEnvironmentVariable("GOSHELL_KEYFILE");
-        if (!string.IsNullOrEmpty(keyFile) && lower.Contains("passphrase") && prompt.Contains(keyFile, StringComparison.OrdinalIgnoreCase))
+        if (!string.IsNullOrEmpty(secret) && !string.IsNullOrEmpty(keyFile) && lower.Contains("passphrase") && prompt.Contains(keyFile, StringComparison.OrdinalIgnoreCase))
             return secret;
+        if (!lower.Contains("password")) return null;
 
-        // Password host tujuan: "user@host's password:" atau "(user@host) Password:" (keyboard-interactive)
-        var host = Environment.GetEnvironmentVariable("GOSHELL_TARGET_HOST");
-        if (!string.IsNullOrEmpty(host) && lower.Contains("password"))
+        // Password: "user@host's password:" atau "(user@host) Password:" (keyboard-interactive).
+        // Host tujuan dan jump host masing-masing hanya mendapat password miliknya sendiri.
+        static bool For(string lowerPrompt, string? host)
         {
+            if (string.IsNullOrEmpty(host)) return false;
             var h = host.ToLowerInvariant();
-            if (lower.Contains($"@{h}'s password") || lower.Contains($"@{h})")) return secret;
+            return lowerPrompt.Contains($"@{h}'s password") || lowerPrompt.Contains($"@{h})");
         }
+        var toTarget = !string.IsNullOrEmpty(secret) && For(lower, Environment.GetEnvironmentVariable("GOSHELL_TARGET_HOST"));
+        var toJump = !string.IsNullOrEmpty(jumpSecret) && For(lower, Environment.GetEnvironmentVariable("GOSHELL_JUMP_HOST"));
+        // Nama host sama persis (prompt OpenSSH tidak memuat port): hanya jawab bila password-nya identik
+        if (toTarget && toJump) return secret == jumpSecret ? secret : null;
+        if (toTarget) return secret;
+        if (toJump) return jumpSecret;
         return null;
     }
 }
