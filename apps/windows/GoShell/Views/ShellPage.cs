@@ -216,10 +216,10 @@ internal sealed class ShellPage : Grid
         var menu = Ui.IconBtn(G.More, "Akun", () => { });
         var f = new MenuFlyout();
         void Item(string t, Action a) { var i = new MenuFlyoutItem { Text = t }; i.Click += (_, _) => a(); f.Items.Add(i); }
-        if (M.AccountEmail == null) Item("Hubungkan Google Drive…", () => _ = ConnectGoogle());
-        else if (M.Sync == SyncKind.NeedsLogin) Item("Masuk ulang Google…", () => _ = ConnectGoogle());
+        if (M.AccountEmail == null) Item("Hubungkan sync (Nextcloud / Google)…", () => M.Navigate(Section.Account));
+        else if (M.Sync == SyncKind.NeedsLogin) Item($"Masuk ulang {SyncStore.Name}…", () => M.Navigate(Section.Account));
         else if (M.Sync == SyncKind.NeedsPassword) Item("Masukkan master password baru…", () => M.Navigate(Section.Account));
-        else { Item("Sinkronkan sekarang", M.SyncNow); f.Items.Add(new MenuFlyoutSeparator()); Item("Putuskan akun Google", M.DisconnectGoogle); }
+        else { Item("Sinkronkan sekarang", M.SyncNow); f.Items.Add(new MenuFlyoutSeparator()); Item($"Putuskan {SyncStore.Name}", M.DisconnectGoogle); }
         f.Items.Add(new MenuFlyoutSeparator());
         Item("Lihat profil", () => M.Navigate(Section.Account));
         Item("Kunci vault", M.Lock);

@@ -16,7 +16,7 @@ using Microsoft.Win32;
 namespace GoShell;
 
 internal sealed class AuthCancelledException() : Exception("Login dibatalkan");
-internal sealed class NotSignedInException() : Exception("Sesi Google berakhir. Masuk lagi untuk melanjutkan sync.");
+internal sealed class NotSignedInException() : Exception("Sesi sync berakhir. Masuk lagi untuk melanjutkan sync.");
 
 /// <summary>
 /// Login Google (OAuth 2.0 + PKCE). Memakai client ID yang sama dengan versi macOS;

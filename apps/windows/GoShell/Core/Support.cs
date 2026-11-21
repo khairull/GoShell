@@ -56,6 +56,9 @@ internal static class Config
 
     public static string VaultPath => Path.Combine(DataDir, "vault.goshell");
 
+    /// <summary>Server Nextcloud bawaan untuk sync (bisa diganti di dialog).</summary>
+    public const string NextcloudServer = "https://gocloud.gorontaloprov.go.id";
+
     /// <summary>Audit log per perangkat (terenkripsi, tidak disinkron).</summary>
     public static string AuditDir => Path.Combine(LocalDir, "audit");
     public const uint AuditRetentionMonths = 12;

@@ -119,7 +119,7 @@ internal sealed class AppModel
 
     private Vault? _vault;
     private CancellationTokenSource? _syncCts;
-    private DriveClient.RemoteFile? _remoteFile;
+    private object? _remoteFile;
     private readonly DispatcherQueue _dq;
     private readonly Windows.UI.ViewManagement.UISettings _ui = new();
 
@@ -456,6 +456,7 @@ internal sealed class AppModel
     public async Task<bool> SignInGoogle()
     {
         var r = await GoogleAuth.SignIn();
+        SyncStore.Use(SyncProvider.Google);
         SaveProfile(r.Name, r.Picture);
         PendingAccountEmail = r.Email;
         if (_vault != null)
@@ -475,8 +476,39 @@ internal sealed class AppModel
         return false;
     }
 
+    /// <summary>
+    /// Login Nextcloud (Login Flow v2). Jika vault sudah ada di Nextcloud dan belum ada vault lokal, kembalikan true (perlu dipulihkan).
+    /// </summary>
+    public async Task<bool> SignInNextcloud(string server, CancellationToken ct)
+    {
+        var acc = await Nextcloud.SignIn(server, ct);
+        if (SyncStore.Provider == SyncProvider.Google) GoogleTokens.Forget();
+        SyncStore.Use(SyncProvider.Nextcloud);
+        SaveProfile(acc.LoginName, null);
+        PendingAccountEmail = acc.Display;
+        Audit("sync.connect", acc.Display, "Nextcloud (Login Flow v2, app password)");
+        if (_vault != null)
+        {
+            _vault.SetAccountEmail(acc.Display);
+            AccountEmail = acc.Display;
+            Sync = SyncKind.Idle;
+            Raise("sync");
+            SyncNow();
+            return false;
+        }
+        if (await Nextcloud.Find() is { } file)
+        {
+            PendingRemoteBlob = await Nextcloud.Download(file);
+            return true;
+        }
+        return false;
+    }
+
+    /// <summary>Putuskan sync aktif (Google: lupakan token; Nextcloud: cabut app password di server).</summary>
     public void DisconnectGoogle()
     {
+        Audit("sync.disconnect", AccountEmail ?? "", SyncStore.Name);
+        if (SyncStore.Provider == SyncProvider.Nextcloud) _ = Nextcloud.SignOut();
         GoogleTokens.Forget();
         SaveProfile(null, null);
         try { _vault?.SetAccountEmail(null); } catch { }
@@ -519,24 +551,25 @@ internal sealed class AppModel
     {
         if (_vault == null) return;
         var vault = _vault;
-        if (!GoogleTokens.HasRefreshToken) { Sync = SyncKind.NeedsLogin; Raise("sync"); return; }
+        if (!SyncStore.HasCredentials) { Sync = SyncKind.NeedsLogin; Raise("sync"); return; }
         Sync = SyncKind.Syncing; Raise("sync");
         try
         {
-            var remote = await DriveClient.Find();
+            var remote = await SyncStore.Find();
             _remoteFile = remote;
             if (ct.IsCancellationRequested) return;
             if (remote != null)
             {
-                var blob = await DriveClient.Download(remote);
+                var blob = await SyncStore.Download(remote);
                 var outcome = vault.MergeRemote(blob);
                 Audit("sync.pull", AccountEmail ?? "", outcome.LocalChanged ? "ada perubahan" : "tidak ada perubahan");
                 if (outcome.LocalChanged) { Reload(); Raise("data"); }
-                if (outcome.RemoteOutdated) { await DriveClient.Upload(vault.EncryptedBlob(), remote); Audit("sync.push", AccountEmail ?? ""); }
+                if (outcome.RemoteOutdated) { await SyncStore.Upload(vault.EncryptedBlob(), remote); Audit("sync.push", AccountEmail ?? "", SyncStore.Name); }
             }
             else
             {
-                await DriveClient.Upload(vault.EncryptedBlob(), null);
+                await SyncStore.Upload(vault.EncryptedBlob(), null);
+                Audit("sync.push", AccountEmail ?? "", $"{SyncStore.Name}: salinan pertama");
             }
             Sync = SyncKind.Synced; LastSynced = DateTimeOffset.Now; SyncError = null;
         }
@@ -546,7 +579,7 @@ internal sealed class AppModel
             // Master password diganti di perangkat lain: minta password baru lalu AdoptRemote
             Sync = SyncKind.NeedsPassword;
             SyncError = "Master password vault diganti di perangkat lain. Masukkan master password yang baru untuk melanjutkan sync.";
-            Audit("sync.pull", AccountEmail ?? "", "salinan Drive memakai master password lain", false);
+            Audit("sync.pull", AccountEmail ?? "", $"salinan {SyncStore.Name} memakai master password lain", false);
         }
         catch (Exception e) { Sync = SyncKind.Failed; SyncError = Errors.Text(e); }
         Raise("sync");
@@ -572,15 +605,15 @@ internal sealed class AppModel
     private async Task ChangePasswordCore(Vault vault, string oldPassword, string newPassword)
     {
         _syncCts?.Cancel();
-        DriveClient.RemoteFile? remote = null;
-        var syncing = AccountEmail != null && GoogleTokens.HasRefreshToken;
+        object? remote = null;
+        var syncing = AccountEmail != null && SyncStore.HasCredentials;
         if (syncing)
         {
             Sync = SyncKind.Syncing; Raise("sync");
-            remote = await DriveClient.Find();
+            remote = await SyncStore.Find();
             if (remote != null)
             {
-                var outcome = vault.MergeRemote(await DriveClient.Download(remote)); // KeyMismatch → dilempar ke pemanggil
+                var outcome = vault.MergeRemote(await SyncStore.Download(remote)); // KeyMismatch → dilempar ke pemanggil
                 if (outcome.LocalChanged) { Reload(); Raise("data"); }
             }
         }
@@ -588,7 +621,8 @@ internal sealed class AppModel
         if (HelloUnlock.HasStoredKey) HelloUnlock.Store(vault.ExportKey());
         if (syncing)
         {
-            await DriveClient.Upload(vault.EncryptedBlob(), remote);
+            // ETag lama sudah tidak berlaku setelah merge di atas: ambil ulang sebelum mengganti
+            await SyncStore.Upload(vault.EncryptedBlob(), await SyncStore.Find());
             Audit("sync.push", AccountEmail ?? "", "vault dengan master password baru");
             Sync = SyncKind.Synced; LastSynced = DateTimeOffset.Now; SyncError = null; Raise("sync");
         }
@@ -599,12 +633,12 @@ internal sealed class AppModel
     {
         if (_vault == null) throw new InvalidOperationException("Vault terkunci");
         var vault = _vault;
-        var remote = await DriveClient.Find() ?? throw new Exception("Salinan vault di Google Drive tidak ditemukan");
-        var blob = await DriveClient.Download(remote);
+        var remote = await SyncStore.Find() ?? throw new Exception($"Salinan vault di {SyncStore.Name} tidak ditemukan");
+        var blob = await SyncStore.Download(remote);
         var outcome = await Task.Run(() => vault.AdoptRemote(blob, newPassword));
         if (HelloUnlock.HasStoredKey) HelloUnlock.Store(vault.ExportKey());
         Reload(); Raise("data");
-        if (outcome.RemoteOutdated) await DriveClient.Upload(vault.EncryptedBlob(), remote);
+        if (outcome.RemoteOutdated) await SyncStore.Upload(vault.EncryptedBlob(), await SyncStore.Find());
         Sync = SyncKind.Synced; LastSynced = DateTimeOffset.Now; SyncError = null; Raise("sync");
     }
 
@@ -628,7 +662,7 @@ internal sealed class AppModel
         SyncKind.Synced => LastSynced is { } d && DateTimeOffset.Now - d < TimeSpan.FromMinutes(1) ? "Tersinkron" : $"Sinkron {Ui.Relative(LastSynced ?? DateTimeOffset.Now)}",
         SyncKind.Failed => "Sync gagal — klik untuk ulang",
         SyncKind.NeedsPassword => "Perlu master password baru",
-        _ => "Masuk ulang Google",
+        _ => $"Masuk ulang {SyncStore.Name}",
     };
 
     // MARK: Navigasi

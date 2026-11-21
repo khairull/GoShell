@@ -63,6 +63,8 @@ dipercaya di terminal juga dikenali SFTP/DB dan sebaliknya.
 | `%USERPROFILE%\.ssh\known_hosts` | Kunci host tepercaya (format OpenSSH, dipakai bersama `ssh.exe`) | Tidak (publik) | Tidak | Tidak |
 | Windows Credential Manager `GoShell/vault-key` | Kunci vault 32 byte untuk buka dengan Windows Hello | DPAPI (per user) | Tidak | Tidak |
 | Windows Credential Manager `GoShell/google-refresh-token` | Refresh token Google | DPAPI | Tidak | Tidak |
+| Windows Credential Manager `GoShell/nextcloud` | Server, login name, **app password** Nextcloud (Login Flow v2; bisa dicabut dari Nextcloud → Settings → Security) | DPAPI | Tidak | Tidak |
+| Nextcloud `Files/GoShell/vault.goshell` (bawaan https://gocloud.gorontaloprov.go.id) | Salinan blob vault terenkripsi apa adanya; unggahan memakai If-Match (ETag) agar tidak menimpa perubahan perangkat lain | Ya | — | — |
 | Google Drive `appDataFolder/vault.goshell` | Salinan blob vault terenkripsi apa adanya | Ya | — | — |
 | Registry `HKCU\Software\Classes\<skema OAuth>` | Handler URL redirect login Google (hanya bila client ID diisi) | — | — | Ya |
 
@@ -234,6 +236,17 @@ UI menampilkan peringatan kuning bila `tls_verify` dimatikan.
 
 ### 8.5 Riwayat perintah lebih aman
 Lihat §7 #10. Pengaturan `terminal.history` (aktif/nonaktif) dan tombol hapus riwayat.
+
+## 9a. Sync Nextcloud
+
+- Login: **Nextcloud Login Flow v2** — GoShell membuka halaman login server di browser (2FA berjalan seperti biasa),
+  lalu menerima *app password* khusus. Password akun tidak pernah masuk ke GoShell.
+- Server wajib HTTPS; halaman login & endpoint polling harus berada di server yang sama (cegah pengalihan ke situs lain).
+- Penyimpanan: WebDAV `remote.php/dav/files/<user>/GoShell/vault.goshell`. Yang diunggah hanya vault terenkripsi.
+- Konflik: `PUT` dengan `If-Match: <ETag>` (atau `If-None-Match: *` untuk file baru). Bila server berubah, unggahan
+  ditolak (412) dan sync diulang (gabung dulu, baru unggah).
+- Putuskan: `DELETE /ocs/v2.php/core/apppassword` (cabut app password di server) lalu hapus dari Credential Manager.
+- Diuji terhadap server tiruan `scripts/test-nextcloud-mock.py` (login, unggah, pulihkan di perangkat baru, cabut).
 
 ## 9. Sync Google Drive — konfigurasi
 

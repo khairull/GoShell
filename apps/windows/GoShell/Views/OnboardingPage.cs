@@ -79,17 +79,32 @@ internal sealed class OnboardingPage : Grid
 
     private UIElement Welcome()
     {
-        var google = Ui.Primary("Masuk dengan Google", G.Globe, () => _ = SignIn(), large: true).With(b => b.HorizontalAlignment = HorizontalAlignment.Stretch);
+        var nextcloud = Ui.Primary("Masuk dengan Nextcloud", G.Cloud, () => _ = SignInNextcloud(), large: true).With(b => b.HorizontalAlignment = HorizontalAlignment.Stretch);
+        UIElement? google = Config.GoogleConfigured
+            ? Ui.Secondary("Masuk dengan Google", G.Globe, () => _ = SignIn()).With(b => { b.HorizontalAlignment = HorizontalAlignment.Stretch; b.Padding = new Thickness(12, 10, 12, 10); })
+            : null;
         var local = Ui.Secondary("Pakai tanpa akun", null, () => _m.SetPhase(Phase.CreatePassword)).With(b => { b.HorizontalAlignment = HorizontalAlignment.Stretch; b.Padding = new Thickness(12, 10, 12, 10); });
         var note = Ui.Row(8, Ui.Icon(G.Shield, 13, Theme.AccentBrush),
-            Ui.Secondary("Data host dienkripsi di perangkatmu. Login Google hanya untuk sync lewat Google Drive milikmu.", 12, true).With(t => t.MaxWidth = 360));
+            Ui.Secondary("Data host dienkripsi di perangkatmu. Login Nextcloud/Google hanya untuk menyimpan salinan terenkripsi di penyimpananmu sendiri.", 12, true).With(t => t.MaxWidth = 360));
         note.HorizontalAlignment = HorizontalAlignment.Center;
         return Ui.Col(14,
             Logo(92),
             Center(Ui.Text("Selamat datang di GoShell", 28, FontWeights.Bold, wrap: true)),
             Typewriter("Semua servermu, satu terminal.", 700),
             new Border { Height = 18 },
-            google, local, new Border { Height = 6 }, note);
+            nextcloud, google, local, new Border { Height = 6 }, note);
+    }
+
+    private async Task SignInNextcloud()
+    {
+        if (_busy) return;
+        _busy = true;
+        try
+        {
+            var (ok, restore) = await NextcloudLogin.Run();
+            if (ok) _m.SetPhase(restore ? Phase.Restore : Phase.CreatePassword);
+        }
+        finally { _busy = false; }
     }
 
     private async Task SignIn()
@@ -108,7 +123,7 @@ internal sealed class OnboardingPage : Grid
 
     private UIElement CreatePassword()
     {
-        var pw = new PasswordBox { PlaceholderText = "Master password (min. 8 karakter)" };
+        var pw = new PasswordBox { PlaceholderText = "Master password (min. 10 karakter)" };
         var confirm = new PasswordBox { PlaceholderText = "Ulangi password" };
         var error = new InfoBar { Severity = InfoBarSeverity.Error, IsClosable = false, IsOpen = false };
         var strength = new ProgressBar { Maximum = 4, Value = 0, Height = 4 };
@@ -124,7 +139,7 @@ internal sealed class OnboardingPage : Grid
         async void Go()
         {
             error.IsOpen = false;
-            if (pw.Password.Length < 8) { error.Message = "Password minimal 8 karakter"; error.IsOpen = true; return; }
+            if (pw.Password.Length < 10) { error.Message = "Password minimal 10 karakter"; error.IsOpen = true; return; }
             if (pw.Password != confirm.Password) { error.Message = "Password tidak sama"; error.IsOpen = true; return; }
             submit.IsEnabled = false;
             try { await _m.CreateVault(pw.Password); }
@@ -135,7 +150,7 @@ internal sealed class OnboardingPage : Grid
         pw.KeyDown += (_, e) => { if (e.Key == VirtualKey.Enter) confirm.Focus(FocusState.Programmatic); };
         confirm.KeyDown += (_, e) => { if (e.Key == VirtualKey.Enter) Go(); };
         var desc = _m.PendingAccountEmail is { } email
-            ? $"Masuk sebagai {email}. Password ini mengunci vault-mu dan tidak pernah dikirim ke Google."
+            ? $"Masuk sebagai {email}. Password ini mengunci vault-mu dan tidak pernah dikirim ke server mana pun."
             : "Password ini mengunci semua host dan SSH key di perangkat ini.";
         var back = Ui.Plain(Ui.Row(6, Ui.Icon(G.Back, 11, Theme.Text2), Ui.Secondary("Kembali", 12.5)), () => _m.SetPhase(Phase.Welcome));
         back.HorizontalAlignment = HorizontalAlignment.Left;
@@ -176,7 +191,7 @@ internal sealed class OnboardingPage : Grid
         var fresh = Ui.Plain(Center(Ui.Secondary("Mulai vault baru saja", 12.5)), () => { _m.PendingRemoteBlob = null; _m.SetPhase(Phase.CreatePassword); });
         fresh.HorizontalAlignment = HorizontalAlignment.Center;
         return Ui.Col(12, Logo(64),
-            Center(Ui.Text("Vault ditemukan di Google Drive", 24, FontWeights.Bold, wrap: true)),
+            Center(Ui.Text($"Vault ditemukan di {SyncStore.Name}", 24, FontWeights.Bold, wrap: true)),
             Center(Ui.Secondary("Masukkan master password yang kamu pakai di perangkat lain untuk memulihkan host dan SSH key.", 13, true)),
             new Border { Height = 8 }, pw, error, submit, fresh);
     }

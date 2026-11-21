@@ -148,7 +148,7 @@ internal sealed class AccountPage : PageBase
         // Profil
         var avatar = Ui.Avatar(M.ProfileName, M.AccountEmail, 64);
         var name = Ui.Col(3, Ui.Text(M.ProfileName ?? M.AccountEmail ?? "Tanpa akun", 22, FontWeights.Bold),
-            Ui.Secondary(M.AccountEmail ?? "Data hanya tersimpan di PC ini. Hubungkan Google untuk sync antar perangkat.", 13, true));
+            Ui.Secondary(M.AccountEmail ?? "Data hanya tersimpan di PC ini. Hubungkan Nextcloud untuk sync antar perangkat.", 13, true));
         _body.Children.Add(Ui.Card(Ui.Columns("Auto,*", 16, avatar, name), 20, 16));
 
         // Statistik
@@ -169,11 +169,13 @@ internal sealed class AccountPage : PageBase
         _body.Children.Add(stats);
 
         // Sync
-        var syncCol = Ui.Col(10, Ui.Text("Sync Google Drive", 15, FontWeights.SemiBold));
+        var syncCol = Ui.Col(10, Ui.Text(M.AccountEmail == null ? "Sync antar perangkat" : $"Sync {SyncStore.Name}", 15, FontWeights.SemiBold));
         if (M.AccountEmail == null)
         {
-            syncCol.Children.Add(Ui.Secondary("Vault terenkripsi disimpan di folder tersembunyi Google Drive milikmu (appDataFolder). Google tidak bisa membacanya.", 12.5, true));
-            syncCol.Children.Add(Ui.Primary("Hubungkan Google Drive", G.Cloud, () => _ = Connect()).With(b => b.HorizontalAlignment = HorizontalAlignment.Left));
+            syncCol.Children.Add(Ui.Secondary("Vault yang sudah terenkripsi di PC ini disalin ke penyimpananmu sendiri, sehingga host & key ikut di perangkat lain. Penyedia penyimpanan tidak bisa membacanya.", 12.5, true));
+            var row = Ui.Row(8, Ui.Primary("Hubungkan Nextcloud", G.Cloud, () => _ = ConnectNextcloud()));
+            if (Config.GoogleConfigured) row.Children.Add(Ui.Secondary("Hubungkan Google Drive", G.Globe, () => _ = Connect()));
+            syncCol.Children.Add(row);
         }
         else
         {
@@ -182,10 +184,18 @@ internal sealed class AccountPage : PageBase
             syncCol.Children.Add(st);
             if (M.SyncError is { } err) syncCol.Children.Add(Ui.Text(err, 12, fg: Theme.Brush(Theme.Orange), wrap: true));
             var row = Ui.Row(8);
-            if (M.Sync == SyncKind.NeedsLogin) row.Children.Add(Ui.Primary("Masuk ulang Google", G.Globe, () => _ = Connect()));
+            if (M.Sync == SyncKind.NeedsLogin) row.Children.Add(SyncStore.Provider == SyncProvider.Nextcloud
+                ? Ui.Primary("Masuk ulang Nextcloud", G.Cloud, () => _ = ConnectNextcloud())
+                : Ui.Primary("Masuk ulang Google", G.Globe, () => _ = Connect()));
             else if (M.Sync == SyncKind.NeedsPassword) row.Children.Add(Ui.Primary("Masukkan master password baru", G.Key, () => _ = AdoptRemote()));
             else row.Children.Add(Ui.Secondary("Sinkronkan sekarang", G.Sync, M.SyncNow));
-            row.Children.Add(Ui.Secondary("Putuskan akun Google", null, M.DisconnectGoogle, Theme.Brush("#E5484D")));
+            row.Children.Add(Ui.Secondary($"Putuskan {SyncStore.Name}", null, async () =>
+            {
+                var msg = SyncStore.Provider == SyncProvider.Nextcloud
+                    ? "App password GoShell di Nextcloud akan dicabut. Salinan vault terenkripsi di Nextcloud tidak dihapus."
+                    : "Login Google di PC ini dilupakan. Salinan vault terenkripsi di Drive tidak dihapus.";
+                if (await Ui.Confirm($"Putuskan {SyncStore.Name}?", msg, "Putuskan")) M.DisconnectGoogle();
+            }, Theme.Brush("#E5484D")));
             syncCol.Children.Add(row);
         }
         _body.Children.Add(Ui.Card(syncCol, 18, 14));
@@ -258,12 +268,12 @@ internal sealed class AccountPage : PageBase
 
         // Keluar
         var outCol = Ui.Col(10, Ui.Text("Keluar", 15, FontWeights.SemiBold),
-            Ui.Secondary("Keluar memutus login Google dan mengunci vault. Pilih hapus jika PC ini bukan milikmu.", 12.5, true),
+            Ui.Secondary("Keluar memutus sync dan mengunci vault. Pilih hapus jika PC ini bukan milikmu.", 12.5, true),
             Ui.Row(8,
-                Ui.Secondary("Keluar", G.SignOut, async () => { if (await Ui.Confirm("Keluar dari akun?", "Vault dikunci dan login Google diputus. Data tetap terenkripsi di PC ini.", "Keluar", false)) M.SignOut(false); }),
+                Ui.Secondary("Keluar", G.SignOut, async () => { if (await Ui.Confirm("Keluar dari akun?", "Vault dikunci dan sync diputus. Data tetap terenkripsi di PC ini.", "Keluar", false)) M.SignOut(false); }),
                 Ui.Secondary("Keluar & hapus data dari PC ini", G.Delete, async () =>
                 {
-                    if (await Ui.Confirm("Hapus semua data dari PC ini?", "Vault lokal dan kunci Windows Hello dihapus. Salinan di Google Drive tidak dihapus, jadi bisa dipulihkan dengan login lagi.", "Hapus & keluar"))
+                    if (await Ui.Confirm("Hapus semua data dari PC ini?", $"Vault lokal dan kunci Windows Hello dihapus. Salinan terenkripsi di {SyncStore.Name} tidak dihapus, jadi bisa dipulihkan dengan login lagi.", "Hapus & keluar"))
                         M.SignOut(true);
                 }, Theme.Brush("#E5484D"))));
         _body.Children.Add(Ui.Card(outCol, 18, 14));
@@ -280,7 +290,7 @@ internal sealed class AccountPage : PageBase
         var error = new InfoBar { IsOpen = false, IsClosable = false, Severity = InfoBarSeverity.Error };
         var busy = new ProgressRing { Width = 16, Height = 16, IsActive = false };
         var note = Ui.Secondary(M.AccountEmail != null
-            ? "Salinan di Google Drive digabung dulu, lalu diganti dengan vault ber-password baru. Perangkat lain akan diminta password baru."
+            ? $"Salinan di {SyncStore.Name} digabung dulu, lalu diganti dengan vault ber-password baru. Perangkat lain akan diminta password baru."
             : "Vault di PC ini dienkripsi ulang dengan password dan salt baru.", 12, true).With(t => t.MaxWidth = 360);
         var d = Ui.Dialog("Ganti master password", Ui.Col(10, note, oldPw, newPw, confirm, error, busy), "Ganti password");
         d.PrimaryButtonClick += async (s, args) =>
@@ -336,6 +346,13 @@ internal sealed class AccountPage : PageBase
 
     private static async Task EnableHelloToggle(ToggleSwitch t) => t.IsEnabled = await HelloUnlock.IsAvailable() || HelloUnlock.HasStoredKey;
 
+    private async Task ConnectNextcloud()
+    {
+        var (ok, _) = await NextcloudLogin.Run();
+        if (ok) M.Flash($"Tersambung ke Nextcloud sebagai {M.AccountEmail}");
+        Render();
+    }
+
     private async Task Connect()
     {
         try { await M.SignInGoogle(); }
@@ -360,7 +377,7 @@ internal sealed class AboutPage : PageBase
         var tagline = Ui.Text("Semua servermu, satu terminal.", 14, fg: Theme.Text2, mono: true).With(t => t.HorizontalAlignment = HorizontalAlignment.Center);
         var badges = Ui.Row(8, Ui.Badge($"VERSI {Config.Version}"), Ui.Badge($"CORE {uniffi.goshell_core.GoshellCoreMethods.CoreVersion()}", Theme.Accent2), Ui.Badge("MIT", Theme.Accent3));
         badges.HorizontalAlignment = HorizontalAlignment.Center;
-        var desc = Ui.Secondary("SSH client native untuk Windows & macOS — gratis, tanpa iklan, tanpa server. Host, SSH key, dan snippet dienkripsi di perangkatmu dan tersinkron lewat Google Drive milikmu sendiri.", 13.5, true)
+        var desc = Ui.Secondary("SSH client native untuk Windows & macOS — gratis, tanpa iklan, tanpa server. Host, SSH key, dan snippet dienkripsi di perangkatmu dan tersinkron lewat Nextcloud atau Google Drive milikmu sendiri.", 13.5, true)
             .With(t => { t.TextAlignment = TextAlignment.Center; t.MaxWidth = 540; t.HorizontalAlignment = HorizontalAlignment.Center; });
         var links = Ui.Row(10,
             Ui.Secondary("Website", G.Globe, () => Ui.Open(Config.Website)),
@@ -377,7 +394,7 @@ internal sealed class AboutPage : PageBase
         var info = Ui.Col(0,
             InfoRow("Berbasis", "Djie Shell oleh Adjie Kurniawan (MIT)"), InfoRow("Antarmuka", "WinUI 3 (native Windows)"),
             InfoRow("Inti", "goshell-core · Rust (vault, sync, keychain)"), InfoRow("Enkripsi", "Argon2id + XChaCha20-Poly1305"),
-            InfoRow("Terminal", "xterm.js · ConPTY · OpenSSH"), InfoRow("Sync", "Google Drive (appDataFolder), zero-knowledge", true));
+            InfoRow("Terminal", "xterm.js · ConPTY · OpenSSH"), InfoRow("Sync", "Nextcloud (WebDAV) / Google Drive (appDataFolder), zero-knowledge", true));
         var infoCard = Ui.Card(info, 4).With(c => { c.MaxWidth = 560; c.HorizontalAlignment = HorizontalAlignment.Center; });
         var legal = Ui.Row(14,
             Ui.Plain(Ui.Text("Kebijakan Privasi", 12, fg: Theme.AccentBrush), () => Ui.Open(Config.Privacy)),
