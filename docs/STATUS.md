@@ -73,7 +73,8 @@ Diperbarui: 2026-11-21. Legenda: ✅ selesai & teruji · 🟡 terkompilasi, **be
 | Rekam sesi ke file (per sesi lewat menu tab/terminal, atau semua sesi otomatis; teks bersih atau mentah; penanda merah di tab; tercatat di audit) | ✅ rekam otomatis diuji (teks bersih benar); 🟡 rekam manual via menu & mode mentah belum diklik |
 | Split pane (2–4 panel; berdampingan/atas-bawah; panel aktif lewat klik; menu tab) | ✅ 2 panel diuji (split, pindah fokus, ubah susunan); 🟡 grid 3–4 panel belum diuji |
 | Broadcast / multi-exec (panel split atau semua sesi tersambung; konfirmasi + penanda oranye; audit) | ✅ diuji: ketikan masuk ke kedua panel saat aktif, hanya panel aktif saat mati |
-| SFTP ikut folder, X11, Telnet/serial, Zmodem | ⬜ tahap 5–8 |
+| SFTP ikut folder terminal (OSC 7; menu tab "Buka SFTP di <folder>") | ✅ diuji: `cd` di terminal → panel server SFTP pindah folder; 🟡 baris pengaturan OSC 7 untuk bash/zsh (opsi "Lacak folder terminal", bawaan mati) belum diuji di shell Linux sungguhan |
+| X11, Telnet/serial, Zmodem | ⬜ tahap 6–8 |
 
 ## Langkah berikutnya
 

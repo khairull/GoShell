@@ -185,7 +185,11 @@ impl russh::server::Handler for Conn {
                         exit = true;
                         break;
                     }
-                    if !line.trim().is_empty() {
+                    if let Some(dir) = line.trim().strip_prefix("cd ") {
+                        // Seperti shell dengan OSC 7: laporkan folder kerja baru (untuk uji "SFTP ikut terminal")
+                        let dir = normalize(dir.trim());
+                        out.extend_from_slice(format!("\x1b]7;file://uji{dir}\x07").as_bytes());
+                    } else if !line.trim().is_empty() {
                         out.extend_from_slice(format!("anda mengetik: {}\r\n", line.trim()).as_bytes());
                     }
                     line.clear();

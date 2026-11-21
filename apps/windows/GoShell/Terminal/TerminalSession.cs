@@ -40,6 +40,16 @@ internal sealed class TerminalSession
     private string? _logId;
     private SessionRecorder? _recorder;
 
+    /// <summary>Folder kerja shell di server (dari OSC 7), bila diketahui.</summary>
+    public string? Cwd { get; private set; }
+
+    /// <summary>
+    /// Baris pengaturan OSC 7 untuk bash & zsh (hanya untuk sesi ini; .bashrc tidak diubah). Diawali spasi agar
+    /// tidak masuk riwayat shell (HISTCONTROL=ignorespace / HIST_IGNORE_SPACE).
+    /// </summary>
+    private const string CwdSetup =
+        @" __gs7(){ printf '\033]7;file://%s%s\033\\' ""${HOSTNAME:-$HOST}"" ""$PWD""; }; if [ -n ""$ZSH_VERSION"" ]; then precmd_functions+=(__gs7); else PROMPT_COMMAND=""__gs7${PROMPT_COMMAND:+;$PROMPT_COMMAND}""; fi; __gs7" + "\r";
+
     /// <summary>Sedang merekam output ke file.</summary>
     public bool Recording => _recorder != null;
     public string? RecordingPath => _recorder?.FilePath;
@@ -136,6 +146,10 @@ internal sealed class TerminalSession
                 break;
             case "focused":
                 _model.PaneFocused(this);
+                break;
+            case "cwd":
+                var path = m.GetProperty("path").GetString();
+                if (!string.IsNullOrEmpty(path) && path != Cwd) { Cwd = path; _model.TerminalCwdChanged(this); }
                 break;
         }
     }
@@ -354,6 +368,9 @@ internal sealed class TerminalSession
             State = Status.Connected;
             Changed?.Invoke();
             _model.SessionStatusChanged();
+            // Lacak folder kerja (opsional): pasang OSC 7 di shell server sebelum perintah awal
+            if (!IsLocal && Settings.Bool(Settings.TrackCwd, false))
+                _ = Task.Delay(350).ContinueWith(_ => _dq.TryEnqueue(() => WriteInput(CwdSetup)));
             var commands = new[] { Host.StartupSnippet, _run }.Where(c => !string.IsNullOrEmpty(c)).ToList();
             for (int i = 0; i < commands.Count; i++)
             {

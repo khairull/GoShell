@@ -103,6 +103,7 @@ internal static class Settings
     public const string LogAll = "terminal.logAll";                      // rekam semua sesi otomatis (default mati)
     public const string LogDir = "terminal.logDir";                      // folder log sesi (kosong = Dokumen\GoShell Logs)
     public const string LogRaw = "terminal.logRaw";                      // simpan mentah dengan escape ANSI (default: teks bersih)
+    public const string TrackCwd = "terminal.trackCwd";                  // lacak folder kerja (OSC 7) agar SFTP ikut terminal
     public const string History = "terminal.history";       // simpan riwayat perintah (default aktif)
     public const string LocalShell = "terminal.localShell";   // shell bawaan tab terminal lokal        // daftar database & tabel di kiri
 }

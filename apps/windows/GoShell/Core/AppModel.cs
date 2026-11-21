@@ -764,6 +764,22 @@ internal sealed class AppModel
 
     // MARK: SFTP
 
+    /// <summary>Folder kerja terminal berubah (OSC 7): SFTP ke host yang sama ikut pindah folder.</summary>
+    public void TerminalCwdChanged(TerminalSession s)
+    {
+        if (s.Cwd is not { } cwd || s.Id != ActiveSessionId) return;
+        if (Sftp.Host?.Id == s.Host.Id && Sftp.State == SftpModel.Status.Connected && Sftp.RemotePath != cwd)
+            _ = Sftp.OpenRemote(cwd);
+    }
+
+    /// <summary>Buka SFTP ke host sesi ini, langsung di folder kerja terminal bila diketahui.</summary>
+    public async Task OpenSftpHere(TerminalSession s)
+    {
+        if (Sftp.Host?.Id != s.Host.Id || Sftp.State != SftpModel.Status.Connected) await OpenSftp(s.Host);
+        else { Section = Section.Sftp; ActiveSessionId = null; Raise("nav"); }
+        if (s.Cwd is { } cwd && Sftp.State == SftpModel.Status.Connected) await Sftp.OpenRemote(cwd);
+    }
+
     public async Task OpenSftp(Host h)
     {
         Section = Section.Sftp;

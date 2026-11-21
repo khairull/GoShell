@@ -212,6 +212,15 @@
   }
 
   term.onData((d) => { post({ t: 'in', d }); consume(d); });
+  // OSC 7 (file://host/folder): folder kerja shell, dipakai SFTP "ikut terminal"
+  term.parser.registerOscHandler(7, (data) => {
+    try {
+      const u = new URL(data);
+      if (u.protocol === 'file:') post({ t: 'cwd', path: decodeURIComponent(u.pathname) || '/' });
+    } catch (_) {}
+    return true;
+  });
+
   // Fokus panel (split pane): beri tahu app agar panel ini menjadi sesi aktif
   if (term.textarea) term.textarea.addEventListener('focus', () => post({ t: 'focused' }));
   term.onTitleChange((s) => post({ t: 'title', s }));

@@ -191,9 +191,9 @@ internal sealed class AccountPage : PageBase
         _body.Children.Add(Ui.Card(syncCol, 18, 14));
 
         // Terminal
-        ToggleSwitch Toggle(string key)
+        ToggleSwitch Toggle(string key, bool fallback = true)
         {
-            var t = new ToggleSwitch { IsOn = Settings.Bool(key, true), OnContent = "", OffContent = "", MinWidth = 0 };
+            var t = new ToggleSwitch { IsOn = Settings.Bool(key, fallback), OnContent = "", OffContent = "", MinWidth = 0 };
             t.Toggled += (_, _) => { Settings.Set(key, t.IsOn); foreach (var s in M.Sessions) s.PushConfig(); };
             return t;
         }
@@ -205,6 +205,10 @@ internal sealed class AccountPage : PageBase
             Ui.Col(1, Ui.Text("Konfirmasi tempel beberapa baris", 13, FontWeights.Medium),
                 Ui.Secondary("Tampilkan pratinjau sebelum menempel teks multi-baris, karena setiap baris bisa langsung dijalankan.", 11.5, true)),
             Toggle(Settings.ConfirmMultiline));
+        var cwdRow = Ui.Columns("Auto,*,Auto", 12, Ui.Icon(G.Folder, 18, Theme.AccentBrush),
+            Ui.Col(1, Ui.Text("Lacak folder terminal (SFTP ikut cd)", 13, FontWeights.Medium),
+                Ui.Secondary("Saat connect, GoShell mengirim satu baris pengaturan ke bash/zsh (hanya untuk sesi itu, tidak masuk riwayat, .bashrc tidak diubah) agar SFTP mengikuti folder terminal.", 11.5, true)),
+            Toggle(Settings.TrackCwd, false));
         var logAll = new ToggleSwitch { IsOn = Settings.Bool(Settings.LogAll, false), OnContent = "", OffContent = "", MinWidth = 0 };
         logAll.Toggled += (_, _) => { Settings.Set(Settings.LogAll, logAll.IsOn); M.Audit("settings.log", "", logAll.IsOn ? "rekam semua sesi: aktif" : "rekam semua sesi: mati"); };
         var logRow = Ui.Columns("Auto,*,Auto", 12, Ui.Icon(G.Save, 18, Theme.AccentBrush),
@@ -223,7 +227,7 @@ internal sealed class AccountPage : PageBase
             if (f != null) { Settings.Set(Settings.LogDir, f.Path); Render(); }
         });
         var openDir = Ui.Secondary("Buka folder", null, () => { System.IO.Directory.CreateDirectory(SessionRecorder.Dir); Ui.Open(SessionRecorder.Dir); });
-        _body.Children.Add(Ui.Card(Ui.Col(12, Ui.Text("Terminal", 15, FontWeights.SemiBold), puttyRow, Ui.Divider(), multiRow, Ui.Divider(), logRow, Ui.Row(10, logRaw, pickDir, openDir)), 18, 14));
+        _body.Children.Add(Ui.Card(Ui.Col(12, Ui.Text("Terminal", 15, FontWeights.SemiBold), puttyRow, Ui.Divider(), multiRow, Ui.Divider(), cwdRow, Ui.Divider(), logRow, Ui.Row(10, logRaw, pickDir, openDir)), 18, 14));
 
         // Keamanan
         var hello = new ToggleSwitch { IsOn = HelloUnlock.HasStoredKey, OnContent = "", OffContent = "", MinWidth = 0, IsEnabled = false };
