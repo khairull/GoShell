@@ -131,6 +131,7 @@ internal static class Settings
     public const string HostIcon = "hosts.icon";                         // ikon host global: default | os | glyph:<kode> | image:<data URL>
     public const string AutoOsTag = "hosts.autoOsTag";                   // deteksi OS saat connect → tag otomatis (default aktif)
     public const string HostGrouping = "hosts.grouping";                 // pengelompokan daftar host: group | os
+    public const string KnownHostsMigrated = "knownhosts.migrated";     // ~/.ssh/known_hosts sudah diimpor ke vault (sekali)
     public const string LogRetentionDays = "logs.retentionDays";         // hapus rekaman lebih tua dari N hari (0 = tidak pernah; default 30)
     public const string LogMaxFileMb = "logs.maxFileMb";                 // rotasi: ukuran maks satu file rekaman (default 10 MB)
     public const string LogMaxTotalMb = "logs.maxTotalMb";               // total maks folder rekaman, hapus terlama (0 = tanpa batas; default 500)
@@ -151,7 +152,12 @@ internal static class Errors
         CoreException.AlreadyExists => "Vault sudah ada",
         CoreException.NotFound => "Data tidak ditemukan",
         CoreException.WeakPassword => "Master password minimal 10 karakter",
-        CoreException.KeyMismatch => "Vault di Google Drive memakai master password lain",
+        CoreException.KeyMismatch => "Salinan vault di cloud memakai master password lain",
+        CoreException.VaultTooNew v => $"Vault ini dibuat oleh GoShell versi yang lebih baru (skema {v.found}, didukung {v.supported}). Perbarui GoShell.",
+        CoreException.CloudAuth ca => $"Sesi login {ca.provider} berakhir — hubungkan ulang di Akun",
+        CoreException.Cloud cl => $"Cloud: {cl.msg}",
+        CoreException.SyncConflict => "Salinan vault di cloud baru saja berubah dari perangkat lain — sync akan diulang",
+        CoreException.HostKeyConflict hc => $"Ada lebih dari satu kunci tepercaya untuk {hc.host}:{hc.port} ({hc.fingerprints}). Selesaikan di halaman Known Hosts.",
         CoreException.InvalidKey k => $"SSH key tidak valid: {k.msg}",
         CoreException.Corrupt c => $"File vault rusak: {c.msg}",
         CoreException.Ssh s => $"Koneksi SSH gagal: {s.msg}",
@@ -235,52 +241,6 @@ internal static class CommandHistory
     public static bool LooksSecret(string cmd) => Secret.IsMatch(cmd);
 }
 
-/// <summary>Satu baris ~/.ssh/known_hosts.</summary>
-internal sealed record KnownHost(int Line, string Hosts, string KeyType, string Fingerprint)
-{
-    public bool IsHashed => Hosts.StartsWith("|1|");
-    public string ShortType => KeyType.Replace("ssh-", "").Replace("ecdsa-sha2-", "").ToUpperInvariant();
-    public string Display(bool hidden) => IsHashed ? "Host ter-hash" : hidden ? string.Join(", ", Hosts.Split(',').Select(_ => "••••••")) : Hosts;
-}
-
-internal static class KnownHostsFile
-{
-    public static string FilePath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".ssh", "known_hosts");
-
-    public static List<KnownHost> Read()
-    {
-        var result = new List<KnownHost>();
-        string[] lines;
-        try { lines = File.ReadAllText(FilePath).Split('\n'); } catch { return result; }
-        for (int i = 0; i < lines.Length; i++)
-        {
-            var line = lines[i].Trim();
-            if (line.Length == 0 || line.StartsWith('#')) continue;
-            var parts = line.Split(' ', StringSplitOptions.RemoveEmptyEntries).ToList();
-            if (parts.Count > 0 && parts[0].StartsWith('@')) parts.RemoveAt(0);
-            if (parts.Count < 3) continue;
-            try
-            {
-                var key = Convert.FromBase64String(parts[2]);
-                var digest = Convert.ToBase64String(SHA256.HashData(key)).TrimEnd('=');
-                result.Add(new KnownHost(i, parts[0], parts[1], "SHA256:" + digest));
-            }
-            catch { }
-        }
-        return result;
-    }
-
-    /// <summary>Hapus satu baris; salinan lama disimpan sebagai known_hosts.old (seperti ssh-keygen -R).</summary>
-    public static void Remove(int index)
-    {
-        var lines = File.ReadAllText(FilePath).Split('\n').ToList();
-        if (index >= lines.Count) return;
-        File.Copy(FilePath, FilePath + ".old", true);
-        lines.RemoveAt(index);
-        File.WriteAllText(FilePath, string.Join("\n", lines));
-    }
-}
-
 /// <summary>Windows Credential Manager (pengganti Keychain macOS).</summary>
 internal static class CredentialStore
 {
@@ -308,8 +268,22 @@ internal static class CredentialStore
 
     private const uint Generic = 1, LocalMachine = 2;
 
+    /// <summary>
+    /// Build debug dengan folder data uji (GOSHELL_DATA_DIR) memakai target kredensial TERPISAH, agar uji tidak pernah
+    /// membaca/menimpa kredensial GoShell asli (app password GoCloud, token Google, kunci Windows Hello).
+    /// </summary>
+    internal static string Scoped(string target)
+    {
+#if DEBUG
+        if (Environment.GetEnvironmentVariable("GOSHELL_DATA_DIR") is { Length: > 0 } dir)
+            return "GoShellTest-" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(dir.ToLowerInvariant())))[..10] + "/" + target;
+#endif
+        return target;
+    }
+
     public static void Save(string target, byte[] secret)
     {
+        target = Scoped(target);
         var blob = Marshal.AllocHGlobal(secret.Length);
         try
         {
@@ -326,6 +300,7 @@ internal static class CredentialStore
 
     public static byte[]? Read(string target)
     {
+        target = Scoped(target);
         if (!CredReadW(target, Generic, 0, out var p)) return null;
         try
         {
@@ -337,7 +312,7 @@ internal static class CredentialStore
         finally { CredFree(p); }
     }
 
-    public static void Delete(string target) => CredDeleteW(target, Generic, 0);
+    public static void Delete(string target) => CredDeleteW(Scoped(target), Generic, 0);
 }
 
 internal static class HostExt

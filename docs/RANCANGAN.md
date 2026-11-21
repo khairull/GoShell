@@ -58,6 +58,8 @@ dipercaya di terminal juga dikenali SFTP/DB dan sebaliknya.
 | `Dokumen\GoShell Logs\*.gslog` (folder bisa diganti) | Rekaman sesi terminal — AES-256-GCM per potongan, kunci per file = HMAC(kunci rekaman dari vault, fileId); rotasi per ukuran (`-partN`), hapus otomatis per umur & total ukuran (Akun → Penyimpanan log) | Ya | Tidak | Ya |
 | `%LOCALAPPDATA%\GoShell\settings.json` (tambahan) | `ui.sidebarCollapsed`, `hosts.statusPing`, `hosts.statusTcp`, `hosts.icon`, `hosts.autoOsTag`, `hosts.grouping`, `sync.providers` (mis. `nextcloud,google`) | Tidak (bukan rahasia) | Tidak | Tidak |
 | Vault: `Host.icon`, `Host.os` | Ikon per host (gambar ≤ 96 KB sebagai data URL PNG/JPEG) & OS terdeteksi | Ya | Ya | — |
+| Vault: `known_hosts` (skema 2) | Kunci host tepercaya, ikut sync antar perangkat; konflik ditandai | Ya | Ya | — |
+| `%LOCALAPPDATA%\GoShell\known_hosts` (+ `.exported`) | Ekspor known_hosts vault untuk `ssh.exe -o UserKnownHostsFile=`; baris baru dari ssh.exe diimpor kembali ke vault | Tidak (kunci publik) | Tidak | Tidak |
 | Named pipe `goshell-askpass-<pid>-<acak>` | Broker askpass: ssh.exe/askpass meminta password/passphrase/password proxy dengan token per sesi; rahasia tidak pernah ada di environment proses ssh | — (hanya user ini, `CurrentUserOnly`) | Tidak | Tidak |
 | `%LOCALAPPDATA%\GoShell\WebView2\` | Profil WebView2 terminal | — | Tidak | Tidak |
 | `%LOCALAPPDATA%\GoShell\error.log` | Crash log (tanpa rahasia) | Tidak | Tidak | Tidak |

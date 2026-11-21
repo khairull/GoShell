@@ -188,58 +188,6 @@ internal static class GoogleTokens
     }
 }
 
-/// <summary>Akses vault.goshell di appDataFolder Google Drive (folder tersembunyi khusus app).</summary>
-internal static class DriveClient
-{
-    public const string FileName = "vault.goshell";
-    public sealed record RemoteFile(string Id);
-
-    public static async Task<RemoteFile?> Find()
-    {
-        var q = Uri.EscapeDataString($"name = '{FileName}' and trashed = false");
-        var url = $"https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&q={q}&fields=files(id,modifiedTime)&orderBy=modifiedTime%20desc";
-        var data = await Send(new HttpRequestMessage(HttpMethod.Get, url));
-        using var doc = JsonDocument.Parse(data);
-        var files = doc.RootElement.GetProperty("files");
-        return files.GetArrayLength() == 0 ? null : new RemoteFile(files[0].GetProperty("id").GetString()!);
-    }
-
-    public static Task<byte[]> Download(RemoteFile f) =>
-        Send(new HttpRequestMessage(HttpMethod.Get, $"https://www.googleapis.com/drive/v3/files/{f.Id}?alt=media"));
-
-    public static async Task Upload(byte[] blob, RemoteFile? replacing)
-    {
-        if (replacing != null)
-        {
-            var req = new HttpRequestMessage(HttpMethod.Patch, $"https://www.googleapis.com/upload/drive/v3/files/{replacing.Id}?uploadType=media")
-            { Content = new ByteArrayContent(blob) };
-            req.Content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
-            await Send(req);
-            return;
-        }
-        var multi = new MultipartContent("related", "goshell-" + Guid.NewGuid().ToString("N"));
-        var meta = new StringContent($"{{\"name\":\"{FileName}\",\"parents\":[\"appDataFolder\"]}}", Encoding.UTF8, "application/json");
-        var body = new ByteArrayContent(blob);
-        body.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
-        multi.Add(meta); multi.Add(body);
-        await Send(new HttpRequestMessage(HttpMethod.Post, "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart") { Content = multi });
-    }
-
-    private static async Task<byte[]> Send(HttpRequestMessage req)
-    {
-        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", await GoogleTokens.ValidAccessToken());
-        var resp = await GoogleAuth.Http.SendAsync(req);
-        var data = await resp.Content.ReadAsByteArrayAsync();
-        if (!resp.IsSuccessStatusCode)
-        {
-            if ((int)resp.StatusCode == 401) { GoogleTokens.Forget(); throw new NotSignedInException(); }
-            var msg = Encoding.UTF8.GetString(data);
-            throw new Exception($"Google Drive error {(int)resp.StatusCode}: {msg[..Math.Min(200, msg.Length)]}");
-        }
-        return data;
-    }
-}
-
 /// <summary>
 /// Buka vault dengan Windows Hello. Kunci vault TIDAK disimpan mentah: ia dibungkus (AES-256-GCM) dengan kunci
 /// yang diturunkan dari tanda tangan kunci Windows Hello (KeyCredential, kunci privat RSA di TPM / Passport KSP).
@@ -254,7 +202,8 @@ internal static class DriveClient
 internal static class HelloUnlock
 {
     private const string Target = "GoShell/vault-key";
-    private const string KeyName = "GoShell vault";
+    // Build uji (GOSHELL_DATA_DIR) memakai kunci Hello terpisah dari aplikasi asli
+    private static string KeyName => CredentialStore.Scoped("GoShell vault");
     private static readonly byte[] Magic = "GSH2"u8.ToArray();
     private static readonly byte[] WrapLabel = "GoShell Hello wrap v1"u8.ToArray();
     private const int BlobLen = 4 + 32 + 12 + 32 + 16;

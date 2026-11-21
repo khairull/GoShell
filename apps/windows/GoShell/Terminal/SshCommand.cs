@@ -47,9 +47,8 @@ internal sealed class SshCommand
         Args.AddRange(["-p", host.Port.ToString(), "-o", "ServerAliveInterval=30",
             // Host baru harus dikonfirmasi pengguna; fingerprint berubah selalu ditolak OpenSSH.
             "-o", "StrictHostKeyChecking=ask"]);
-#if DEBUG
-        if (Environment.GetEnvironmentVariable("GOSHELL_TEST_KNOWN_HOSTS") is { Length: > 0 } kh) Args.AddRange(["-o", $"UserKnownHostsFile={kh}"]);
-#endif
+        // known_hosts dari vault GoShell (tersinkron), bukan ~/.ssh/known_hosts
+        Args.AddRange(["-o", KnownHostsOption()]);
         if (!string.IsNullOrEmpty(host.Username)) Args.AddRange(["-l", host.Username]);
         if (host.AgentForwarding) Args.Add("-A");
         // X11: trusted (-Y) karena OpenSSH Windows tidak punya xauth untuk forwarding untrusted (-X)
@@ -60,9 +59,7 @@ internal sealed class SshCommand
         if (jump != null)
         {
             var jargs = new List<string> { "-o", "StrictHostKeyChecking=ask", "-o", "ServerAliveInterval=30" };
-#if DEBUG
-            if (Environment.GetEnvironmentVariable("GOSHELL_TEST_KNOWN_HOSTS") is { Length: > 0 } jkh) jargs.AddRange(["-o", $"UserKnownHostsFile={jkh}"]);
-#endif
+            jargs.AddRange(["-o", KnownHostsOption()]);
             if (!string.IsNullOrEmpty(jump.Username)) jargs.AddRange(["-l", jump.Username]);
             jargs.AddRange(["-p", jump.Port.ToString()]);
             grant.JumpHost = jump.Hostname.Trim();
@@ -143,6 +140,19 @@ internal sealed class SshCommand
         }
         // Jangan wariskan rahasia lama dari environment GoShell sendiri (versi sebelumnya)
         foreach (var k in new[] { "GOSHELL_SECRET", "GOSHELL_JUMP_SECRET", "GOSHELL_PROXY_PASS" }) Env.Remove(k);
+    }
+
+    /// <summary>
+    /// <c>UserKnownHostsFile=</c> berkas yang ditulis GoShell dari vault. Host baru yang diterima pengguna di terminal
+    /// ditulis ssh.exe ke berkas ini lalu dibawa GoShell ke vault (lihat <c>AppModel.SyncKnownHostsFile</c>).
+    /// </summary>
+    private static string KnownHostsOption()
+    {
+#if DEBUG
+        if (Environment.GetEnvironmentVariable("GOSHELL_TEST_KNOWN_HOSTS") is { Length: > 0 } kh) return $"UserKnownHostsFile={kh}";
+#endif
+        var p = AppModel.KnownHostsPath;
+        return p.Contains(' ') ? $"UserKnownHostsFile=\"{p}\"" : $"UserKnownHostsFile={p}";
     }
 
     /// <summary>Baris perintah lengkap (dengan kutip ala Windows).</summary>

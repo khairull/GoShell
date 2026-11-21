@@ -56,6 +56,19 @@ Diperbarui: 2026-11-21. Legenda: ✅ selesai & teruji · 🟡 terkompilasi, **be
 | 18 | X11 trusted tanpa peringatan tegas | — | ✅ konfirmasi saat diaktifkan + peringatan di editor |
 | 19 | Rekaman sesi teks polos | ✅ `recording_key` | ✅ `.gslog` AES-256-GCM, penampil & ekspor (dengan peringatan), rotasi per ukuran, hapus otomatis per umur/total, masa simpan audit log bisa diatur, rekaman teks lama dienkripsi otomatis. Diuji: berkas tanpa teks polos, dekripsi di penampil, hapus file 40 hari, migrasi `.log` → `.gslog`. Rotasi per ukuran belum diuji E2E |
 
+## Windows 0.2 (core bersama dengan Android)
+
+| Perubahan | Status | Catatan uji |
+|---|---|---|
+| Core diambil dari branch `android` (038c13c): TLS rustls, sync di core, known_hosts di vault, skema vault 2, ShellSession | ✅ | 37 unit + 5 integrasi lulus (termasuk sync Nextcloud tiruan & known_hosts vault) |
+| TLS MySQL/MariaDB tidak lagi panic (rustls) | 🟡 | Uji TLS lokal di core lulus; belum diuji ke server DB sungguhan |
+| Sync GoCloud/Google memakai `Vault.sync` core; `push_replace` baru untuk ganti master password | ✅ | E2E app → server tiruan: Login Flow v2, unggah vault `GOSH` |
+| known_hosts tersimpan di vault & ikut sync; ssh.exe memakai `%LOCALAPPDATA%\GoShell\known_hosts` (diekspor dari vault); host baru dari terminal dibawa ke vault (FileSystemWatcher); hanya baris baru yang diimpor sehingga host terhapus tidak hidup lagi | ✅ | E2E: terima fingerprint di dialog → muncul di Known Hosts; hapus → tidak kembali |
+| Halaman Known Hosts dari vault + peringatan konflik + impor `~/.ssh/known_hosts` (migrasi otomatis sekali) | ✅ | — |
+| `VaultTooNew`: pesan "perbarui GoShell" | ✅ | — |
+| Build debug dengan `GOSHELL_DATA_DIR` memakai target Credential Manager & kunci Hello terpisah (tidak menyentuh kredensial asli) | ✅ | Ditemukan saat uji: instance uji sempat memakai/menimpa kredensial GoCloud asli |
+| **Wajib:** pasang Windows 0.2 di semua perangkat sebelum memakai Android (0.1 membuang known_hosts di vault skema 2) | ⚠️ | — |
+
 ## Fitur v0.1 tambahan (UI & operasional)
 
 | Fitur | Status | Catatan uji |

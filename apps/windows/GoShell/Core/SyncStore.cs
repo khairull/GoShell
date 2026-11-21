@@ -2,15 +2,16 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
+using uniffi.goshell_core;
 
 namespace GoShell;
 
 internal enum SyncProvider { Nextcloud, Google }
 
 /// <summary>
-/// Penyimpanan salinan vault terenkripsi. Bisa lebih dari satu sekaligus: GoCloud (Nextcloud, WebDAV) dan/atau
-/// Google Drive (appDataFolder). Setiap sync menggabungkan salinan dari semua penyedia, lalu mengunggah hasil
-/// gabungan ke penyedia yang tertinggal — sehingga semuanya berisi vault yang sama.
+/// Penyedia salinan vault terenkripsi yang terhubung di PC ini: GoCloud (Nextcloud) dan/atau Google Drive.
+/// Gabung & unggah dikerjakan core (<c>Vault.sync</c>); kelas ini hanya menyimpan pilihan penyedia dan menyiapkan
+/// kredensial (app password GoCloud dari Credential Manager, access token Google yang masih berlaku).
 /// </summary>
 internal static class SyncStore
 {
@@ -25,7 +26,6 @@ internal static class SyncStore
             var raw = Settings.Str(Key);
             if (raw == null && Settings.Str(LegacyKey) is { } legacy)
             {
-                // Versi sebelumnya hanya menyimpan satu penyedia
                 raw = legacy;
                 Settings.Set(Key, raw);
                 Settings.Set(LegacyKey, null);
@@ -47,6 +47,14 @@ internal static class SyncStore
 
     public static string NameOf(SyncProvider p) => p == SyncProvider.Nextcloud ? "GoCloud" : "Google Drive";
 
+    /// <summary>Nama penyedia dari core (error <c>CloudAuth</c>, laporan sync) → enum.</summary>
+    public static SyncProvider? FromName(string name) => name switch
+    {
+        "GoCloud" => SyncProvider.Nextcloud,
+        "Google Drive" => SyncProvider.Google,
+        _ => null,
+    };
+
     /// <summary>Nama semua penyedia aktif, mis. "GoCloud + Google Drive".</summary>
     public static string Name => Providers.Count == 0 ? "cloud" : string.Join(" + ", Providers.Select(NameOf));
 
@@ -55,18 +63,20 @@ internal static class SyncStore
     /// <summary>Label akun untuk tampilan (mis. "budi @ gocloud.gorontaloprov.go.id").</summary>
     public static string? Account(SyncProvider p) => p == SyncProvider.Nextcloud ? Nextcloud.Current?.Display : null;
 
-    public static async Task<object?> Find(SyncProvider p) =>
-        p == SyncProvider.Nextcloud ? await Nextcloud.Find() : await DriveClient.Find();
+    /// <summary>Penyedia dalam bentuk core, lengkap dengan kredensialnya.</summary>
+    public static async Task<CloudProvider> ToCore(SyncProvider p) => p == SyncProvider.Nextcloud
+        ? new CloudProvider.Nextcloud((Nextcloud.Current ?? throw new NotSignedInException()).ToCore())
+        : new CloudProvider.GoogleDrive(await GoogleTokens.ValidAccessToken());
 
-    public static Task<byte[]> Download(object remote) => remote switch
+    public static async Task<CloudProvider[]> ToCore(IEnumerable<SyncProvider> ps)
     {
-        Nextcloud.RemoteFile n => Nextcloud.Download(n),
-        DriveClient.RemoteFile d => DriveClient.Download(d),
-        _ => throw new ArgumentException("salinan vault tidak dikenal"),
-    };
+        var list = new List<CloudProvider>();
+        foreach (var p in ps) list.Add(await ToCore(p));
+        return [.. list];
+    }
 
-    public static Task Upload(SyncProvider p, byte[] blob, object? remote) =>
-        p == SyncProvider.Nextcloud ? Nextcloud.Upload(blob, remote as Nextcloud.RemoteFile) : DriveClient.Upload(blob, remote as DriveClient.RemoteFile);
+    /// <summary>Unduh salinan vault (terenkripsi) dari satu penyedia; null bila belum ada.</summary>
+    public static async Task<byte[]?> Fetch(SyncProvider p) => await GoshellCoreMethods.CloudFetchVault(await ToCore(p));
 
     public static Task SignOut(SyncProvider p)
     {

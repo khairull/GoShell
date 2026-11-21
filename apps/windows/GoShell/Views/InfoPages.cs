@@ -17,37 +17,62 @@ internal sealed class KnownHostsPage : PageBase
     private readonly StackPanel _list = Ui.Col(8);
     private string _query = "";
 
-    public KnownHostsPage() : base("data")
+    public KnownHostsPage() : base("data", "sync")
     {
-        var header = Ui.Header("Known Hosts", "Fingerprint server yang sudah dipercaya — %USERPROFILE%\\.ssh\\known_hosts",
+        var header = Ui.Header("Known Hosts", "Kunci server yang sudah dipercaya — tersimpan terenkripsi di vault dan ikut sync antar perangkat",
             Ui.Search("Cari host…", "", q => { _query = q; Render(); }, 180),
-            Ui.IconBtn(G.Refresh, "Muat ulang", Render).With(b => b.Background = Theme.Ink(0.07)));
+            Ui.Secondary("Impor ~/.ssh/known_hosts", G.Download, () =>
+            {
+                var n = M.ImportUserKnownHosts();
+                M.Flash(n > 0 ? $"{n} kunci host diimpor" : "Tidak ada kunci baru untuk diimpor");
+                Render();
+            }));
         Children.Add(Ui.Scroll(Ui.Col(22, header, _list)));
         Render();
     }
 
+    private static string Short(string algorithm) => algorithm.Replace("ssh-", "").Replace("ecdsa-sha2-", "").ToUpperInvariant();
+
     protected override void Render()
     {
         _list.Children.Clear();
-        var entries = KnownHostsFile.Read();
-        if (entries.Count == 0)
+        var entries = M.KnownHosts();
+        var conflicts = M.KnownHostConflicts().ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (conflicts.Count > 0)
+        {
+            var warn = Ui.Card(Ui.Columns("Auto,*", 10, Ui.Icon(G.Warning, 18, Theme.Brush(Theme.Orange)),
+                Ui.Col(2, Ui.Text($"{conflicts.Count} host punya lebih dari satu kunci tepercaya", 13, FontWeights.SemiBold, Theme.Brush(Theme.Orange)),
+                    Ui.Secondary("Biasanya karena kunci server berganti dan dua perangkat mempercayai kunci yang berbeda. Koneksi ke host ini ditolak sampai " +
+                                 "kunci yang salah dihapus. Verifikasi fingerprint lewat jalur lain (mis. admin server), lalu hapus yang tidak cocok.", 11.5, true))), 14, 12);
+            _list.Children.Add(warn);
+        }
+        if (entries.Length == 0)
         {
             _list.Children.Add(Ui.EmptyState(G.Fingerprint, "Belum ada known host", "Fingerprint server tercatat di sini setelah kamu memverifikasi dan mempercayainya saat connect pertama kali."));
             return;
         }
         var q = _query.ToLowerInvariant();
-        var shown = entries.Where(e => q.Length == 0 || e.Hosts.ToLowerInvariant().Contains(q) || e.KeyType.ToLowerInvariant().Contains(q)).ToList();
+        var shown = entries.Where(e => q.Length == 0 || e.Host.ToLowerInvariant().Contains(q) || e.Algorithm.ToLowerInvariant().Contains(q)).ToList();
         for (int i = 0; i < shown.Count; i++)
         {
             var e = shown[i];
-            var icon = new Border { Width = 34, Height = 34, CornerRadius = new CornerRadius(9), Background = Theme.Ink(0.06), Child = new FontIcon { Glyph = G.Fingerprint, FontSize = 17, Foreground = Theme.BrandGradient } };
-            var info = Ui.Col(3, Ui.Row(8, Ui.Text(e.Display(M.HideAddresses), 13, FontWeights.SemiBold), Ui.Badge(e.ShortType, Theme.Accent2)),
-                Ui.Text(e.Fingerprint, 11, fg: Theme.Text2, mono: true).With(t => { t.IsTextSelectionEnabled = true; t.TextTrimming = TextTrimming.CharacterEllipsis; }));
-            var del = Ui.IconBtn(G.Delete, "Hapus dari known hosts", async () =>
+            var conflict = conflicts.Contains($"{e.Host}:{e.Port}");
+            var name = M.HideAddresses ? "••••••" : (e.Port == 22 ? e.Host : $"[{e.Host}]:{e.Port}");
+            var icon = new Border
             {
-                if (!await Ui.Confirm("Hapus fingerprint ini?", "Saat connect berikutnya kamu akan diminta memverifikasi fingerprint server lagi. Hapus hanya jika kamu yakin server memang berganti kunci.")) return;
-                try { KnownHostsFile.Remove(e.Line); M.Flash("Fingerprint dihapus"); } catch (Exception ex) { M.Flash(ex.Message); }
-                Render();
+                Width = 34, Height = 34, CornerRadius = new CornerRadius(9), Background = Theme.Ink(0.06),
+                Child = new FontIcon { Glyph = conflict ? G.Warning : G.Fingerprint, FontSize = 17, Foreground = conflict ? Theme.Brush(Theme.Orange) : Theme.BrandGradient }
+            };
+            var meta = $"Dipercaya {Ui.Relative(Ui.FromMs(e.AddedAt))}" + (string.IsNullOrEmpty(e.Device) ? "" : $" di {e.Device}");
+            var info = Ui.Col(3,
+                Ui.Row(8, Ui.Text(name, 13, FontWeights.SemiBold), Ui.Badge(Short(e.Algorithm), Theme.Accent2), conflict ? Ui.Badge("KONFLIK", Theme.Orange) : null),
+                Ui.Text(e.Fingerprint, 11, fg: Theme.Text2, mono: true).With(t => { t.IsTextSelectionEnabled = true; t.TextTrimming = TextTrimming.CharacterEllipsis; }),
+                Ui.Text(meta, 10.5, fg: Theme.Text3));
+            var del = Ui.IconBtn(G.Delete, "Hapus kunci ini", async () =>
+            {
+                if (!await Ui.Confirm("Hapus kunci host ini?", "Saat connect berikutnya kamu akan diminta memverifikasi fingerprint server lagi. Penghapusan ikut tersinkron ke perangkat lain.")) return;
+                M.DeleteKnownHost(e);
+                M.Flash("Kunci host dihapus");
             }, Theme.Brush("#E5484D"));
             var card = Ui.HoverCard(Ui.Columns("Auto,*,Auto", 12, icon, info, del), 12);
             _list.Children.Add(card);

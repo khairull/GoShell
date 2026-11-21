@@ -423,6 +423,7 @@ internal sealed class AppModel
         ActiveSessionId = null;
         try { _vault?.Audit("vault.lock", "", "", true); _vault?.Dispose(); } catch { }
         _vault = null;
+        _khWatcher?.Dispose(); _khWatcher = null;
         if (_recordingKey != null) { System.Security.Cryptography.CryptographicOperations.ZeroMemory(_recordingKey); _recordingKey = null; }
         Hosts = []; Keys = []; Snippets = []; Forwards = []; Logs = []; Databases = [];
         DbWorkspace = null;
@@ -437,6 +438,7 @@ internal sealed class AppModel
         _vault = v;
         EnableAudit(v);
         try { _recordingKey = v.RecordingKey(); } catch { _recordingKey = null; }
+        InitKnownHosts(v);
         LogMaintenance.StartSchedule();
         _ = Task.Run(LogMaintenance.Run);
         Reload();
@@ -499,6 +501,123 @@ internal sealed class AppModel
     }
 
     /// <summary>Setelah setiap perubahan data: muat ulang tampilan & jadwalkan sync.</summary>
+    // MARK: Known hosts (tersimpan di vault, ikut sync)
+
+    /// <summary>Berkas known_hosts untuk ssh.exe — ditulis ulang dari vault (bukan ~/.ssh/known_hosts).</summary>
+    public static string KnownHostsPath => Path.Combine(Config.LocalDir, "known_hosts");
+    private static string KnownHostsSnapshot => Path.Combine(Config.LocalDir, "known_hosts.exported");
+    private HashSet<string> _khExported = [];
+    private FileSystemWatcher? _khWatcher;
+
+    public KnownHost[] KnownHosts() => _vault?.KnownHosts() ?? [];
+    public string[] KnownHostConflicts() => _vault?.KnownHostConflicts() ?? [];
+
+    /// <summary>
+    /// Aktifkan known_hosts di vault untuk semua koneksi core, impor ~/.ssh/known_hosts sekali (migrasi dari 0.1),
+    /// lalu tulis berkas untuk ssh.exe.
+    /// </summary>
+    private void InitKnownHosts(Vault v)
+    {
+        try
+        {
+            v.EnableKnownHosts();
+            if (!Settings.Bool(Settings.KnownHostsMigrated, false))
+            {
+                var user = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".ssh", "known_hosts");
+                if (File.Exists(user))
+                {
+                    var n = v.ImportKnownHostsFile(user);
+                    Audit("hostkey.import", user, $"{n} kunci host diimpor ke vault");
+                }
+                Settings.Set(Settings.KnownHostsMigrated, true);
+            }
+            try { _khExported = File.Exists(KnownHostsSnapshot) ? [.. File.ReadAllLines(KnownHostsSnapshot)] : []; } catch { _khExported = []; }
+            SyncKnownHostsFile();
+            // ssh.exe menambah baris saat pengguna menerima host baru di terminal: bawa langsung ke vault
+            _khWatcher?.Dispose();
+            _khWatcher = new FileSystemWatcher(Path.GetDirectoryName(KnownHostsPath)!, Path.GetFileName(KnownHostsPath))
+            {
+                NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.Size | NotifyFilters.FileName,
+            };
+            void OnKh(object? _, FileSystemEventArgs __) =>
+                _ = Task.Delay(300).ContinueWith(_ => _dq.TryEnqueue(() => { if (HasNewKnownHostLines()) SyncKnownHostsFile(); }));
+            _khWatcher.Changed += OnKh;
+            _khWatcher.Created += OnKh;
+            _khWatcher.EnableRaisingEvents = true;
+        }
+        catch (Exception e) { Flash("Known hosts: " + Errors.Text(e)); }
+    }
+
+    /// <summary>Ada baris di berkas known_hosts ssh.exe yang belum berasal dari ekspor GoShell terakhir.</summary>
+    private bool HasNewKnownHostLines()
+    {
+        try
+        {
+            return File.ReadAllLines(KnownHostsPath).Select(l => l.Trim())
+                .Any(l => l.Length > 0 && !l.StartsWith('#') && !_khExported.Contains(l));
+        }
+        catch { return false; }
+    }
+
+    /// <summary>Impor manual ~/.ssh/known_hosts (mis. setelah memakai ssh di luar GoShell).</summary>
+    public uint ImportUserKnownHosts()
+    {
+        if (_vault == null) return 0;
+        var user = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".ssh", "known_hosts");
+        if (!File.Exists(user)) return 0;
+        var n = _vault.ImportKnownHostsFile(user);
+        Audit("hostkey.import", user, $"{n} kunci host diimpor ke vault");
+        SyncKnownHostsFile();
+        if (n > 0) { Raise("data"); ScheduleSync(); }
+        return n;
+    }
+
+    public void DeleteKnownHost(KnownHost k)
+    {
+        if (_vault == null) return;
+        try { _vault.DeleteKnownHost(k.Id); } catch (Exception e) { Flash(Errors.Text(e)); return; }
+        SyncKnownHostsFile();
+        Raise("data");
+        ScheduleSync();
+    }
+
+    /// <summary>
+    /// Selaraskan berkas known_hosts ssh.exe dengan vault: baris yang BARU ditambahkan ssh.exe sejak ekspor terakhir
+    /// (host baru yang diterima pengguna di terminal) diimpor ke vault; lalu berkas ditulis ulang dari vault.
+    /// Baris lama tidak diimpor ulang, sehingga host yang dihapus (di PC ini atau perangkat lain) tidak hidup lagi.
+    /// </summary>
+    public void SyncKnownHostsFile()
+    {
+        if (_vault is not { } v) return;
+        try
+        {
+            var path = KnownHostsPath;
+            var changed = false;
+            if (File.Exists(path))
+            {
+                var added = File.ReadAllLines(path).Select(l => l.Trim())
+                    .Where(l => l.Length > 0 && !l.StartsWith('#') && !_khExported.Contains(l)).Distinct().ToList();
+                if (added.Count > 0)
+                {
+                    var tmp = path + ".baru";
+                    File.WriteAllLines(tmp, added);
+                    try
+                    {
+                        var n = v.ImportKnownHostsFile(tmp);
+                        if (n > 0) { changed = true; Audit("hostkey.trusted", "ssh.exe", $"{n} kunci host baru dari terminal disimpan ke vault"); }
+                    }
+                    finally { try { File.Delete(tmp); } catch { } }
+                }
+            }
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            v.ExportKnownHostsFile(path);
+            _khExported = [.. File.ReadAllLines(path).Select(l => l.Trim()).Where(l => l.Length > 0)];
+            File.WriteAllLines(KnownHostsSnapshot, _khExported);
+            if (changed) { Raise("data"); ScheduleSync(); }
+        }
+        catch { }
+    }
+
     private void DataChanged()
     {
         Reload();
@@ -523,7 +642,7 @@ internal sealed class AppModel
         SyncStore.Add(SyncProvider.Google);
         if (ProfileName == null) SaveProfile(r.Name, r.Picture);
         Audit("sync.connect", r.Email, "Google Drive");
-        return await AfterConnect(r.Email, async () => await DriveClient.Find(), f => DriveClient.Download((DriveClient.RemoteFile)f));
+        return await AfterConnect(r.Email, SyncProvider.Google);
     }
 
     /// <summary>
@@ -535,11 +654,11 @@ internal sealed class AppModel
         SyncStore.Add(SyncProvider.Nextcloud);
         SaveProfile(acc.LoginName, null);
         Audit("sync.connect", acc.Display, "GoCloud/Nextcloud (Login Flow v2, app password)");
-        return await AfterConnect(acc.Display, async () => await Nextcloud.Find(), f => Nextcloud.Download((Nextcloud.RemoteFile)f));
+        return await AfterConnect(acc.Display, SyncProvider.Nextcloud);
     }
 
     /// <summary>Setelah satu penyedia terhubung: vault terbuka → sync; belum ada vault → cek salinan untuk dipulihkan.</summary>
-    private async Task<bool> AfterConnect(string account, Func<Task<object?>> find, Func<object, Task<byte[]>> download)
+    private async Task<bool> AfterConnect(string account, SyncProvider provider)
     {
         if (_vault != null)
         {
@@ -550,9 +669,9 @@ internal sealed class AppModel
             return false;
         }
         PendingAccountEmail = account;
-        if (await find() is { } file)
+        if (await SyncStore.Fetch(provider) is { } blob)
         {
-            PendingRemoteBlob = await download(file);
+            PendingRemoteBlob = blob;
             return true;
         }
         return false;
@@ -636,35 +755,22 @@ internal sealed class AppModel
         SyncProvider? current = null;
         try
         {
-            var remotes = new Dictionary<SyncProvider, (object? Handle, byte[]? Blob)>();
-            foreach (var p in active)
-            {
-                current = p;
-                var remote = await SyncStore.Find(p);
-                if (ct.IsCancellationRequested) return;
-                byte[]? blob = null;
-                if (remote != null)
-                {
-                    blob = await SyncStore.Download(remote);
-                    var outcome = vault.MergeRemote(blob);
-                    Audit("sync.pull", SyncStore.Account(p) ?? AccountEmail ?? "", $"{SyncStore.NameOf(p)}: " + (outcome.LocalChanged ? "ada perubahan" : "tidak ada perubahan"));
-                    if (outcome.LocalChanged) { Reload(); Raise("data"); }
-                }
-                remotes[p] = (remote, blob);
-            }
-            foreach (var p in active)
-            {
-                current = p;
-                var (handle, blob) = remotes[p];
-                // Setelah semua digabung: penyedia ini tertinggal bila salinannya belum ada atau kurang baru
-                var outdated = blob == null || vault.MergeRemote(blob).RemoteOutdated;
-                if (!outdated) continue;
-                await SyncStore.Upload(p, vault.EncryptedBlob(), handle);
-                Audit("sync.push", SyncStore.Account(p) ?? AccountEmail ?? "", blob == null ? $"{SyncStore.NameOf(p)}: salinan pertama" : SyncStore.NameOf(p));
-            }
+            var cores = new List<CloudProvider>();
+            foreach (var p in active) { current = p; cores.Add(await SyncStore.ToCore(p)); }
             current = null;
+            if (ct.IsCancellationRequested) return;
+            // Gabung semua salinan lalu unggah ke penyedia yang tertinggal — dikerjakan core (audit sync.pull/push di sana)
+            var report = await vault.Sync([.. cores]);
+            if (report.LocalChanged) { Reload(); SyncKnownHostsFile(); Raise("data"); }
             Sync = NeedsLoginProvider != null ? SyncKind.NeedsLogin : SyncKind.Synced;
             LastSynced = DateTimeOffset.Now; SyncError = null;
+        }
+        catch (CoreException.CloudAuth e)
+        {
+            // Login penyedia itu habis / app password dicabut: lupakan kredensial lokalnya, minta login ulang
+            var p = SyncStore.FromName(e.provider);
+            if (p == SyncProvider.Nextcloud) Nextcloud.Forget();
+            Sync = SyncKind.NeedsLogin; NeedsLoginProvider = p;
         }
         catch (NotSignedInException) { Sync = SyncKind.NeedsLogin; NeedsLoginProvider = current; }
         catch (CoreException.KeyMismatch)
@@ -672,7 +778,12 @@ internal sealed class AppModel
             // Master password diganti di perangkat lain: minta password baru lalu AdoptRemote
             Sync = SyncKind.NeedsPassword;
             SyncError = "Master password vault diganti di perangkat lain. Masukkan master password yang baru untuk melanjutkan sync.";
-            Audit("sync.pull", AccountEmail ?? "", $"salinan {(current is { } c ? SyncStore.NameOf(c) : "cloud")} memakai master password lain", false);
+            Audit("sync.pull", AccountEmail ?? "", "salinan cloud memakai master password lain", false);
+        }
+        catch (CoreException.VaultTooNew)
+        {
+            Sync = SyncKind.Failed;
+            SyncError = "Salinan vault di cloud dibuat oleh GoShell versi yang lebih baru. Perbarui GoShell di PC ini agar bisa sync.";
         }
         catch (Exception e) { Sync = SyncKind.Failed; SyncError = (current is { } c ? SyncStore.NameOf(c) + ": " : "") + Errors.Text(e); }
         Raise("sync");
@@ -702,21 +813,17 @@ internal sealed class AppModel
         List<SyncProvider> active = AccountEmail == null ? [] : SyncStore.Providers.Where(SyncStore.HasCredentials).ToList();
         if (active.Count > 0)
         {
+            // Gabung & samakan dulu semua salinan (dengan kunci lama) agar tidak ada perubahan yang hilang
             Sync = SyncKind.Syncing; Raise("sync");
-            foreach (var p in active)
-            {
-                if (await SyncStore.Find(p) is not { } remote) continue;
-                var outcome = vault.MergeRemote(await SyncStore.Download(remote)); // KeyMismatch → dilempar ke pemanggil
-                if (outcome.LocalChanged) { Reload(); Raise("data"); }
-            }
+            var report = await vault.Sync(await SyncStore.ToCore(active)); // KeyMismatch → dilempar ke pemanggil
+            if (report.LocalChanged) { Reload(); Raise("data"); }
         }
         await Task.Run(() => vault.ChangePassword(oldPassword, newPassword));
         await RewrapHello(vault);
         if (active.Count > 0)
         {
-            // ETag lama sudah tidak berlaku setelah merge di atas: ambil ulang sebelum mengganti
-            foreach (var p in active) await SyncStore.Upload(p, vault.EncryptedBlob(), await SyncStore.Find(p));
-            Audit("sync.push", AccountEmail ?? "", $"vault dengan master password baru ({SyncStore.Name})");
+            // Salinan cloud masih berkunci lama: timpa dengan vault berkunci baru
+            await vault.PushReplace(await SyncStore.ToCore(active));
             Sync = SyncKind.Synced; LastSynced = DateTimeOffset.Now; SyncError = null; Raise("sync");
         }
     }
@@ -729,8 +836,7 @@ internal sealed class AppModel
         byte[]? blob = null;
         foreach (var p in SyncStore.Providers.Where(SyncStore.HasCredentials))
         {
-            if (await SyncStore.Find(p) is not { } r) continue;
-            var b = await SyncStore.Download(r);
+            if (await SyncStore.Fetch(p) is not { } b) continue;
             try { vault.MergeRemote(b); }
             catch (CoreException.KeyMismatch) { blob = b; break; }
         }
@@ -1168,6 +1274,8 @@ internal sealed class AppModel
     public void SessionStatusChanged()
     {
         Raise("sessions");
+        // ssh.exe menulis host baru yang diterima pengguna ke berkas known_hosts GoShell: bawa ke vault
+        SyncKnownHostsFile();
         foreach (var s in Sessions.Where(s => !s.IsLocal && s.State == TerminalSession.Status.Connected)) MaybeDetectOs(s.Host.Id);
     }
 
