@@ -75,7 +75,10 @@ Diperbarui: 2026-11-21. Legenda: ✅ selesai & teruji · 🟡 terkompilasi, **be
 | Broadcast / multi-exec (panel split atau semua sesi tersambung; konfirmasi + penanda oranye; audit) | ✅ diuji: ketikan masuk ke kedua panel saat aktif, hanya panel aktif saat mati |
 | SFTP ikut folder terminal (OSC 7; menu tab "Buka SFTP di <folder>") | ✅ diuji: `cd` di terminal → panel server SFTP pindah folder; 🟡 baris pengaturan OSC 7 untuk bash/zsh (opsi "Lacak folder terminal", bawaan mati) belum diuji di shell Linux sungguhan |
 | X11 forwarding per host (`ssh -Y`, DISPLAY bawaan localhost:0.0, deteksi X server + notifikasi) | ✅ diuji: `-Y` terkirim, ssh mengaktifkan forwarding, notifikasi saat X server tidak ada; 🟡 menampilkan aplikasi grafis belum diuji (butuh X server + server Linux) |
-| Telnet/serial, Zmodem | ⬜ tahap 7–8 |
+| Telnet (menu + → Telnet…; ECHO/SGA/NAWS/TTYPE; peringatan tanpa enkripsi; audit) | ✅ diuji terhadap `scripts/test-telnet.py`: negosiasi benar (NAWS 126x42, TTYPE XTERM-256COLOR), input/output OK |
+| Serial/COM (menu + → Serial (COM)…; baud, 8N1/7E1/…, flow control) | ✅ dialog tanpa port diuji; 🟡 koneksi serial sungguhan belum diuji (PC ini tidak punya port COM) |
+| Telnet/serial sebagai host tersimpan | ⬜ belum (dibuka langsung dari menu) |
+| Zmodem | ⬜ tahap 8 |
 
 ## Langkah berikutnya
 

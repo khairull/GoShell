@@ -33,6 +33,8 @@
 
   <ItemGroup>
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.7.*" />
+    <!-- Terminal serial (COM) -->
+    <PackageReference Include="System.IO.Ports" Version="9.0.*" />
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.26100.*" />
   </ItemGroup>
 

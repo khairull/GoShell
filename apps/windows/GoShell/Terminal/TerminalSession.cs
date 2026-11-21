@@ -35,7 +35,7 @@ internal sealed class TerminalSession
     private readonly string? _run;
     private readonly AppModel _model;
     private readonly DispatcherQueue _dq;
-    private PtyProcess? _pty;
+    private ITerminalBackend? _pty;
     private SshCommand? _cmd;
     private string? _logId;
     private SessionRecorder? _recorder;
@@ -296,7 +296,14 @@ internal sealed class TerminalSession
             env["TERM_PROGRAM"] = "GoShell";
             try
             {
-                var pty = PtyProcess.Start(shell.CommandLine, env, _cols, _rows, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
+                ITerminalBackend pty;
+                if (shell.Backend is { } make)
+                {
+                    // Telnet / serial: tanpa ConPTY
+                    pty = make(_cols, _rows);
+                    _model.Audit(shell.Path + ".open", shell.Target ?? shell.Name);
+                }
+                else pty = PtyProcess.Start(shell.CommandLine, env, _cols, _rows, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
                 pty.Output += OnOutput;
                 pty.Exited += code => _dq.TryEnqueue(() => { if (_pty == pty) Ended(code); });
                 _pty = pty;

@@ -11,7 +11,7 @@ using Microsoft.Win32.SafeHandles;
 namespace GoShell;
 
 /// <summary>Proses di dalam pseudo console Windows (ConPTY) — padanan LocalProcess di SwiftTerm.</summary>
-internal sealed class PtyProcess : IDisposable
+internal sealed class PtyProcess : ITerminalBackend
 {
     public event Action<string>? Output;
     public event Action<int>? Exited;

@@ -300,6 +300,13 @@ internal sealed class ShellPage : Grid
             it.Click += (_, _) => { Settings.Set(Settings.LocalShell, sh.Id); M.OpenLocalTerminal(sh); };
             addMenu.Items.Add(it);
         }
+        addMenu.Items.Add(new MenuFlyoutSeparator());
+        var telnet = new MenuFlyoutItem { Text = "Telnet…", Icon = new FontIcon { Glyph = G.Globe } };
+        telnet.Click += (_, _) => _ = ConnectDialogs.Telnet();
+        var serial = new MenuFlyoutItem { Text = "Serial (COM)…", Icon = new FontIcon { Glyph = "" } };
+        serial.Click += (_, _) => _ = ConnectDialogs.Serial();
+        addMenu.Items.Add(telnet);
+        addMenu.Items.Add(serial);
         add.Flyout = addMenu;
         ToolTipService.SetToolTip(add, $"Terminal lokal — {LocalShell.Default.Name} (Ctrl+Shift+T)");
         var tabsAndAdd = Ui.Columns("Auto,Auto", 6, tabScroll, add);

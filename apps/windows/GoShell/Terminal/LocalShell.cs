@@ -11,6 +11,12 @@ internal sealed record LocalShell(string Id, string Name, string Path, string Ar
 {
     public string CommandLine => SshCommand.Quote(Path) + (Args.Length > 0 ? " " + Args : "");
 
+    /// <summary>Backend non-proses (Telnet / serial). Null = jalankan <see cref="Path"/> di ConPTY.</summary>
+    public Func<int, int, ITerminalBackend>? Backend { get; init; }
+
+    /// <summary>Tujuan untuk audit (mis. telnet://10.0.0.1:23, COM3 9600 8N1).</summary>
+    public string? Target { get; init; }
+
     /// <summary>Shell yang terpasang di PC ini, urutan pertama = bawaan.</summary>
     public static IReadOnlyList<LocalShell> Available
     {
