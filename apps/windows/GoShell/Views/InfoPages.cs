@@ -504,7 +504,11 @@ internal sealed class AboutPage : PageBase
             Ui.Plain(Ui.Text("Syarat Layanan", 12, fg: Theme.AccentBrush), () => Ui.Open(Config.Terms)));
         legal.HorizontalAlignment = HorizontalAlignment.Center;
         if (Config.RepoUrl.Length == 0) legal.Visibility = Visibility.Collapsed;
-        var copy = Ui.Text("© 2026 Kontributor GoShell · Lisensi MIT (lihat LICENSE & NOTICE)", 11, fg: Theme.Text3).With(t => t.HorizontalAlignment = HorizontalAlignment.Center);
+        var dev = Ui.Plain(Ui.Text("eLKhair dev.", 11, FontWeights.SemiBold, Theme.AccentBrush), () => Ui.Open("https://elkhair.my.id"));
+        ToolTipService.SetToolTip(dev, "https://elkhair.my.id");
+        var copy = Ui.Col(4,
+            Ui.Row(4, Ui.Text("Dikembangkan oleh", 11, fg: Theme.Text3), dev).With(r => r.HorizontalAlignment = HorizontalAlignment.Center),
+            Ui.Text("© 2026 Kontributor GoShell · Lisensi MIT (lihat LICENSE & NOTICE)", 11, fg: Theme.Text3).With(t => t.HorizontalAlignment = HorizontalAlignment.Center));
 
         var col = Ui.Col(18, logo, title, tagline, badges, desc, links, update, infoCard, legal, copy);
         col.Padding = new Thickness(0, 24, 0, 24);
