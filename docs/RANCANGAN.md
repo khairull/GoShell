@@ -281,7 +281,8 @@ berfungsi penuh secara lokal.
 | Versi | Isi |
 |---|---|
 | 0.1 | Rebrand, perbaikan keamanan #1–#10, 4 fitur baru, Windows x64/ARM64 |
-| 0.2 | Kebijakan organisasi (mis. paksa `tls_verify`), kunci otomatis saat idle |
+| 0.2 | Kebijakan organisasi (mis. paksa `tls_verify`), kunci otomatis saat idle; prasyarat Android: sync & known_hosts di core/vault, TLS rustls ([RANCANGAN-ANDROID.md](RANCANGAN-ANDROID.md)) |
+| Android 0.1 | Aplikasi Android (Kotlin/Compose) memakai core yang sama — lihat [RANCANGAN-ANDROID.md](RANCANGAN-ANDROID.md) |
 | 0.3 | Aplikasi macOS (SwiftUI) memakai core yang sama |
 | later | Dukungan `@cert-authority` penuh, FIDO2/`sk-` key |
 

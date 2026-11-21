@@ -1,0 +1,285 @@
+# GoShell Android — Rancangan & Perencanaan Final
+
+> Versi dokumen 1.0 · 2026-11-21 · status: **disetujui, belum dikerjakan**
+> Dokumen induk: [RANCANGAN.md](RANCANGAN.md) (Windows). Bagian yang tidak disebut di sini mengikuti dokumen induk.
+
+## 1. Ringkasan
+
+GoShell Android adalah klien SSH untuk ponsel/tablet Android yang memakai **core Rust yang sama**
+dengan versi Windows. Tiga prioritas, berurutan:
+
+1. **Keamanan** — vault `GOSH` v2 yang sama, biometrik + Android Keystore, audit log berantai, tanpa jejak rahasia di luar vault.
+2. **Sinkronisasi** — vault dari GoCloud (Nextcloud) dan/atau Google Drive; data yang dibuat di desktop langsung bisa dipakai.
+3. **Terminal "rasa Linux"** — emulasi xterm-256color yang benar, keyboard terminal khusus, dukungan keyboard fisik.
+
+**Di luar cakupan:** pembuatan/impor SSH key di Android, shell lokal / lingkungan Linux penuh ala Termux,
+terminal lokal PowerShell/CMD/WSL, SSH agent.
+
+## 2. Keputusan yang Sudah Disepakati
+
+| # | Keputusan | Alasan singkat |
+|---|---|---|
+| K1 | UI **Kotlin + Jetpack Compose**, binding core via **UniFFI (Kotlin)** | Native, binding langsung dari core yang ada |
+| K2 | Mesin terminal memakai library **`terminal-emulator` + `terminal-view` Termux**; seluruh UI di atasnya dibuat sendiri | Emulasi VT/xterm teruji; lisensi wajib diverifikasi di Fase 0 (target: Apache 2.0, kompatibel MIT) |
+| K3 | Semua SSH lewat **russh di core** (Android tidak punya `ssh.exe`) | Menambah sesi shell PTY & port forwarding ke core |
+| K4 | **Keyboard terminal di dalam aplikasi** sebagai mode bawaan (bukan IME sistem) | Ketikan tidak melewati keyboard pihak ketiga; tanpa izin/peringatan sistem |
+| K5 | **SSH key hanya dipakai** dari vault yang tersinkron; tidak ada buat/impor key di Android | Permukaan serangan lebih kecil, key dikelola terpusat di desktop |
+| K6 | **known_hosts masuk vault** dan ikut sinkron (berlaku juga untuk Windows) | Host yang sudah dipercaya di desktop terverifikasi di HP, mengurangi risiko MITM di jaringan publik |
+| K7 | **Logika sync dipindah ke core Rust** (Nextcloud & Google Drive) | Satu implementasi untuk Windows, Android, dan macOS nanti |
+| K8 | **`native-tls` diganti `rustls`** (+ `rustls-platform-verifier`) | Tidak perlu cross-compile OpenSSL ke Android; perilaku TLS sama di semua platform |
+| K9 | **Tanpa shell lokal** di MVP; nanti ditambah **alat jaringan bawaan** (core) dan **integrasi Termux** | Kebutuhan lokal terpenuhi tanpa menanggung userland Linux (GPL, batasan `targetSdk`, risiko) |
+| K10 | Min SDK **28** (Android 9), target SDK terbaru; ABI `arm64-v8a` + `x86_64` (emulator) | BiometricPrompt & Keystore modern; `armeabi-v7a` hanya bila ada perangkat lama |
+
+## 3. Arsitektur
+
+```
+┌──────────────────────────── GoShell Android (Kotlin, Jetpack Compose) ────────────────────────────┐
+│ Screens: Onboarding/Unlock · Hosts · Terminal (tab) · Known Hosts · Snippets · Audit · Sync · Akun │
+│ AppState ── SyncService ── SessionService (foreground) ── Settings (DataStore, tanpa rahasia)      │
+│ Terminal: TerminalView (Termux) ⇄ TerminalEmulator ⇄ ShellSession (core)                           │
+│ Keyboard: GoKeyboard (in-app) · baris tombol ekstra · deteksi keyboard fisik                       │
+│ Keamanan: BiometricPrompt + Android Keystore (bungkus kunci vault & token)                         │
+├─────────────────────────────────────── binding Kotlin (UniFFI) ────────────────────────────────────┤
+│ libgoshell_core.so (Rust, cargo-ndk)                                                               │
+│  crypto vault keys ssh shell* forward* sftp proxy sync* known_hosts* db server_info audit validate │
+└────────────────────────────────────────────────────────────────────────────────────────────────────┘
+                                                                                   * = modul baru/diubah
+```
+
+## 4. Perubahan di Core Rust
+
+Semua perubahan core juga dipakai Windows sehingga **wajib lulus uji regresi Windows**.
+
+### 4.1 `shell.rs` — sesi shell interaktif (baru)
+```rust
+#[uniffi::export(with_foreign)]
+pub trait ShellListener: Send + Sync {
+    fn on_data(&self, data: Vec<u8>);
+    fn on_exit(&self, exit_code: Option<u32>);
+    fn on_error(&self, err: CoreError);
+}
+
+#[derive(uniffi::Object)]
+pub struct ShellSession { /* handle russh + channel */ }
+
+impl ShellSession {
+    async fn open(target: SshTarget, cols: u16, rows: u16, term: String,
+                  env: Vec<EnvVar>, listener: Arc<dyn ShellListener>) -> Result<Arc<Self>, CoreError>;
+    async fn write(&self, data: Vec<u8>) -> Result<(), CoreError>;
+    async fn resize(&self, cols: u16, rows: u16) -> Result<(), CoreError>;
+    async fn close(&self);
+}
+```
+- `request_pty` (`xterm-256color`, mode terminal standar) → `request_shell`; keepalive dapat diatur.
+- Jump host & proxy memakai `JumpTarget`/`HostProxy` yang sudah ada; `validate_host()` tetap dipanggil.
+- Audit: `ssh.session.start|end` dicatat oleh core (di Windows dicatat app).
+
+### 4.2 `forward.rs` — port forwarding (baru, Fase 2)
+- Local (`channel_open_direct_tcpip`), Remote (`tcpip_forward`), Dynamic (SOCKS5 lokal).
+- Bind default hanya `127.0.0.1`. Bind ke alamat lain wajib dipilih eksplisit + peringatan.
+- Audit: `forward.start|stop`.
+
+### 4.3 `known_hosts` di vault (K6)
+- Koleksi baru `VaultData.known_hosts`: `id, host, port, key_line, algorithm, fingerprint, added_at, device, updated_at, deleted`.
+- Lookup: vault dulu. Di Windows, file `%USERPROFILE%\.ssh\known_hosts` tetap dibaca untuk kompatibilitas.
+- Windows: entri vault ditulis ke file milik GoShell (`%LOCALAPPDATA%\GoShell\known_hosts`) dan diberikan ke
+  `ssh.exe` via `-o UserKnownHostsFile="<file GoShell>" "<file user>"`.
+- **Konflik antarperangkat** (host:port sama, kunci beda) **tidak pernah diselesaikan otomatis**. Kedua entri ditandai
+  konflik, koneksi ditolak, dan pengguna diarahkan ke halaman Known Hosts. Audit `hostkey.conflict`.
+
+### 4.4 `sync.rs` — sinkronisasi di core (K7)
+- Nextcloud: Login Flow v2 (start/poll), WebDAV GET/PUT dengan `If-Match`/`If-None-Match`, cabut app password.
+  Aturan dokumen induk §9a tetap berlaku (HTTPS wajib, login & polling di server yang sama).
+- Google Drive: app menangani OAuth (PKCE + `state`) dan memberikan access token ke core; core memanggil Drive REST `appDataFolder`.
+- Merge memakai `updated_at` + tombstone yang sudah ada; tag AEAD diverifikasi sebelum data dipakai.
+- Token **tidak** disimpan di core. Penyimpanan token tanggung jawab platform (DPAPI / Keystore).
+
+### 4.5 TLS → rustls (K8)
+| Komponen | Perubahan |
+|---|---|
+| reqwest | `rustls-tls` |
+| tokio-postgres | `tokio-postgres-rustls` |
+| mysql_async | fitur `rustls-tls` |
+| tiberius | fitur `rustls` |
+| redis | `tokio-rustls-comp` |
+| mongodb | rustls (default) |
+- Perilaku §8.3 dokumen induk (validasi default, CA kustom, tanpa fallback plaintext) **harus tetap sama**. Uji ulang semua engine.
+- Bila `aws-lc-sys` (russh) gagal di NDK: pakai backend `ring`.
+
+### 4.6 Kompatibilitas vault antarversi
+- Field baru selalu `#[serde(default)]`.
+- **Risiko:** GoShell Windows 0.1 yang membaca vault baru lalu menyimpannya akan **membuang** `known_hosts`.
+  Mitigasi: tambah `VaultData.min_app_version`. Versi lama yang belum mengenal field tidak bisa dicegah, jadi
+  **rilis Windows 0.2 (dengan K6–K8) wajib sudah terpasang di semua perangkat sebelum Android dipakai**.
+  Mulai 0.2, app menolak menyimpan vault yang `min_app_version`-nya lebih tinggi dari versinya sendiri.
+
+## 5. Terminal
+
+### 5.1 Tampilan & emulasi
+- `TERM=xterm-256color`, truecolor, UTF-8 penuh, mouse reporting, bracketed paste, alternate screen
+  (vim, htop, tmux, mc harus tampil benar).
+- Font monospace bawaan + opsi Nerd Font; pinch untuk zoom font; skema warna (gelap, terang, Solarized, dll.).
+- Scrollback dapat diatur (bawaan 5.000 baris); pilih & salin teks dengan tekan lama.
+- Banyak tab sesi; geser tepi layar untuk pindah tab.
+- Reconnect: notifikasi saat putus, tombol sambung ulang (tanpa reconnect otomatis diam-diam).
+
+### 5.2 Keyboard (K4)
+
+| Mode | Kapan | Isi |
+|---|---|---|
+| **GoKeyboard** (bawaan) | Terminal disentuh, tidak ada keyboard fisik | QWERTY + baris Ctrl/Alt/Esc/Tab/panah/Fn/PgUp/PgDn/Home/End; modifier lengket (sekali/kunci); tekan lama untuk simbol; geser untuk panah; tata letak & baris ekstra dapat diatur |
+| **Keyboard sistem + baris ekstra** | Dipilih pengguna (swipe/dikte) | Baris tombol ekstra di atas keyboard; `IME_FLAG_NO_PERSONALIZED_LEARNING`, tanpa saran/koreksi otomatis |
+| **Keyboard fisik** | Terdeteksi otomatis (`Configuration.keyboard`, `InputManager` listener) | Keyboard layar disembunyikan, tersisa bar tipis; Ctrl/Alt/Meta benar; pintasan Ctrl+Shift+C/V, Ctrl+Tab, Ctrl+Shift+T/W; opsi CapsLock→Ctrl; dukungan Samsung DeX/Chromebook |
+
+Tambahan: tombol volume sebagai Ctrl/Esc (opsional), bar snippet satu sentuh, paste dengan konfirmasi bila teks berisi baris baru.
+
+### 5.3 Alat jaringan bawaan & integrasi Termux (K9, Fase 3)
+- **Alat bawaan (core, teraudit):** ping/cek TCP, DNS lookup, traceroute, cek sertifikat TLS, dan tes koneksi SSH.
+  Ditampilkan sebagai halaman "Alat", bukan shell bebas.
+- **Integrasi Termux:** bila Termux terpasang, tombol "Buka di Termux". Tidak ada pertukaran rahasia ke Termux.
+
+## 6. Keamanan
+
+### 6.1 Pemetaan dari Windows
+
+| Windows | Android |
+|---|---|
+| Windows Hello + TPM (`GSH2`) | BiometricPrompt (`BIOMETRIC_STRONG`) + kunci AES-GCM di Android Keystore (StrongBox bila ada), `setUserAuthenticationRequired(true)`, `setInvalidatedByBiometricEnrollment(true)` → membungkus kunci vault |
+| DPAPI / Credential Manager (token Nextcloud & Google) | Dibungkus kunci Keystore terpisah (tanpa syarat biometrik), disimpan di penyimpanan privat app |
+| Askpass broker, session key sementara | **Tidak diperlukan.** Rahasia langsung dari vault ke russh di memori proses |
+| `%USERPROFILE%\.ssh\known_hosts` | Di dalam vault (K6) |
+
+### 6.2 Kontrol khusus mobile
+- `FLAG_SECURE` di semua layar (blokir screenshot, rekam layar, pratinjau recents).
+- Vault terkunci otomatis saat app ke background > N detik (bawaan 60 dtk) dan saat idle (bawaan 5 mnt). Kunci di memori di-zeroize.
+- Sesi SSH yang berjalan tetap hidup saat vault terkunci (hanya UI yang dikunci). Opsi: putuskan semua sesi saat terkunci.
+- `android:allowBackup="false"` + `dataExtractionRules` mengecualikan semua data dari backup cloud & transfer perangkat.
+- Clipboard: ditandai `EXTRA_IS_SENSITIVE`, dihapus otomatis setelah 60 detik bila berisi data dari vault.
+- Field password: `TYPE_TEXT_VARIATION_PASSWORD` + `IME_FLAG_NO_PERSONALIZED_LEARNING`.
+- Tidak ada izin selain `INTERNET`, `FOREGROUND_SERVICE(_SPECIAL_USE)`, `POST_NOTIFICATIONS`, `USE_BIOMETRIC`.
+- Riwayat perintah: filter rahasia yang sama dengan Windows (§7 #10 induk) di sisi Kotlin; bisa dimatikan.
+- Deteksi root/emulator: **peringatan** saja (tidak memblokir), tercatat di audit `device.untrusted`.
+- Rekaman sesi terminal (`.gslog`): **nonaktif** secara bawaan di Android.
+
+### 6.3 Izin edit data di Android
+
+| Data | Android |
+|---|---|
+| SSH key | Hanya pakai (read-only). Tidak bisa buat, impor, ekspor, atau melihat private key |
+| Host, snippet | Boleh tambah/edit/hapus, tercatat di audit |
+| Known hosts | Boleh mempercayai host baru (dialog fingerprint), hapus entri; ikut sinkron |
+| Ganti master password | Tidak; hanya dari desktop. Android menangani `KeyMismatch` dengan meminta password baru (`adopt_remote`) |
+| Koneksi DB, forward | Mengikuti fase fitur |
+
+### 6.4 Tambahan model ancaman
+
+| Ancaman | Kontrol |
+|---|---|
+| HP hilang/dicuri saat terkunci | Vault terenkripsi + Keystore berbasis hardware; tanpa biometrik/master password data tidak terbaca |
+| HP diambil saat app terbuka | Kunci otomatis background/idle, `FLAG_SECURE` |
+| Keyboard pihak ketiga merekam ketikan | GoKeyboard bawaan; flag tanpa pembelajaran pada keyboard sistem |
+| MITM di Wi-Fi publik | known_hosts tersinkron dari desktop; host baru wajib dikonfirmasi; konflik kunci ditolak |
+| Backup cloud membocorkan data | Backup & transfer dimatikan |
+| App lain membaca data | Sandbox app; tidak ada `ContentProvider` atau file yang diekspor; ekspor audit hanya lewat share sheet atas aksi pengguna |
+
+## 7. Penyimpanan Data Android
+
+| Lokasi | Isi | Enkripsi | Sinkron |
+|---|---|---|---|
+| `filesDir/vault.goshell` | Vault (host, key, snippet, known_hosts, dll.) | Ya (vault) | Ya |
+| `filesDir/audit/audit-YYYY-MM.log` | Audit log berantai | Ya | Tidak |
+| `filesDir/secure/vault-key.bin` | Kunci vault terbungkus Keystore (biometrik) | Ya (Keystore) | Tidak |
+| `filesDir/secure/tokens.bin` | App password Nextcloud, refresh token Google | Ya (Keystore) | Tidak |
+| DataStore `settings` | Preferensi UI, keyboard, tema | Tidak (tanpa rahasia) | Tidak |
+| `filesDir/command-history.json` | Riwayat perintah (terfilter) | Tidak | Tidak |
+| `cacheDir` | Sementara (tanpa rahasia) | — | Tidak |
+
+## 8. Sinkronisasi (alur)
+
+**Perangkat baru:** onboarding → pilih GoCloud/Google → login (Custom Tab) → unduh vault → masukkan master password
+→ `Vault::unlock` → tawarkan aktivasi biometrik.
+
+**Sehari-hari:** buka app → buka vault → tarik & merge (bila online) → pakai → perubahan disimpan lokal →
+unggah (`If-Match`; 412 → tarik, merge, ulangi). Offline: pakai salinan lokal, unggah saat online.
+
+- Google: OAuth Client ID tipe **Android** (package name + SHA-256 sertifikat signing), scope `openid email profile drive.appdata`.
+- GoCloud bawaan: `https://gocloud.gorontaloprov.go.id`.
+- Audit: `sync.push|pull|conflict`.
+
+## 9. Fase & Kriteria Selesai
+
+### Fase 0 — Fondasi (± 2 minggu)
+- [ ] Verifikasi lisensi library terminal Termux; bila tidak cocok, pilih alternatif sebelum Fase 1.
+- [ ] `cargo-ndk` build `arm64-v8a` & `x86_64`; binding Kotlin UniFFI; proyek Gradle `apps/android`.
+- [ ] Migrasi rustls (K8) + uji regresi Windows (`cargo test`, `test-db.sh`, uji TLS PostgreSQL yang tertunda).
+- [ ] Bukti konsep: buka vault + koneksi russh dari emulator ke `cargo run --example uji_sshd` (`10.0.2.2`).
+
+**Selesai bila:** APK debug membuka vault asli dari Windows dan menjalankan `uname -a` di server uji.
+
+### Fase 1 — Windows 0.2 (prasyarat) + inti core (± 3 minggu)
+- [ ] `shell.rs`, `known_hosts` di vault + konflik, `sync.rs` (Nextcloud & Google) di core.
+- [ ] Windows memakai sync dari core dan known_hosts vault; `min_app_version`.
+- [ ] Rilis Windows 0.2.
+
+**Selesai bila:** semua uji E2E Windows di STATUS.md lulus ulang memakai core baru.
+
+### Fase 2 — MVP Android v0.1 (± 6–8 minggu)
+- [ ] Onboarding, unlock master password + biometrik, kunci otomatis, kontrol §6.2.
+- [ ] Sync GoCloud + Google, merge, offline.
+- [ ] Daftar host (grup, tag, warna, cari), edit host & snippet.
+- [ ] Terminal: tab, jump host, proxy, dialog fingerprint, Known Hosts, reconnect manual.
+- [ ] Keyboard: GoKeyboard, mode keyboard sistem + baris ekstra, deteksi keyboard fisik & pintasan.
+- [ ] Foreground service selama ada sesi aktif.
+- [ ] Halaman Audit (filter, status integritas, ekspor CSV via share sheet).
+
+**Selesai bila:** host & key yang dibuat di Windows terpakai di Android setelah sync; host yang dipercaya di Windows
+tidak memunculkan dialog di Android; vim/htop/tmux tampil benar; uji keamanan §10 lulus.
+
+### Fase 3 — v0.2 Android (± 4 minggu)
+- [ ] SFTP (satu panel, Storage Access Framework, perlindungan path traversal yang sama).
+- [ ] Port forwarding L/R/D (`forward.rs`) di foreground service.
+- [ ] Info server, alat jaringan bawaan, integrasi Termux.
+- [ ] Layout tablet.
+
+### Fase 4 — v0.3 Android
+- [ ] Klien database (antarmuka query sederhana), dimuat sebagai feature flag Cargo agar ukuran APK terkendali.
+
+## 10. Pengujian
+
+- **Core:** `cargo test` + `tests/ssh_server.rs` diperluas untuk `ShellSession` (PTY, resize, exit code) dan forward.
+- **Android:** unit test Kotlin; instrumented test di emulator terhadap `uji_sshd`; server Nextcloud tiruan `scripts/test-nextcloud-mock.py`.
+- **Uji keamanan wajib sebelum rilis:**
+  - host baru ditolak tanpa konfirmasi; kunci berubah / konflik antarperangkat ditolak;
+  - hostname berbahaya ditolak; OTP/jump host tidak menerima password tujuan;
+  - screenshot terblokir; backup (`adb backup`/`bmgr`) tidak berisi data;
+  - vault terkunci setelah background/idle; biometrik baru didaftarkan → kunci Keystore tidak berlaku;
+  - riwayat perintah tidak menyimpan rahasia; private key tidak bisa ditampilkan/diekspor;
+  - audit mendeteksi baris dihapus/diubah.
+- **Perangkat uji:** minimal satu HP Android 9–10, satu Android 14+, satu tablet/DeX dengan keyboard fisik.
+
+## 11. Build, Rilis & Supply Chain
+
+- Struktur: `apps/android/` (Gradle, Kotlin), `scripts/build-core-android.ps1` (cargo-ndk → `jniLibs`).
+- CI `android.yml`: build core → Gradle → APK/AAB bertanda tangan. Semua `uses:` di-pin ke SHA. Kunci signing di secret repo.
+- `SHA256SUMS.txt` + `SHA256SUMS.txt.sig` (Ed25519) seperti Windows.
+- Distribusi APK di luar Play Store: pemeriksa pembaruan memakai `verify_release_signature` di core; unduhan hanya dari sumber resmi.
+
+## 12. Risiko
+
+| Risiko | Dampak | Mitigasi |
+|---|---|---|
+| Lisensi library terminal tidak cocok | Ganti mesin terminal | Diverifikasi di Fase 0 |
+| Migrasi rustls mengubah perilaku TLS | Regresi Windows | Uji ulang semua engine DB, termasuk lewat tunnel |
+| Vault versi lama membuang field baru | Kehilangan known_hosts | Windows 0.2 wajib sebelum Android (§4.6) |
+| Doze/pembatas baterai pabrikan memutus SSH | Sesi putus | Foreground service, panduan pengecualian baterai, reconnect manual |
+| Ukuran APK besar (driver DB) | Unduhan berat | DB di fase akhir sebagai feature flag; AAB per ABI |
+| `aws-lc-sys` gagal di NDK | Build gagal | Backend `ring` |
+
+## 13. Keputusan Terbuka
+
+| # | Pertanyaan | Usulan |
+|---|---|---|
+| T1 | Distribusi: Play Store, APK internal (MDM/unduhan Pemprov), atau keduanya? | Mulai APK internal; Play Store menyusul |
+| T2 | Package name / application ID | `id.go.gorontaloprov.goshell` |
+| T3 | Waktu kunci otomatis bawaan | 60 dtk background, 5 mnt idle |
+| T4 | Perangkat dinas yang akan dipakai uji | Perlu daftar merek/versi Android |

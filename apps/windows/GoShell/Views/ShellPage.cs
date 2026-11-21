@@ -158,7 +158,7 @@ internal sealed class ShellPage : Grid
         var header = Ui.Col(10, logo, CollapseButton().With(b => b.HorizontalAlignment = HorizontalAlignment.Center));
         header.Margin = new Thickness(0, 2, 0, 14);
         var list = Ui.Col(4);
-        foreach (var s in SectionInfo.Main.Concat(SectionInfo.Community))
+        foreach (var s in SectionInfo.Main)
         {
             var selected = M.ActiveSessionId == null && M.Section == s;
             var icon = Ui.TintIcon(s.Glyph(), s.Tint());
@@ -184,7 +184,48 @@ internal sealed class ShellPage : Grid
         avatar.HorizontalAlignment = HorizontalAlignment.Center;
         avatar.Margin = new Thickness(0, 0, 0, 12);
         ToolTipService.SetToolTip(avatar, $"{M.ProfileName ?? M.AccountEmail ?? "Tanpa akun"} · {M.SyncStatusText}");
-        _sidebar.Child = Ui.Rows("Auto,*,Auto", 0, header, scroll, avatar);
+        var quick = QuickBar(vertical: true);
+        quick.Margin = new Thickness(0, 8, 0, 8);
+        _sidebar.Child = Ui.Rows("Auto,*,Auto,Auto", 0, header, scroll, quick, avatar);
+    }
+
+    /// <summary>
+    /// Ikon cepat (gaya garis, warna mengikuti varian tema): Pengaturan, Sinkron, Kunci, Tentang.
+    /// </summary>
+    private Grid QuickBar(bool vertical)
+    {
+        Button Btn(string glyph, string tint, string tip, Action click)
+        {
+            var b = Ui.IconBtn(glyph, tip, click, Theme.Brush(tint), size: 15);
+            b.Width = 40; b.Height = 36;
+            b.HorizontalAlignment = HorizontalAlignment.Center;
+            b.BorderBrush = Theme.Brush(tint, 0.35);
+            b.BorderThickness = new Thickness(1);
+            b.CornerRadius = new CornerRadius(10);
+            b.Background = Theme.Brush(tint, 0.08);
+            b.Resources["ButtonBackgroundPointerOver"] = Theme.Brush(tint, 0.18);
+            b.Resources["ButtonBackgroundPressed"] = Theme.Brush(tint, 0.26);
+            return b;
+        }
+        var syncWarn = M.Sync is SyncKind.Failed or SyncKind.NeedsLogin or SyncKind.NeedsPassword;
+        var buttons = new[]
+        {
+            Btn("\uE713", Theme.Accent3, "Pengaturan", () => M.Navigate(Section.Account)),
+            Btn(G.Sync, syncWarn ? Theme.Orange : Theme.Accent2,
+                M.AccountEmail == null ? "Sinkron — hubungkan GoCloud / Google" : $"Sinkronkan sekarang ({M.SyncStatusText})",
+                () => { if (M.AccountEmail == null || syncWarn) M.Navigate(Section.Account); else M.SyncNow(); }),
+            Btn(G.Lock, Theme.Orange, "Kunci vault (Ctrl+Shift+L)", M.Lock),
+            Btn(G.Info, Theme.Accent, "Tentang", () => _ = AboutDialog.Show()),
+        };
+        var g = new Grid { RowSpacing = 6, ColumnSpacing = 6 };
+        for (int i = 0; i < buttons.Length; i++)
+        {
+            if (vertical) { g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); Grid.SetRow(buttons[i], i); }
+            else { g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) }); Grid.SetColumn(buttons[i], i); buttons[i].HorizontalAlignment = HorizontalAlignment.Stretch; buttons[i].Width = double.NaN; }
+            g.Children.Add(buttons[i]);
+        }
+        if (vertical) g.HorizontalAlignment = HorizontalAlignment.Center;
+        return g;
     }
 
     private void RenderSidebar()
@@ -201,10 +242,8 @@ internal sealed class ShellPage : Grid
         header.Margin = new Thickness(16, 2, 10, 16);
 
         var list = Ui.Col(3);
-        list.Children.Add(Ui.Caps("Workspace").With(t => t.Margin = new Thickness(10, 0, 0, 4)));
+        list.Children.Add(QuickBar(vertical: false).With(g => g.Margin = new Thickness(2, 0, 2, 10)));
         foreach (var s in SectionInfo.Main) list.Children.Add(SidebarRow(s));
-        list.Children.Add(Ui.Caps("Komunitas").With(t => t.Margin = new Thickness(10, 14, 0, 4)));
-        foreach (var s in SectionInfo.Community) list.Children.Add(SidebarRow(s));
         var scroll = new ScrollViewer { Content = list, Padding = new Thickness(10, 0, 10, 0), VerticalScrollBarVisibility = ScrollBarVisibility.Hidden };
 
         var bottom = Ui.Col(0);

@@ -20,6 +20,7 @@ mod release;
 mod server_info;
 mod sftp;
 mod ssh;
+mod tls;
 mod validate;
 mod vault;
 
