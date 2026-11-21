@@ -242,9 +242,16 @@ internal sealed class AccountPage : PageBase
         // Keamanan
         var hello = new ToggleSwitch { IsOn = HelloUnlock.HasStoredKey, OnContent = "", OffContent = "", MinWidth = 0, IsEnabled = false };
         _ = EnableHelloToggle(hello);
-        hello.Toggled += (_, _) => { if (hello.IsOn != HelloUnlock.HasStoredKey) M.EnableHello(hello.IsOn); };
+        hello.Toggled += async (_, _) =>
+        {
+            if (hello.IsOn == HelloUnlock.HasStoredKey) return;
+            hello.IsEnabled = false;
+            await M.EnableHello(hello.IsOn);
+            hello.IsOn = HelloUnlock.HasStoredKey; // batal / gagal: kembalikan posisi
+            hello.IsEnabled = true;
+        };
         var helloRow = Ui.Columns("Auto,*,Auto", 12, Ui.Icon(G.Hello, 18, Theme.AccentBrush),
-            Ui.Col(1, Ui.Text("Buka dengan Windows Hello", 13, FontWeights.Medium), Ui.Secondary("Kunci vault disimpan di Credential Manager PC ini", 11.5)), hello);
+            Ui.Col(1, Ui.Text("Buka dengan Windows Hello", 13, FontWeights.Medium), Ui.Secondary("Kunci vault dibungkus kunci Windows Hello (TPM) di PC ini", 11.5)), hello);
         var pwRow = Ui.Columns("Auto,*,Auto", 12, Ui.Icon(G.Key, 18, Theme.AccentBrush),
             Ui.Col(1, Ui.Text("Master password", 13, FontWeights.Medium), Ui.Secondary("Ganti password & salt vault. Perangkat lain akan diminta password baru saat sync.", 11.5, true)),
             Ui.Secondary("Ganti…", null, () => _ = ChangePassword()));
@@ -385,10 +392,13 @@ internal sealed class AboutPage : PageBase
             Ui.Secondary("Catatan rilis", G.Sparkle, () => Ui.Open(Config.Releases)),
             Ui.Secondary("Laporkan bug", G.Bug, () => Ui.Open(Config.Issues)));
         links.HorizontalAlignment = HorizontalAlignment.Center;
+        if (Config.RepoUrl.Length == 0) links.Visibility = Visibility.Collapsed;
 
         UIElement update = M.Update is { } u
             ? Ui.Row(10, Ui.Icon(G.Sparkle, 14, Theme.BrandGradient), Ui.Text($"Versi {u.Version} tersedia", 13, FontWeights.SemiBold), Ui.Primary("Download", G.Download, () => _ = M.DownloadUpdate(u)))
-            : Ui.Row(10, Ui.Icon(G.Check, 14, Theme.AccentBrush), Ui.Text("Kamu memakai versi terbaru yang diketahui", 13), Ui.Secondary("Periksa", null, () => _ = M.CheckForUpdates(true)));
+            : !Config.UpdatesConfigured
+                ? Ui.Row(10, Ui.Icon(G.Lock, 14, Theme.AccentBrush), Ui.Text("Pembaruan otomatis tidak aktif di build ini", 13))
+                : Ui.Row(10, Ui.Icon(G.Check, 14, Theme.AccentBrush), Ui.Text("Kamu memakai versi terbaru yang diketahui", 13), Ui.Secondary("Periksa", null, () => _ = M.CheckForUpdates(true)));
         if (update is FrameworkElement fu) fu.HorizontalAlignment = HorizontalAlignment.Center;
 
         var info = Ui.Col(0,
@@ -400,6 +410,7 @@ internal sealed class AboutPage : PageBase
             Ui.Plain(Ui.Text("Kebijakan Privasi", 12, fg: Theme.AccentBrush), () => Ui.Open(Config.Privacy)),
             Ui.Plain(Ui.Text("Syarat Layanan", 12, fg: Theme.AccentBrush), () => Ui.Open(Config.Terms)));
         legal.HorizontalAlignment = HorizontalAlignment.Center;
+        if (Config.RepoUrl.Length == 0) legal.Visibility = Visibility.Collapsed;
         var copy = Ui.Text("© 2026 Kontributor GoShell · © 2026 Adjie Kurniawan (Djie Shell) · Lisensi MIT", 11, fg: Theme.Text3).With(t => t.HorizontalAlignment = HorizontalAlignment.Center);
 
         var col = Ui.Col(18, logo, title, tagline, badges, desc, links, update, infoCard, legal, copy);

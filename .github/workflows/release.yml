@@ -48,6 +48,10 @@ jobs:
         env:
           # Opsional: secret repo berisi OAuth Client ID Google milik GoShell (kosong = sync nonaktif)
           GOSHELL_GOOGLE_CLIENT_ID: ${{ secrets.GOSHELL_GOOGLE_CLIENT_ID }}
+          # Updater: repo ini sendiri + kunci publik penanda tangan (variabel repo, bukan rahasia).
+          # Kosong = build tanpa updater.
+          GOSHELL_UPDATE_REPO: ${{ vars.GOSHELL_UPDATE_PUBKEY != '' && github.repository || '' }}
+          GOSHELL_UPDATE_PUBKEY: ${{ vars.GOSHELL_UPDATE_PUBKEY }}
         run: ./scripts/build-windows-installer.ps1 -Version $env:GITHUB_REF_NAME.TrimStart('v')
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -74,6 +78,18 @@ jobs:
           sha256sum *-Setup.exe > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
+      - name: Tanda tangani SHA256SUMS (Ed25519, ssh-keygen -Y sign)
+        env:
+          # Secret: private key OpenSSH Ed25519 penanda tangan rilis (tanpa passphrase), pasangan GOSHELL_UPDATE_PUBKEY
+          SIGNING_KEY: ${{ secrets.GOSHELL_RELEASE_SIGNING_KEY }}
+        run: |
+          if [ -z "$SIGNING_KEY" ]; then echo "Tanpa kunci tanda tangan: updater di app akan menolak rilis ini"; exit 0; fi
+          umask 077
+          printf '%s
+' "$SIGNING_KEY" > "$RUNNER_TEMP/release_key"
+          ssh-keygen -Y sign -f "$RUNNER_TEMP/release_key" -n goshell-release dist/SHA256SUMS.txt
+          rm -f "$RUNNER_TEMP/release_key"
+
       - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           draft: true
@@ -81,6 +97,7 @@ jobs:
           files: |
             dist/*-Setup.exe
             dist/SHA256SUMS.txt
+            dist/SHA256SUMS.txt.sig
           body: |
             Installer Windows 10/11: `-Windows-x64-Setup.exe` untuk PC biasa, `-Windows-arm64-Setup.exe` untuk PC ARM.
 

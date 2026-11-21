@@ -312,7 +312,7 @@ internal sealed class AppModel
         var v = await Task.Run(() => Vault.Create(path, password));
         if (PendingAccountEmail != null) v.SetAccountEmail(PendingAccountEmail);
         Open(v);
-        if (HelloUnlock.HasStoredKey) HelloUnlock.Store(v.ExportKey());
+        HelloUnlock.Forget(); // vault baru: kunci Hello lama tidak berlaku
     }
 
     public async Task Unlock(string password)
@@ -320,7 +320,6 @@ internal sealed class AppModel
         var path = Config.VaultPath;
         var v = await Task.Run(() => Vault.Unlock(path, password));
         Open(v);
-        if (HelloUnlock.HasStoredKey) HelloUnlock.Store(v.ExportKey());
     }
 
     /// <summary>Pulihkan vault dari Google Drive di perangkat ini.</summary>
@@ -347,15 +346,50 @@ internal sealed class AppModel
     {
         var key = await HelloUnlock.Retrieve();
         var path = Config.VaultPath;
-        var v = await Task.Run(() => Vault.UnlockWithKey(path, key));
+        Vault v;
+        try { v = await Task.Run(() => Vault.UnlockWithKey(path, key)); }
+        finally { System.Security.Cryptography.CryptographicOperations.ZeroMemory(key); }
         Open(v);
     }
 
-    public void EnableHello(bool on)
+    /// <summary>Aktifkan/matikan Windows Hello. Mengaktifkan memunculkan verifikasi Hello untuk membungkus kunci.</summary>
+    public async Task EnableHello(bool on)
     {
-        if (on && _vault != null) HelloUnlock.Store(_vault.ExportKey());
-        else HelloUnlock.Forget();
+        try
+        {
+            if (on && _vault != null)
+            {
+                await StoreHelloKey(_vault);
+                Audit("hello.enable", "", "kunci vault dibungkus kunci Windows Hello");
+            }
+            else
+            {
+                HelloUnlock.Forget();
+                Audit("hello.disable", "");
+            }
+        }
+        catch (AuthCancelledException) { }
+        catch (Exception e) { Flash("Windows Hello: " + e.Message); }
         Raise("data");
+    }
+
+    private static async Task StoreHelloKey(Vault v)
+    {
+        var key = v.ExportKey();
+        try { await HelloUnlock.Store(key); }
+        finally { System.Security.Cryptography.CryptographicOperations.ZeroMemory(key); }
+    }
+
+    /// <summary>Kunci vault berubah (ganti / ikut password): bungkus ulang kunci Hello, atau matikan Hello bila gagal.</summary>
+    private async Task RewrapHello(Vault v)
+    {
+        if (!HelloUnlock.HasStoredKey) return;
+        try { await StoreHelloKey(v); }
+        catch
+        {
+            HelloUnlock.Forget();
+            Flash("Windows Hello dimatikan karena master password berubah — aktifkan lagi di Akun");
+        }
     }
 
     public void Lock()
@@ -390,6 +424,11 @@ internal sealed class AppModel
 
     public async Task CheckForUpdates(bool manual)
     {
+        if (!Config.UpdatesConfigured)
+        {
+            if (manual) Flash("Pembaruan otomatis tidak aktif di build ini (repo rilis resmi & kunci tanda tangan belum diatur)");
+            return;
+        }
         try
         {
             var u = await UpdateChecker.Check();
@@ -407,7 +446,7 @@ internal sealed class AppModel
     /// <summary>Unduh pembaruan, verifikasi SHA-256, lalu jalankan installer. Gagal → buka halaman rilis.</summary>
     public async Task DownloadUpdate(AvailableUpdate u)
     {
-        if (u.Download == null || u.Checksums == null) { Ui.Open(u.Page); return; }
+        if (u.Download == null || u.Checksums == null || u.Signature == null) { Ui.Open(u.Page); return; }
         Flash($"Mengunduh GoShell {u.Version}…");
         try
         {
@@ -618,7 +657,7 @@ internal sealed class AppModel
             }
         }
         await Task.Run(() => vault.ChangePassword(oldPassword, newPassword));
-        if (HelloUnlock.HasStoredKey) HelloUnlock.Store(vault.ExportKey());
+        await RewrapHello(vault);
         if (syncing)
         {
             // ETag lama sudah tidak berlaku setelah merge di atas: ambil ulang sebelum mengganti
@@ -636,7 +675,7 @@ internal sealed class AppModel
         var remote = await SyncStore.Find() ?? throw new Exception($"Salinan vault di {SyncStore.Name} tidak ditemukan");
         var blob = await SyncStore.Download(remote);
         var outcome = await Task.Run(() => vault.AdoptRemote(blob, newPassword));
-        if (HelloUnlock.HasStoredKey) HelloUnlock.Store(vault.ExportKey());
+        await RewrapHello(vault);
         Reload(); Raise("data");
         if (outcome.RemoteOutdated) await SyncStore.Upload(vault.EncryptedBlob(), await SyncStore.Find());
         Sync = SyncKind.Synced; LastSynced = DateTimeOffset.Now; SyncError = null; Raise("sync");

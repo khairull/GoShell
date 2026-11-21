@@ -19,12 +19,28 @@ internal static class Config
             .OfType<System.Reflection.AssemblyMetadataAttribute>()
             .FirstOrDefault(a => a.Key == "GoogleClientID")?.Value?.Trim() ?? "";
     public static bool GoogleConfigured => GoogleClientID.Length > 0;
-    public const string Website = "https://github.com/goshell-app/goshell";
-    public const string GitHub = "https://github.com/goshell-app/goshell";
-    public const string Issues = "https://github.com/goshell-app/goshell/issues";
-    public const string Releases = "https://github.com/goshell-app/goshell/releases";
-    public const string Privacy = "https://github.com/goshell-app/goshell/blob/main/docs/PRIVASI.md";
-    public const string Terms = "https://github.com/goshell-app/goshell/blob/main/LICENSE";
+
+    private static string Meta(string key) =>
+        typeof(Config).Assembly.GetCustomAttributes(typeof(System.Reflection.AssemblyMetadataAttribute), false)
+            .OfType<System.Reflection.AssemblyMetadataAttribute>()
+            .FirstOrDefault(a => a.Key == key)?.Value?.Trim() ?? "";
+
+    /// <summary>Repo rilis resmi ("pemilik/nama") untuk updater. Diisi saat build (-p:UpdateRepo=...).</summary>
+    public static readonly string UpdateRepo = Meta("UpdateRepo");
+    /// <summary>Kunci publik Ed25519 (format OpenSSH) penanda tangan SHA256SUMS.txt. Diisi saat build (-p:UpdatePublicKey=...).</summary>
+    public static readonly string UpdatePublicKey = Meta("UpdatePublicKey");
+    /// <summary>Updater hanya aktif bila repo resmi DAN kunci penanda tangan ditanam di build ini.</summary>
+    public static bool UpdatesConfigured =>
+        System.Text.RegularExpressions.Regex.IsMatch(UpdateRepo, @"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$") && UpdatePublicKey.StartsWith("ssh-ed25519 ");
+    /// <summary>Halaman proyek, hanya bila repo resmi diatur saat build (kosong = tautan disembunyikan).
+    /// Tidak ada alamat bawaan agar app tidak mengarahkan pengguna ke repo yang bukan milik GoShell.</summary>
+    public static string RepoUrl => UpdatesConfigured ? $"https://github.com/{UpdateRepo}" : "";
+    public static string Website => RepoUrl;
+    public static string GitHub => RepoUrl;
+    public static string Issues => RepoUrl.Length > 0 ? RepoUrl + "/issues" : "";
+    public static string Releases => RepoUrl.Length > 0 ? RepoUrl + "/releases" : "";
+    public static string Privacy => RepoUrl.Length > 0 ? RepoUrl + "/blob/main/docs/PRIVASI.md" : "";
+    public static string Terms => RepoUrl.Length > 0 ? RepoUrl + "/blob/main/LICENSE" : "";
 
     /// <summary>Data tersinkron (vault) di %APPDATA%\GoShell.</summary>
     public static string DataDir

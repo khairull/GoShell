@@ -24,7 +24,7 @@ lewat Google Drive milik sendiri, dan audit log terenkripsi untuk kebutuhan inve
 - **Audit log** terenkripsi & tahan-ubah (rantai hash) dengan ekspor CSV.
 - Perlindungan dari path traversal SFTP, argument/command injection lewat data host, kebocoran password
   ke jump host / prompt OTP, dan rahasia di riwayat perintah.
-- Pembaruan diunduh di dalam app dan dicocokkan dengan `SHA256SUMS.txt`.
+- Pembaruan (bila build diberi repo resmi + kunci rilis) hanya diterima jika `SHA256SUMS.txt` bertanda tangan Ed25519 yang valid.
 
 Rincian: [docs/RANCANGAN.md](docs/RANCANGAN.md).
 

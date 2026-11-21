@@ -11,6 +11,6 @@
   Admin server/penyedia hanya melihat data terenkripsi.
 - Audit log disimpan terenkripsi hanya di perangkat Anda (`%LOCALAPPDATA%\GoShell\audit`) dan tidak disinkron.
 - Koneksi keluar yang dibuat GoShell sendiri: server yang Anda hubungkan, Nextcloud/Google (bila sync aktif), dan
-  GitHub API untuk memeriksa pembaruan.
+  GitHub API untuk memeriksa pembaruan (hanya bila build resmi mengaktifkan updater).
 
 Rincian teknis: `docs/RANCANGAN.md` §3–§4.

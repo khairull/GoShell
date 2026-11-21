@@ -29,6 +29,10 @@
   <ItemGroup>
     <!-- OAuth Client ID Google (opsional): dotnet publish -p:GoogleClientID=xxx.apps.googleusercontent.com -->
     <AssemblyMetadata Include="GoogleClientID" Value="$(GoogleClientID)" />
+    <!-- Updater (opsional, keduanya wajib): repo rilis resmi "pemilik/nama" + kunci publik Ed25519 penanda tangan
+         SHA256SUMS.txt ("ssh-ed25519 AAAA..."). Kosong = updater nonaktif. Lihat docs/RANCANGAN.md §10. -->
+    <AssemblyMetadata Include="UpdateRepo" Value="$(UpdateRepo)" />
+    <AssemblyMetadata Include="UpdatePublicKey" Value="$(UpdatePublicKey)" />
   </ItemGroup>
 
   <ItemGroup>

@@ -61,7 +61,7 @@ dipercaya di terminal juga dikenali SFTP/DB dan sebaliknya.
 | `%LOCALAPPDATA%\GoShell\WebView2\` | Profil WebView2 terminal | — | Tidak | Tidak |
 | `%LOCALAPPDATA%\GoShell\error.log` | Crash log (tanpa rahasia) | Tidak | Tidak | Tidak |
 | `%USERPROFILE%\.ssh\known_hosts` | Kunci host tepercaya (format OpenSSH, dipakai bersama `ssh.exe`) | Tidak (publik) | Tidak | Tidak |
-| Windows Credential Manager `GoShell/vault-key` | Kunci vault 32 byte untuk buka dengan Windows Hello | DPAPI (per user) | Tidak | Tidak |
+| Windows Credential Manager `GoShell/vault-key` | Kunci vault **terbungkus** (`GSH2`, AES-256-GCM) untuk buka dengan Windows Hello; kunci bungkus hanya bisa dibentuk dari tanda tangan kunci Windows Hello `GoShell vault` (TPM) setelah verifikasi PIN/biometrik | Ya + DPAPI | Tidak | Tidak |
 | Windows Credential Manager `GoShell/google-refresh-token` | Refresh token Google | DPAPI | Tidak | Tidak |
 | Windows Credential Manager `GoShell/nextcloud` | Server, login name, **app password** Nextcloud (Login Flow v2; bisa dicabut dari Nextcloud → Settings → Security) | DPAPI | Tidak | Tidak |
 | Nextcloud `Files/GoShell/vault.goshell` (bawaan https://gocloud.gorontaloprov.go.id) | Salinan blob vault terenkripsi apa adanya; unggahan memakai If-Match (ETag) agar tidak menimpa perubahan perangkat lain | Ya | — | — |
@@ -131,7 +131,7 @@ AAD       = SHA-256(baris sebelumnya)  — baris pertama: SHA-256("goshell-audit
 ```
 master password ──Argon2id(salt, params)──► vault key (32 B) ──XChaCha20-Poly1305──► vault.goshell
                                                  │
-                                                 ├─► Credential Manager (DPAPI) bila Windows Hello aktif
+                                                 ├─► dibungkus AES-GCM ← SHA-256(tanda tangan Hello/TPM) → Credential Manager
                                                  └─► membuka VaultData.audit_key (32 B acak) ──► audit log
 ```
 
@@ -177,9 +177,9 @@ askpass menjawab **hanya** prompt milik `user@host` tujuan → audit `ssh.sessio
 | 4 | Argument injection lewat hostname | `validate_host()` di core (menolak awalan `-`, spasi, karakter kontrol & shell); `--` sebelum tujuan | `core/src/validate.rs`, `SshCommand.cs` |
 | 5 | Injeksi lewat `ProxyCommand` | Host/port/kredensial proxy lewat environment; `ProxyCommand` hanya `"<exe>" --goshell-proxy %h %p` | `SshCommand.cs`, `Program.cs` |
 | 6 | Error baca known_hosts = host diterima | Hanya "file tidak ada" yang dianggap host baru, dan host baru **tidak pernah** diterima otomatis | `core/src/ssh.rs` |
-| 7 | Password terkirim ke jump host / prompt OTP | Askpass hanya menjawab prompt `user@host` tujuan / passphrase key sesi; keyboard-interactive core hanya menjawab prompt password | `Program.cs`, `core/src/ssh.rs` |
+| 7 | Password terkirim ke jump host / prompt OTP | Askpass hanya menjawab prompt yang cocok **utuh** (`user@host's password:` / `(user@host) Password:` / `Enter passphrase for key '<file sesi>':`), sehingga server tidak bisa menyisipkan nama host lain ke teks prompt; keyboard-interactive core hanya menjawab prompt password | `Program.cs`, `core/src/ssh.rs` |
 | 8 | OAuth macOS tanpa `state` | N/A (macOS ditunda); versi Windows sudah memakai `state` + PKCE | — |
-| 9 | Rilis tanpa tanda tangan, updater tanpa verifikasi | `SHA256SUMS.txt` di setiap rilis; updater mengunduh & mencocokkan hash sebelum menjalankan installer; Actions di-pin SHA; code signing saat sertifikat tersedia | `release.yml`, `Cloud.cs` |
+| 9 | Rilis tanpa tanda tangan, updater tanpa verifikasi | Updater **nonaktif** kecuali build diberi repo resmi + kunci publik Ed25519; `SHA256SUMS.txt` wajib bertanda tangan (`SHA256SUMS.txt.sig`, `ssh-keygen -Y sign -n goshell-release`) dan diverifikasi di core sebelum hash installer dicocokkan; unduhan hanya dari github.com; Actions di-pin SHA | `release.yml`, `Cloud.cs`, `core/src/release.rs` |
 | 10 | Riwayat perintah menyimpan secret | Filter pola rahasia (`-p…`, `password=`, `token`, `*_KEY=` …); perintah diawali spasi tidak disimpan; opsi matikan riwayat | `term.js` |
 
 Tambahan: minimal master password 10 karakter, zeroize kunci, Google OAuth client milik GoShell
@@ -265,10 +265,16 @@ berfungsi penuh secara lokal.
 - Core: `cargo test` (unit) + `scripts/test-sftp.sh`, `scripts/test-db.sh` (Docker) untuk integrasi.
 - Windows: `scripts/build-core-windows.ps1` → `scripts/build-windows-installer.ps1`.
   Prasyarat: Rust, .NET 9 SDK, VS Build Tools (C++ & Clang), Inno Setup 6.
-- CI `release.yml`: build x64 & ARM64, hasilkan `SHA256SUMS.txt`, unggah ke GitHub Release.
-  Semua `uses:` di-pin ke commit SHA.
-- Code signing (Authenticode) ditambahkan saat sertifikat tersedia; sampai saat itu pengguna
-  memverifikasi hash dari `SHA256SUMS.txt`.
+- CI `release.yml`: build x64 & ARM64, hasilkan `SHA256SUMS.txt`, tandatangani menjadi `SHA256SUMS.txt.sig`,
+  unggah ke GitHub Release. Semua `uses:` di-pin ke commit SHA.
+- **Updater** aktif hanya bila build diberi `-p:UpdateRepo=pemilik/nama` **dan** `-p:UpdatePublicKey="ssh-ed25519 AAAA…"`
+  (`build-windows-installer.ps1`: `-UpdateRepo` / `-UpdatePublicKey` atau env `GOSHELL_UPDATE_REPO` / `GOSHELL_UPDATE_PUBKEY`).
+  Tanpa keduanya, pemeriksaan pembaruan dan tautan proyek di app disembunyikan.
+- Menyiapkan kunci rilis (sekali, simpan private key di tempat aman):
+  `ssh-keygen -t ed25519 -C goshell-release -f goshell-release` → isi private key ke secret repo
+  `GOSHELL_RELEASE_SIGNING_KEY`, isi `.pub` ke variabel repo `GOSHELL_UPDATE_PUBKEY`.
+- App menerima rilis hanya bila tanda tangan `SHA256SUMS.txt` valid untuk kunci yang tertanam (uji: `core/tests/release_sig.rs`
+  memakai tanda tangan `ssh-keygen` asli). Code signing (Authenticode) ditambahkan saat sertifikat tersedia.
 
 ## 11. Roadmap
 

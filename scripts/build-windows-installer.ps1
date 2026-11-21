@@ -6,6 +6,10 @@ param(
     [string]$Version = "0.1.0",
     # OAuth Client ID Google milik GoShell; default dari env GOSHELL_GOOGLE_CLIENT_ID (kosong = sync nonaktif)
     [string]$GoogleClientId = $env:GOSHELL_GOOGLE_CLIENT_ID,
+    # Updater (opsional, keduanya wajib): repo rilis resmi "pemilik/nama" + kunci publik Ed25519 penanda tangan
+    # SHA256SUMS.txt. Kosong = updater nonaktif. Default dari env GOSHELL_UPDATE_REPO / GOSHELL_UPDATE_PUBKEY.
+    [string]$UpdateRepo = $env:GOSHELL_UPDATE_REPO,
+    [string]$UpdatePublicKey = $env:GOSHELL_UPDATE_PUBKEY,
     [ValidateSet("ARM64", "x64")] [string[]]$Arch = @("ARM64", "x64")
 )
 $ErrorActionPreference = "Continue"
@@ -28,7 +32,7 @@ foreach ($a in $Arch) {
     $rid = if ($a -eq "ARM64") { "win-arm64" } else { "win-x64" }
     $out = Join-Path $win "publish\$rid"
     if (Test-Path $out) { Remove-Item $out -Recurse -Force }
-    dotnet publish $proj -c Release -p:Platform=$a -r $rid -p:Version=$Version "-p:GoogleClientID=$GoogleClientId" -o $out
+    dotnet publish $proj -c Release -p:Platform=$a -r $rid -p:Version=$Version "-p:GoogleClientID=$GoogleClientId" "-p:UpdateRepo=$("$UpdateRepo".Trim())" "-p:UpdatePublicKey=$("$UpdatePublicKey".Trim())" -o $out
     if ($LASTEXITCODE -ne 0) { throw "dotnet publish $a gagal" }
 
     $innoArch = $a.ToLower()

@@ -240,36 +240,138 @@ internal static class DriveClient
     }
 }
 
-/// <summary>Buka vault dengan Windows Hello: kunci vault di Credential Manager, dibaca setelah verifikasi Hello.</summary>
+/// <summary>
+/// Buka vault dengan Windows Hello. Kunci vault TIDAK disimpan mentah: ia dibungkus (AES-256-GCM) dengan kunci
+/// yang diturunkan dari tanda tangan kunci Windows Hello (KeyCredential, kunci privat RSA di TPM / Passport KSP).
+/// Tanda tangan hanya bisa dibuat setelah pengguna lolos verifikasi Hello (PIN/wajah/sidik jari), sehingga
+/// program lain yang membaca Credential Manager hanya mendapat blob terenkripsi.
+///
+/// Format blob di Credential Manager <c>GoShell/vault-key</c>:
+/// <c>"GSH2" | challenge:32 | nonce:12 | ciphertext:32 | tag:16</c>.
+/// Kunci bungkus = SHA-256("GoShell Hello wrap v1" | tanda tangan RSA PKCS#1 v1.5 atas challenge) — tanda tangan
+/// ini deterministik untuk kunci & challenge yang sama.
+/// </summary>
 internal static class HelloUnlock
 {
     private const string Target = "GoShell/vault-key";
+    private const string KeyName = "GoShell vault";
+    private static readonly byte[] Magic = "GSH2"u8.ToArray();
+    private static readonly byte[] WrapLabel = "GoShell Hello wrap v1"u8.ToArray();
+    private const int BlobLen = 4 + 32 + 12 + 32 + 16;
 
-    public static bool HasStoredKey => CredentialStore.Read(Target) != null;
+    /// <summary>Blob terbungkus yang valid. Format lama (kunci mentah) langsung dihapus.</summary>
+    private static byte[]? Stored()
+    {
+        var b = CredentialStore.Read(Target);
+        if (b == null) return null;
+        if (b.Length == BlobLen && b.AsSpan(0, 4).SequenceEqual(Magic)) return b;
+        CredentialStore.Delete(Target); // versi lama menyimpan kunci vault mentah: buang
+        return null;
+    }
+
+    public static bool HasStoredKey => Stored() != null;
 
     public static async Task<bool> IsAvailable()
     {
-        try
-        {
-            var a = await Windows.Security.Credentials.UI.UserConsentVerifier.CheckAvailabilityAsync();
-            return a == Windows.Security.Credentials.UI.UserConsentVerifierAvailability.Available;
-        }
+        try { return await Windows.Security.Credentials.KeyCredentialManager.IsSupportedAsync(); }
         catch { return false; }
     }
 
-    public static void Store(byte[] key) => CredentialStore.Save(Target, key);
-    public static void Forget() => CredentialStore.Delete(Target);
+    /// <summary>Bungkus & simpan kunci vault. Memunculkan verifikasi Windows Hello.</summary>
+    public static async Task Store(byte[] vaultKey)
+    {
+        if (vaultKey.Length != 32) throw new ArgumentException("Panjang kunci vault tidak valid");
+        var cred = await OpenOrCreate();
+        var challenge = RandomNumberGenerator.GetBytes(32);
+        var wrap = await WrapKey(cred, challenge);
+        try
+        {
+            var nonce = RandomNumberGenerator.GetBytes(12);
+            var ct = new byte[32];
+            var tag = new byte[16];
+            using (var gcm = new AesGcm(wrap, 16)) gcm.Encrypt(nonce, vaultKey, ct, tag, Magic);
+            CredentialStore.Save(Target, [.. Magic, .. challenge, .. nonce, .. ct, .. tag]);
+        }
+        finally { CryptographicOperations.ZeroMemory(wrap); }
+    }
 
+    public static void Forget()
+    {
+        CredentialStore.Delete(Target);
+        try { _ = Windows.Security.Credentials.KeyCredentialManager.DeleteAsync(KeyName); } catch { }
+    }
+
+    /// <summary>Verifikasi Windows Hello lalu buka bungkus kunci vault.</summary>
     public static async Task<byte[]> Retrieve()
     {
-        var r = await Windows.Security.Credentials.UI.UserConsentVerifier.RequestVerificationAsync("Membuka vault GoShell");
-        if (r != Windows.Security.Credentials.UI.UserConsentVerificationResult.Verified) throw new AuthCancelledException();
-        return CredentialStore.Read(Target) ?? throw new Exception("Kunci Windows Hello tidak ditemukan");
+        var b = Stored() ?? throw new Exception("Kunci Windows Hello tidak ditemukan — buka dengan master password");
+        var open = await Windows.Security.Credentials.KeyCredentialManager.OpenAsync(KeyName);
+        if (open.Status != Windows.Security.Credentials.KeyCredentialStatus.Success)
+            throw new Exception("Kunci Windows Hello GoShell tidak tersedia — buka dengan master password lalu aktifkan ulang Hello");
+        var wrap = await WrapKey(open.Credential, b.AsSpan(4, 32).ToArray());
+        try
+        {
+            var key = new byte[32];
+            using var gcm = new AesGcm(wrap, 16);
+            try { gcm.Decrypt(b.AsSpan(36, 12), b.AsSpan(48, 32), b.AsSpan(80, 16), key, Magic); }
+            catch (AuthenticationTagMismatchException) { throw new Exception("Kunci Windows Hello tidak cocok — buka dengan master password lalu aktifkan ulang Hello"); }
+            return key;
+        }
+        finally { CryptographicOperations.ZeroMemory(wrap); }
+    }
+
+    // App desktop (bukan MSIX) tidak bisa menautkan dialog Hello ke jendelanya: dialog muncul di belakang tanpa
+    // fokus. Cari jendela dialog kredensial Windows lalu bawa ke depan selama operasi Hello berjalan.
+    [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    private static extern IntPtr FindWindow(string? cls, string? title);
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool SetForegroundWindow(IntPtr h);
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool BringWindowToTop(IntPtr h);
+
+    private static async Task<T> WithPromptInFront<T>(Windows.Foundation.IAsyncOperation<T> op)
+    {
+        var task = op.AsTask();
+        _ = Task.Run(async () =>
+        {
+            for (var i = 0; i < 40 && !task.IsCompleted; i++)
+            {
+                var h = FindWindow("Credential Dialog Xaml Host", null);
+                if (h != IntPtr.Zero) { BringWindowToTop(h); SetForegroundWindow(h); return; }
+                await Task.Delay(100);
+            }
+        });
+        return await task;
+    }
+
+    private static async Task<Windows.Security.Credentials.KeyCredential> OpenOrCreate()
+    {
+        var open = await Windows.Security.Credentials.KeyCredentialManager.OpenAsync(KeyName);
+        if (open.Status == Windows.Security.Credentials.KeyCredentialStatus.Success) return open.Credential;
+        var created = await WithPromptInFront(Windows.Security.Credentials.KeyCredentialManager.RequestCreateAsync(KeyName,
+            Windows.Security.Credentials.KeyCredentialCreationOption.ReplaceExisting));
+        return created.Status switch
+        {
+            Windows.Security.Credentials.KeyCredentialStatus.Success => created.Credential,
+            Windows.Security.Credentials.KeyCredentialStatus.UserCanceled => throw new AuthCancelledException(),
+            var s => throw new Exception($"Windows Hello gagal membuat kunci ({s})"),
+        };
+    }
+
+    private static async Task<byte[]> WrapKey(Windows.Security.Credentials.KeyCredential cred, byte[] challenge)
+    {
+        var r = await WithPromptInFront(cred.RequestSignAsync(Windows.Security.Cryptography.CryptographicBuffer.CreateFromByteArray(challenge)));
+        if (r.Status == Windows.Security.Credentials.KeyCredentialStatus.UserCanceled) throw new AuthCancelledException();
+        if (r.Status != Windows.Security.Credentials.KeyCredentialStatus.Success) throw new Exception($"Verifikasi Windows Hello gagal ({r.Status})");
+        Windows.Security.Cryptography.CryptographicBuffer.CopyToByteArray(r.Result, out var sig);
+        try { return SHA256.HashData([.. WrapLabel, .. sig]); }
+        finally { CryptographicOperations.ZeroMemory(sig); }
     }
 }
 
 /// <param name="Checksums">URL SHA256SUMS.txt di rilis yang sama (wajib untuk download di dalam app).</param>
-internal sealed record AvailableUpdate(string Version, string Notes, string Page, string? Download, string? Checksums = null);
+/// <param name="Signature">URL SHA256SUMS.txt.sig (tanda tangan Ed25519, wajib).</param>
+internal sealed record AvailableUpdate(string Version, string Notes, string Page, string? Download, string? Checksums = null, string? Signature = null);
 
 internal static class UpdateChecker
 {
@@ -287,7 +389,8 @@ internal static class UpdateChecker
 
     public static async Task<AvailableUpdate?> Check()
     {
-        var req = new HttpRequestMessage(HttpMethod.Get, "https://api.github.com/repos/goshell-app/goshell/releases/latest");
+        if (!Config.UpdatesConfigured) return null;
+        var req = new HttpRequestMessage(HttpMethod.Get, $"https://api.github.com/repos/{Config.UpdateRepo}/releases/latest");
         req.Headers.Accept.ParseAdd("application/vnd.github+json");
         req.Headers.UserAgent.ParseAdd("GoShell-Windows");
         var resp = await GoogleAuth.Http.SendAsync(req);
@@ -298,27 +401,40 @@ internal static class UpdateChecker
         if (!IsNewer(tag, Config.Version)) return null;
         // Installer sesuai arsitektur proses ini + daftar checksum
         var arch = System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture == System.Runtime.InteropServices.Architecture.Arm64 ? "arm64" : "x64";
-        string? dl = null, sums = null;
+        string? dl = null, sums = null, sig = null;
         foreach (var a in r.GetProperty("assets").EnumerateArray())
         {
             var name = a.GetProperty("name").GetString() ?? "";
             var url = a.GetProperty("browser_download_url").GetString();
             if (name.Equals("SHA256SUMS.txt", StringComparison.OrdinalIgnoreCase)) sums = url;
+            else if (name.Equals("SHA256SUMS.txt.sig", StringComparison.OrdinalIgnoreCase)) sig = url;
             else if (dl == null && name.EndsWith($"-Windows-{arch}-Setup.exe", StringComparison.OrdinalIgnoreCase)) dl = url;
         }
+        // Halaman rilis hanya dibuka bila memang di repo resmi
+        var page = r.GetProperty("html_url").GetString() ?? "";
+        if (!page.StartsWith($"https://github.com/{Config.UpdateRepo}/", StringComparison.OrdinalIgnoreCase)) page = $"https://github.com/{Config.UpdateRepo}/releases";
+        // Unduhan hanya dari github.com (aset rilis), bukan URL lain yang tercantum di respons API
+        static string? Gh(string? u) => u != null && u.StartsWith("https://github.com/", StringComparison.OrdinalIgnoreCase) ? u : null;
         return new AvailableUpdate(tag.TrimStart('v', 'V'), r.TryGetProperty("body", out var b) ? b.GetString() ?? "" : "",
-            r.GetProperty("html_url").GetString() ?? Config.Releases, dl, sums);
+            page, Gh(dl), Gh(sums), Gh(sig));
     }
 
     /// <summary>
-    /// Unduh installer ke folder updates di LocalDir, cocokkan SHA-256 dengan SHA256SUMS.txt rilis yang sama,
-    /// lalu kembalikan path-nya. File yang tidak cocok dihapus dan dilempar sebagai error.
+    /// Unduh installer ke folder updates di LocalDir. SHA256SUMS.txt hanya dipercaya bila tanda tangan Ed25519-nya
+    /// (SHA256SUMS.txt.sig) valid untuk kunci publik yang ditanam di build ini; lalu SHA-256 installer dicocokkan.
+    /// File yang tidak cocok dihapus dan dilempar sebagai error.
     /// </summary>
     public static async Task<string> DownloadVerified(AvailableUpdate u)
     {
-        if (u.Download == null || u.Checksums == null) throw new Exception("Rilis ini tidak menyediakan installer + SHA256SUMS.txt");
+        if (!Config.UpdatesConfigured) throw new Exception("Updater tidak aktif di build ini");
+        if (u.Download == null || u.Checksums == null || u.Signature == null)
+            throw new Exception("Rilis ini tidak menyediakan installer + SHA256SUMS.txt + SHA256SUMS.txt.sig");
         var name = Path.GetFileName(new Uri(u.Download).LocalPath);
-        var sums = await GoogleAuth.Http.GetStringAsync(u.Checksums);
+        var sumsBytes = await GoogleAuth.Http.GetByteArrayAsync(u.Checksums);
+        var sigText = await GoogleAuth.Http.GetStringAsync(u.Signature);
+        // Melempar CoreException bila tanda tangan tidak cocok
+        uniffi.goshell_core.GoshellCoreMethods.VerifyReleaseSignature(Config.UpdatePublicKey, sumsBytes, sigText);
+        var sums = Encoding.UTF8.GetString(sumsBytes);
         var expected = sums.Split('\n')
             .Select(l => l.Trim().Split((char[]?)null, 2, StringSplitOptions.RemoveEmptyEntries))
             .Where(p => p.Length == 2 && p[1].TrimStart('*') == name)
