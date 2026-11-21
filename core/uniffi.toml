@@ -1,0 +1,10 @@
+# Konfigurasi binding UniFFI per bahasa.
+
+[bindings.kotlin]
+package_name = "uniffi.goshell_core"
+
+# Objek UniFFI di Kotlin sudah punya `close()` (AutoCloseable = lepas handle Rust),
+# sehingga method `close` milik core diberi nama lain khusus di Kotlin. Binding C# tidak berubah.
+[bindings.kotlin.rename]
+"SftpClient.close" = "disconnect"
+"ServerMonitor.close" = "disconnect"

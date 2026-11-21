@@ -89,6 +89,7 @@ impl client::Handler for Client {
         let kind = match &reject {
             CoreError::UnknownHostKey { .. } => "hostkey.unknown",
             CoreError::HostKeyChanged { .. } => "hostkey.changed",
+            CoreError::HostKeyConflict { .. } => "hostkey.conflict",
             _ => "hostkey.error",
         };
         crate::audit::record(kind, &format!("{}:{}", self.host, self.port), &reject.to_string(), false);
@@ -128,6 +129,19 @@ fn check_host_key(host: &str, port: u16, key: &PublicKey) -> Result<(), CoreErro
         fingerprint: fingerprint.clone(),
         pubkey: key_line.clone(),
     };
+    // 1. known_hosts di vault (tersinkron) — bila aktif, keputusannya yang dipakai
+    if let Some(v) = crate::vault::known_hosts_vault() {
+        use crate::vault::KhVerdict;
+        match v.known_host_check(host, port, &key_line) {
+            KhVerdict::Trusted => return Ok(()),
+            KhVerdict::Changed => return Err(CoreError::HostKeyChanged { host: host.to_string(), port, fingerprint }),
+            KhVerdict::Conflict(fps) => {
+                return Err(CoreError::HostKeyConflict { host: host.to_string(), port, fingerprints: fps.join(", ") })
+            }
+            KhVerdict::None => {} // lanjut ke file OpenSSH (host yang dipercaya sebelum 0.2)
+        }
+    }
+    // 2. File known_hosts OpenSSH
     let Some(path) = known_hosts_path() else { return Err(unknown()) };
     // File yang belum ada = belum ada host dikenal. Error lain (izin, format rusak) = tolak,
     // bukan diterima diam-diam.
@@ -137,6 +151,9 @@ fn check_host_key(host: &str, port: u16, key: &PublicKey) -> Result<(), CoreErro
         Err(russh::keys::Error::KeyChanged { .. }) => {
             Err(CoreError::HostKeyChanged { host: host.to_string(), port, fingerprint })
         }
+        // Vault aktif: file OpenSSH hanya pelengkap (mis. tidak ada/tak terbaca di Android) → anggap belum dikenal,
+        // pengguna tetap harus memverifikasi fingerprint. Tanpa vault: tolak, bukan diterima diam-diam.
+        Err(_) if crate::vault::known_hosts_vault().is_some() => Err(unknown()),
         Err(e) => Err(CoreError::Ssh { msg: format!("known_hosts ({}) tidak bisa dibaca: {e}", path.display()) }),
     }
 }
@@ -161,10 +178,15 @@ pub fn known_hosts_trust(host: String, port: u16, key_line: String) -> Result<()
         Err(CoreError::UnknownHostKey { .. }) => {}
         Err(e) => return Err(e),
     }
-    let path = known_hosts_path().ok_or_else(|| CoreError::Io { msg: "folder home tidak ditemukan".into() })?;
-    russh::keys::known_hosts::learn_known_hosts_path(&host, port, &key, &path)
-        .map_err(|e| CoreError::Io { msg: e.to_string() })?;
-    let (_, fp, _) = key_info(&key);
+    let (algorithm, fp, line) = key_info(&key);
+    if let Some(v) = crate::vault::known_hosts_vault() {
+        // Disimpan di vault (tersinkron); file OpenSSH tidak disentuh
+        v.known_host_add(&host, port, &line, &algorithm, &fp)?;
+    } else {
+        let path = known_hosts_path().ok_or_else(|| CoreError::Io { msg: "folder home tidak ditemukan".into() })?;
+        russh::keys::known_hosts::learn_known_hosts_path(&host, port, &key, &path)
+            .map_err(|e| CoreError::Io { msg: e.to_string() })?;
+    }
     crate::audit::record("hostkey.trusted", &format!("{host}:{port}"), &fp, true);
     Ok(())
 }
@@ -204,7 +226,7 @@ pub async fn connect(t: &SshTarget) -> Result<Handle<Client>, CoreError> {
     match &res {
         Ok(_) => crate::audit::record("ssh.connect", &target, "", true),
         // Penolakan host key sudah dicatat oleh handler
-        Err(CoreError::UnknownHostKey { .. } | CoreError::HostKeyChanged { .. }) => {}
+        Err(CoreError::UnknownHostKey { .. } | CoreError::HostKeyChanged { .. } | CoreError::HostKeyConflict { .. }) => {}
         Err(e) => crate::audit::record("ssh.connect", &target, &e.to_string(), false),
     }
     res

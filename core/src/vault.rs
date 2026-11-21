@@ -7,7 +7,7 @@ use zeroize::{Zeroize, Zeroizing};
 use crate::audit::{self, AuditReport};
 use crate::crypto::{self, Header, Key};
 use crate::keys;
-use crate::model::{DbConnection, Host, PortForward, Record, SessionLog, Snippet, SshKey, SyncOutcome, VaultData, now_ms};
+use crate::model::{DbConnection, Host, KnownHost, PortForward, Record, SessionLog, Snippet, SshKey, SyncOutcome, VAULT_SCHEMA, VaultData, now_ms};
 use crate::CoreError;
 
 /// Panjang minimal master password.
@@ -253,6 +253,181 @@ impl Vault {
     }
 }
 
+/// Vault yang dipakai sebagai penyimpanan known_hosts (lihat [`Vault::enable_known_hosts`]).
+static KNOWN_HOSTS_VAULT: Mutex<Option<std::sync::Weak<Vault>>> = Mutex::new(None);
+
+/// Vault aktif untuk known_hosts, bila ada dan masih terbuka.
+pub(crate) fn known_hosts_vault() -> Option<Arc<Vault>> {
+    KNOWN_HOSTS_VAULT.lock().unwrap().as_ref().and_then(|w| w.upgrade())
+}
+
+/// Hasil pencocokan kunci server dengan known_hosts di vault.
+pub(crate) enum KhVerdict {
+    /// Tidak ada entri untuk host:port ini.
+    None,
+    Trusted,
+    /// Ada entri, tetapi kuncinya lain.
+    Changed,
+    /// Ada lebih dari satu kunci berbeda untuk host:port ini.
+    Conflict(Vec<String>),
+}
+
+/// id deterministik: perangkat yang mempercayai kunci yang sama menghasilkan record yang sama.
+fn known_host_id(host: &str, port: u16, key_line: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    h.update(format!("goshell-known-host-v1\0{}\0{port}\0{}", host.to_lowercase(), key_line.trim()).as_bytes());
+    crypto::hex(&h.finalize()[..16])
+}
+
+/// Known hosts tersinkron (docs/RANCANGAN-ANDROID.md §4.3).
+#[uniffi::export]
+impl Vault {
+    /// Jadikan vault ini penyimpanan known_hosts untuk semua koneksi core (SFTP, shell, DB, info server)
+    /// selama vault terbuka. Tanpa ini core memakai file known_hosts OpenSSH (perilaku 0.1).
+    pub fn enable_known_hosts(self: Arc<Self>) {
+        *KNOWN_HOSTS_VAULT.lock().unwrap() = Some(Arc::downgrade(&self));
+    }
+
+    /// Semua kunci host tepercaya, urut host lalu port.
+    pub fn known_hosts(&self) -> Vec<KnownHost> {
+        let mut list: Vec<KnownHost> =
+            self.data.lock().unwrap().known_hosts.iter().filter(|k| !k.deleted).cloned().collect();
+        list.sort_by(|a, b| a.host.cmp(&b.host).then(a.port.cmp(&b.port)).then(a.added_at.cmp(&b.added_at)));
+        list
+    }
+
+    /// `host:port` yang punya lebih dari satu kunci berbeda (perlu diselesaikan pengguna).
+    pub fn known_host_conflicts(&self) -> Vec<String> {
+        let data = self.data.lock().unwrap();
+        let mut count: std::collections::BTreeMap<(String, u16), usize> = Default::default();
+        for k in data.known_hosts.iter().filter(|k| !k.deleted) {
+            *count.entry((k.host.to_lowercase(), k.port)).or_default() += 1;
+        }
+        count.into_iter().filter(|(_, n)| *n > 1).map(|((h, p), _)| format!("{h}:{p}")).collect()
+    }
+
+    /// Hapus (tombstone) satu kunci tepercaya — mis. setelah server diinstal ulang dan kunci barunya
+    /// diverifikasi lewat jalur lain.
+    pub fn delete_known_host(&self, id: String) -> Result<(), CoreError> {
+        let what = self.mutate(|d| {
+            let k = d.known_hosts.iter_mut().find(|k| k.id == id && !k.deleted).ok_or(CoreError::NotFound)?;
+            k.touch(true);
+            Ok((format!("{}:{}", k.host, k.port), k.fingerprint.clone()))
+        })?;
+        audit::record("hostkey.deleted", &what.0, &what.1, true);
+        Ok(())
+    }
+
+    /// Impor file known_hosts OpenSSH (format biasa, bukan hashed) ke vault — migrasi dari 0.1 / `~/.ssh`.
+    /// Baris hashed (`|1|`), `@cert-authority`/`@revoked`, dan host yang tidak valid dilewati;
+    /// kunci yang bertentangan dengan isi vault juga dilewati (tidak menimpa). Mengembalikan jumlah entri baru.
+    pub fn import_known_hosts_file(&self, path: String) -> Result<u32, CoreError> {
+        let text = fs::read_to_string(&path)?;
+        let device = audit::device_name();
+        let added = self.mutate(|d| {
+            let mut added = 0u32;
+            for line in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
+                let mut parts = line.split_whitespace();
+                let (Some(hosts), Some(alg), Some(b64)) = (parts.next(), parts.next(), parts.next()) else { continue };
+                if hosts.starts_with('|') || hosts.starts_with('@') {
+                    continue;
+                }
+                let key_line = format!("{alg} {b64}");
+                let Ok(fingerprint) = crate::ssh::key_fingerprint(key_line.clone()) else { continue };
+                for h in hosts.split(',') {
+                    let (host, port) = match h.strip_prefix('[').and_then(|r| r.split_once("]:")) {
+                        Some((host, p)) => match p.parse::<u16>() { Ok(p) => (host, p), Err(_) => continue },
+                        None => (h, 22),
+                    };
+                    if crate::validate::check_hostname("hostname", host).is_err() {
+                        continue;
+                    }
+                    let id = known_host_id(host, port, &key_line);
+                    let same_host = |k: &&KnownHost| !k.deleted && k.port == port && k.host.eq_ignore_ascii_case(host);
+                    if d.known_hosts.iter().filter(same_host).any(|k| k.id != id) || d.known_hosts.iter().any(|k| k.id == id && !k.deleted) {
+                        continue;
+                    }
+                    push_known_host(d, KnownHost {
+                        id, host: host.to_lowercase(), port, key_line: key_line.clone(), algorithm: alg.to_string(),
+                        fingerprint: fingerprint.clone(), added_at: now_ms(), device: device.clone(), updated_at: 0, deleted: false,
+                    });
+                    added += 1;
+                }
+            }
+            Ok(added)
+        })?;
+        audit::record("hostkey.import", &path, &format!("{added} entri"), true);
+        Ok(added)
+    }
+
+    /// Tulis known_hosts dari vault ke file format OpenSSH (untuk `ssh.exe -o UserKnownHostsFile=`).
+    /// Host:port yang berkonflik tidak ditulis sama sekali, sehingga ssh.exe juga menolak/menanyakan ulang.
+    pub fn export_known_hosts_file(&self, path: String) -> Result<u32, CoreError> {
+        let conflicts = self.known_host_conflicts();
+        let mut out = String::from("# Dibuat oleh GoShell dari vault — jangan diedit; perubahan akan ditimpa.\n");
+        let mut n = 0u32;
+        for k in self.known_hosts() {
+            if conflicts.contains(&format!("{}:{}", k.host.to_lowercase(), k.port)) {
+                continue;
+            }
+            let h = if k.port == 22 { k.host.clone() } else { format!("[{}]:{}", k.host, k.port) };
+            out += &format!("{h} {}\n", k.key_line);
+            n += 1;
+        }
+        let p = Path::new(&path);
+        if let Some(dir) = p.parent() {
+            fs::create_dir_all(dir)?;
+        }
+        let tmp = p.with_extension("tmp");
+        fs::write(&tmp, out)?;
+        fs::rename(&tmp, p)?;
+        Ok(n)
+    }
+}
+
+fn push_known_host(d: &mut VaultData, mut k: KnownHost) {
+    k.touch(false);
+    if let Some(old) = d.known_hosts.iter_mut().find(|o| o.id == k.id) {
+        *old = k; // menghidupkan kembali tombstone dengan id sama
+    } else {
+        d.known_hosts.push(k);
+    }
+    d.schema = d.schema.max(crate::model::VAULT_SCHEMA);
+}
+
+impl Vault {
+    /// Cocokkan kunci server dengan known_hosts di vault.
+    pub(crate) fn known_host_check(&self, host: &str, port: u16, key_line: &str) -> KhVerdict {
+        let data = self.data.lock().unwrap();
+        let entries: Vec<&KnownHost> = data
+            .known_hosts
+            .iter()
+            .filter(|k| !k.deleted && k.port == port && k.host.eq_ignore_ascii_case(host))
+            .collect();
+        let fps = || entries.iter().map(|k| k.fingerprint.clone()).collect::<Vec<_>>();
+        match entries.len() {
+            0 => KhVerdict::None,
+            1 if entries[0].key_line.trim() == key_line.trim() => KhVerdict::Trusted,
+            1 => KhVerdict::Changed,
+            _ => KhVerdict::Conflict(fps()),
+        }
+    }
+
+    /// Tambahkan kunci tepercaya (pemanggil sudah memastikan tidak bertentangan).
+    pub(crate) fn known_host_add(&self, host: &str, port: u16, key_line: &str, algorithm: &str, fingerprint: &str) -> Result<(), CoreError> {
+        let id = known_host_id(host, port, key_line);
+        let device = audit::device_name();
+        self.mutate(|d| {
+            push_known_host(d, KnownHost {
+                id, host: host.to_lowercase(), port, key_line: key_line.trim().to_string(), algorithm: algorithm.to_string(),
+                fingerprint: fingerprint.to_string(), added_at: now_ms(), device, updated_at: 0, deleted: false,
+            });
+            Ok(())
+        })
+    }
+}
+
 /// Audit log (docs/RANCANGAN.md §8.4).
 #[uniffi::export]
 impl Vault {
@@ -484,6 +659,7 @@ impl Vault {
     fn open_with(path: PathBuf, key: Key, header: Header, blob: &[u8]) -> Result<Arc<Self>, CoreError> {
         let plain = Zeroizing::new(crypto::open(&key, blob)?);
         let mut data: VaultData = serde_json::from_slice(&plain)?;
+        check_schema(&data)?;
         // Vault dari versi lama: bersihkan rahasia di record yang sudah dihapus
         let dirty = scrub_tombstones(&mut data);
         let v = Self::new(path, key, header, data);
@@ -506,10 +682,15 @@ impl Vault {
     }
 
     fn merge_data(&self, remote: VaultData) -> Result<SyncOutcome, CoreError> {
+        // Salinan dari versi lebih baru: jangan digabung (data yang tidak dikenal akan hilang saat diunggah ulang)
+        check_schema(&remote)?;
         let mut data = self.data.lock().unwrap();
         if data.audit_key.is_none() {
             data.audit_key = remote.audit_key.clone();
         }
+        let schema_changed = remote.schema > data.schema;
+        let remote_older_schema = remote.schema < data.schema;
+        data.schema = data.schema.max(remote.schema);
         let results = [
             merge_records(&mut data.hosts, remote.hosts),
             merge_records(&mut data.keys, remote.keys),
@@ -517,11 +698,12 @@ impl Vault {
             merge_records(&mut data.forwards, remote.forwards),
             merge_records(&mut data.logs, remote.logs),
             merge_records(&mut data.databases, remote.databases),
+            merge_records(&mut data.known_hosts, remote.known_hosts),
         ];
         let scrubbed = scrub_tombstones(&mut data);
         let outcome = SyncOutcome {
-            local_changed: results.iter().any(|r| r.0) || scrubbed,
-            remote_outdated: results.iter().any(|r| r.1),
+            local_changed: results.iter().any(|r| r.0) || scrubbed || schema_changed,
+            remote_outdated: results.iter().any(|r| r.1) || remote_older_schema,
         };
         if outcome.local_changed {
             self.persist(&data)?;
@@ -550,6 +732,13 @@ impl Vault {
         fs::rename(&tmp, &self.path)?;
         Ok(())
     }
+}
+
+fn check_schema(d: &VaultData) -> Result<(), CoreError> {
+    if d.schema > VAULT_SCHEMA {
+        return Err(CoreError::VaultTooNew { found: d.schema, supported: VAULT_SCHEMA });
+    }
+    Ok(())
 }
 
 /// Gabungkan `remote` ke `local` (last-write-wins per id).
@@ -833,5 +1022,92 @@ mod tests {
         assert_eq!(key.len(), 32);
         assert_eq!(key, v.recording_key().unwrap());
         std::fs::remove_file(path).ok();
+    }
+
+    fn key_line(seed: u8) -> String {
+        let kp = ssh_key::private::Ed25519Keypair::from_seed(&[seed; 32]);
+        let l = ssh_key::PublicKey::from(kp.public).to_openssh().unwrap();
+        l.split(' ').take(2).collect::<Vec<_>>().join(" ")
+    }
+
+    fn add(v: &Vault, host: &str, port: u16, seed: u8) {
+        let l = key_line(seed);
+        let fp = crate::ssh::key_fingerprint(l.clone()).unwrap();
+        v.known_host_add(host, port, &l, "ssh-ed25519", &fp).unwrap();
+    }
+
+    #[test]
+    fn known_hosts_sinkron_dan_konflik() {
+        let (pa, pb) = (tmp_path("kh-a"), tmp_path("kh-b"));
+        let a = Vault::create(pa.clone(), "rahasia-panjang-1".into()).unwrap();
+        fs::copy(&pa, &pb).unwrap();
+        let b = Vault::unlock(pb.clone(), "rahasia-panjang-1".into()).unwrap();
+        assert_eq!(a.data.lock().unwrap().schema, 0);
+
+        // Kunci yang sama dipercaya di dua perangkat → satu record setelah sync
+        add(&a, "srv.test", 22, 1);
+        add(&b, "SRV.test", 22, 1);
+        assert_eq!(a.data.lock().unwrap().schema, VAULT_SCHEMA);
+        a.merge_remote(b.encrypted_blob().unwrap()).unwrap();
+        assert_eq!(a.known_hosts().len(), 1);
+        assert!(matches!(a.known_host_check("srv.test", 22, &key_line(1)), KhVerdict::Trusted));
+        assert!(matches!(a.known_host_check("srv.test", 22, &key_line(2)), KhVerdict::Changed));
+        assert!(matches!(a.known_host_check("srv.test", 2222, &key_line(1)), KhVerdict::None));
+
+        // Kunci berbeda untuk host:port sama di perangkat lain → konflik, kedua kunci ditolak
+        add(&b, "db.test", 5432, 3);
+        add(&a, "db.test", 5432, 4);
+        let out = a.merge_remote(b.encrypted_blob().unwrap()).unwrap();
+        assert!(out.local_changed && out.remote_outdated);
+        assert_eq!(a.known_host_conflicts(), vec!["db.test:5432".to_string()]);
+        assert!(matches!(a.known_host_check("db.test", 5432, &key_line(3)), KhVerdict::Conflict(ref f) if f.len() == 2));
+        assert!(matches!(a.known_host_check("db.test", 5432, &key_line(4)), KhVerdict::Conflict(_)));
+
+        // Pengguna menghapus kunci yang salah → kunci lain dipercaya; penghapusan ikut tersinkron
+        let wrong = a.known_hosts().into_iter().find(|k| k.host == "db.test" && k.key_line == key_line(4)).unwrap();
+        a.delete_known_host(wrong.id).unwrap();
+        assert!(a.known_host_conflicts().is_empty());
+        assert!(matches!(a.known_host_check("db.test", 5432, &key_line(3)), KhVerdict::Trusted));
+        b.merge_remote(a.encrypted_blob().unwrap()).unwrap();
+        assert!(matches!(b.known_host_check("db.test", 5432, &key_line(4)), KhVerdict::Changed));
+
+        // Ekspor (format OpenSSH) → impor ke vault kosong
+        let dir = std::env::temp_dir().join(format!("goshell-kh-{}", uuid::Uuid::new_v4()));
+        let f = dir.join("known_hosts").to_string_lossy().into_owned();
+        assert_eq!(a.export_known_hosts_file(f.clone()).unwrap(), 2);
+        let text = fs::read_to_string(&f).unwrap();
+        assert!(text.contains("[db.test]:5432 ssh-ed25519 ") && text.contains("\nsrv.test ssh-ed25519 "), "{text}");
+        fs::write(&f, format!("{text}|1|hash= ssh-ed25519 AAAA\n@cert-authority *.x ssh-ed25519 AAAA\n-oProxy ssh-ed25519 {}\n", key_line(5).split(' ').nth(1).unwrap())).unwrap();
+        let pc = tmp_path("kh-c");
+        let c = Vault::create(pc.clone(), "rahasia-panjang-1".into()).unwrap();
+        assert_eq!(c.import_known_hosts_file(f.clone()).unwrap(), 2, "baris hashed/@marker/host berbahaya dilewati");
+        assert_eq!(c.import_known_hosts_file(f.clone()).unwrap(), 0, "impor ulang tidak menggandakan");
+        assert!(matches!(c.known_host_check("db.test", 5432, &key_line(3)), KhVerdict::Trusted));
+
+        drop((a, b, c));
+        for p in [pa, pb, pc] {
+            fs::remove_file(p).ok();
+        }
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn vault_skema_lebih_baru_ditolak() {
+        let (pa, pb) = (tmp_path("sch-a"), tmp_path("sch-b"));
+        let a = Vault::create(pa.clone(), "rahasia-panjang-1".into()).unwrap();
+        fs::copy(&pa, &pb).unwrap();
+        let b = Vault::unlock(pb.clone(), "rahasia-panjang-1".into()).unwrap();
+        // Simulasikan vault dari versi GoShell yang lebih baru
+        {
+            let mut d = b.data.lock().unwrap();
+            d.schema = VAULT_SCHEMA + 1;
+            b.persist(&d).unwrap();
+        }
+        assert!(matches!(a.merge_remote(b.encrypted_blob().unwrap()), Err(CoreError::VaultTooNew { .. })));
+        drop(b);
+        assert!(matches!(Vault::unlock(pb.clone(), "rahasia-panjang-1".into()), Err(CoreError::VaultTooNew { .. })));
+        drop(a);
+        fs::remove_file(pa).ok();
+        fs::remove_file(pb).ok();
     }
 }
