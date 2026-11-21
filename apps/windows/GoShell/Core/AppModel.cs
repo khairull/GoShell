@@ -811,21 +811,19 @@ internal sealed class AppModel
     {
         _syncCts?.Cancel();
         List<SyncProvider> active = AccountEmail == null ? [] : SyncStore.Providers.Where(SyncStore.HasCredentials).ToList();
-        if (active.Count > 0)
+        if (active.Count == 0)
         {
-            // Gabung & samakan dulu semua salinan (dengan kunci lama) agar tidak ada perubahan yang hilang
-            Sync = SyncKind.Syncing; Raise("sync");
-            var report = await vault.Sync(await SyncStore.ToCore(active)); // KeyMismatch → dilempar ke pemanggil
-            if (report.LocalChanged) { Reload(); Raise("data"); }
+            await Task.Run(() => vault.ChangePassword(oldPassword, newPassword));
+            await RewrapHello(vault);
+            return;
         }
-        await Task.Run(() => vault.ChangePassword(oldPassword, newPassword));
+        // Satu langkah di core: gabung semua salinan → ganti password → unggah dengan If-Match; perubahan perangkat
+        // lain yang masuk di sela proses digabung memakai kunci lama (tidak ada yang tertimpa diam-diam).
+        Sync = SyncKind.Syncing; Raise("sync");
+        var report = await vault.ChangePasswordSynced(oldPassword, newPassword, await SyncStore.ToCore(active)); // KeyMismatch → pemanggil
         await RewrapHello(vault);
-        if (active.Count > 0)
-        {
-            // Salinan cloud masih berkunci lama: timpa dengan vault berkunci baru
-            await vault.PushReplace(await SyncStore.ToCore(active));
-            Sync = SyncKind.Synced; LastSynced = DateTimeOffset.Now; SyncError = null; Raise("sync");
-        }
+        if (report.LocalChanged) { Reload(); SyncKnownHostsFile(); Raise("data"); }
+        Sync = SyncKind.Synced; LastSynced = DateTimeOffset.Now; SyncError = null; Raise("sync");
     }
 
     /// <summary>Lanjutkan sync setelah master password diganti di perangkat lain.</summary>

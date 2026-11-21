@@ -381,19 +381,77 @@ impl Vault {
         }
     }
 
-    /// Unggah vault lokal ke semua penyedia dan TIMPA salinan yang ada (dengan ETag terbaru), tanpa menggabung.
-    /// Dipakai setelah master password diganti: salinan cloud masih memakai kunci lama sehingga `sync` biasa
-    /// akan berhenti di `KeyMismatch`. Panggil `sync` dulu (sebelum ganti password) agar tidak ada perubahan hilang.
-    /// Mengembalikan nama penyedia yang menerima unggahan.
-    pub async fn push_replace(self: Arc<Self>, providers: Vec<CloudProvider>) -> Result<Vec<String>, CoreError> {
-        let mut pushed = Vec::new();
+    /// Ganti master password dengan aman saat sync aktif, dalam satu langkah:
+    /// 1. unduh & gabungkan salinan tiap penyedia (dengan kunci lama) — ETag-nya dicatat;
+    /// 2. ganti master password vault lokal;
+    /// 3. unggah vault berkunci baru dengan `If-Match` ETag tadi. Bila salinan berubah dari perangkat lain di sela
+    ///    langkah 1–3 (412), salinan terbaru diunduh, digabung memakai kunci LAMA, lalu diunggah ulang (maks. 3×).
+    /// Tidak ada perubahan perangkat lain yang tertimpa diam-diam. (Google Drive: unggahan tanpa ETag.)
+    /// `KeyMismatch` di langkah 1 = password sudah diganti di perangkat lain → ganti dibatalkan.
+    pub async fn change_password_synced(
+        self: Arc<Self>,
+        old_password: String,
+        new_password: String,
+        providers: Vec<CloudProvider>,
+    ) -> Result<SyncReport, CoreError> {
+        self.change_password_synced_with(old_password, new_password, providers, async {}).await
+    }
+}
+
+impl Vault {
+    /// Inti [`Vault::change_password_synced`]; `between` dijalankan di antara langkah 1 dan 3 (untuk tes konflik).
+    #[doc(hidden)]
+    pub async fn change_password_synced_with(
+        self: Arc<Self>,
+        old_password: String,
+        new_password: String,
+        providers: Vec<CloudProvider>,
+        between: impl std::future::Future<Output = ()>,
+    ) -> Result<SyncReport, CoreError> {
+        // 1. Gabung semua salinan dengan kunci lama, catat handle/ETag yang terlihat
+        let mut local_changed = false;
+        let mut seen: Vec<Option<Remote>> = Vec::new();
         for p in &providers {
             let remote = p.find().await?;
-            p.upload(self.encrypted_blob()?, remote.as_ref()).await?;
-            crate::audit::record("sync.push", &p.label(), &format!("{}: vault dengan kunci baru", p.name()), true);
-            pushed.push(p.name().to_string());
+            if let Some(r) = &remote {
+                let blob = p.download(r).await?;
+                local_changed |= self.merge_remote(blob)?.local_changed;
+            }
+            seen.push(remote);
         }
-        Ok(pushed)
+        // 2. Ganti password lokal; kunci lama ditahan untuk menggabung salinan yang masuk belakangan
+        let old = self.change_password_keep_old(old_password, new_password)?;
+        between.await;
+        // 3. Unggah dengan If-Match; konflik → gabung salinan terbaru (kunci lama) lalu ulangi
+        let mut pushed = Vec::new();
+        for (p, mut remote) in providers.iter().zip(seen) {
+            let mut attempts = 0;
+            loop {
+                match p.upload(self.encrypted_blob()?, remote.as_ref()).await {
+                    Ok(()) => {
+                        crate::audit::record("sync.push", &p.label(), &format!("{}: vault dengan kunci baru", p.name()), true);
+                        pushed.push(p.name().to_string());
+                        break;
+                    }
+                    Err(CoreError::SyncConflict) if attempts < 3 => {
+                        attempts += 1;
+                        remote = p.find().await?;
+                        if let Some(r) = &remote {
+                            let blob = p.download(r).await?;
+                            let out = match self.merge_remote_old_key(&old, blob.clone()) {
+                                // Salinan sudah berkunci baru (mis. unggahan sebelumnya sempat masuk) → gabung biasa
+                                Err(CoreError::KeyMismatch) => self.merge_remote(blob)?,
+                                other => other?,
+                            };
+                            local_changed |= out.local_changed;
+                            crate::audit::record("sync.pull", &p.label(), &format!("{}: perubahan perangkat lain digabung saat ganti password", p.name()), true);
+                        }
+                    }
+                    Err(e) => return Err(e),
+                }
+            }
+        }
+        Ok(SyncReport { local_changed, pushed })
     }
 }
 
