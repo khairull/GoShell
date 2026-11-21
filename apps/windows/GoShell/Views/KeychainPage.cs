@@ -58,7 +58,9 @@ internal sealed class KeychainPage : PageBase
             var msg = used > 0 ? $"Key ini dipakai {used} host. Host tersebut tidak bisa login dengan key sampai kamu memilih key lain." : "Key akan dihapus dari vault di semua perangkat.";
             if (await Ui.Confirm($"Hapus “{k.Label}”?", msg)) M.DeleteKey(k);
         }, Theme.Brush("#E5484D"));
-        var row = Ui.Columns("Auto,*,Auto", 14, icon, info, Ui.Row(4, copy, rename, del));
+        var install = Ui.Primary("Pasang ke server…", G.Upload, () => _ = InstallDialog(k));
+        ToolTipService.SetToolTip(install, "Tambahkan public key ini ke ~/.ssh/authorized_keys server (seperti ssh-copy-id)");
+        var row = Ui.Columns("Auto,*,Auto", 14, icon, info, Ui.Row(4, install, copy, rename, del));
         var card = Ui.HoverCard(row, 14);
         card.ContextFlyout = new MenuFlyout
         {
@@ -66,9 +68,53 @@ internal sealed class KeychainPage : PageBase
             {
                 new MenuFlyoutItem { Text = "Salin public key" }.With(i => i.Click += (_, _) => { Ui.CopyText(k.PublicKey); M.Flash("Public key disalin"); }),
                 new MenuFlyoutItem { Text = "Salin fingerprint" }.With(i => i.Click += (_, _) => Ui.CopyText(k.Fingerprint)),
+                new MenuFlyoutItem { Text = "Pasang ke server…" }.With(i => i.Click += (_, _) => _ = InstallDialog(k)),
             }
         };
         return card;
+    }
+
+    /// <summary>
+    /// Pasang public key ke server tersimpan (seperti ssh-copy-id): login dengan kredensial host saat ini, tambahkan
+    /// key ke ~/.ssh/authorized_keys bila belum ada. Opsional: host itu langsung beralih login memakai key ini.
+    /// Private key tetap hanya di vault terenkripsi.
+    /// </summary>
+    private async Task InstallDialog(SshKey k)
+    {
+        var hosts = M.Hosts.OrderBy(h => h.Title(), StringComparer.OrdinalIgnoreCase).ToList();
+        if (hosts.Count == 0) { M.Flash("Belum ada host. Tambahkan host dulu."); return; }
+        var pick = new ComboBox { PlaceholderText = "Pilih host", MinWidth = 380, HorizontalAlignment = HorizontalAlignment.Stretch };
+        foreach (var h in hosts) pick.Items.Add($"{h.Title()} — {h.Address()}");
+        var switchAuth = new CheckBox { Content = "Setelah terpasang, host ini login memakai key ini", IsChecked = true };
+        var status = Ui.Text("", 12, wrap: true);
+        var busy = new ProgressRing { Width = 16, Height = 16, IsActive = false };
+        var content = Ui.Col(10,
+            Ui.Secondary($"Public key “{k.Label}” ({k.Fingerprint}) ditambahkan ke ~/.ssh/authorized_keys di server. Login memakai kredensial host yang tersimpan; private key tidak pernah dikirim.", 12.5, true),
+            pick, switchAuth, Ui.Row(8, busy, status));
+        var d = Ui.Dialog("Pasang key ke server", content.With(c => c.Width = 440), "Pasang");
+        d.PrimaryButtonClick += async (s, a) =>
+        {
+            var deferral = a.GetDeferral();
+            a.Cancel = true;
+            try
+            {
+                if (pick.SelectedIndex < 0) { status.Text = "Pilih host dulu"; return; }
+                var h = hosts[pick.SelectedIndex];
+                if (M.SshTarget(h.Id) is not { } target) { status.Text = "Host tidak ditemukan"; return; }
+                busy.IsActive = true; s.IsPrimaryButtonEnabled = false;
+                status.Text = $"Menyambung ke {h.Title()}…";
+                var r = await HostKeys.Connect("pasang key", () => GoshellCoreMethods.InstallPublicKey(target, k.PublicKey));
+                M.Audit("key.install", h.Title(), r.AlreadyPresent ? "sudah ada" : k.Fingerprint);
+                if (switchAuth.IsChecked == true && (h.Auth != AuthMethod.Key || h.KeyId != k.Id))
+                    M.Save(h with { Auth = AuthMethod.Key, KeyId = k.Id });
+                M.Flash(r.AlreadyPresent ? $"Key sudah terpasang di {h.Title()}" : $"Key terpasang di {h.Title()}");
+                a.Cancel = false;
+                s.Hide();
+            }
+            catch (Exception e) { status.Text = "Gagal: " + Errors.Text(e); status.Foreground = Theme.Brush(Theme.Orange); }
+            finally { busy.IsActive = false; s.IsPrimaryButtonEnabled = true; deferral.Complete(); }
+        };
+        await d.ShowAsync();
     }
 
     private void StartRename(Grid box, SshKey k)
@@ -101,8 +147,11 @@ internal sealed class KeychainPage : PageBase
         catch (Exception e) { M.Flash(Errors.Text(e)); return; }
         var pub = new TextBox { Text = k.PublicKey, IsReadOnly = true, TextWrapping = TextWrapping.Wrap, FontFamily = Theme.MonoFont, FontSize = 11.5 };
         var done = Ui.Dialog("Key berhasil dibuat", Ui.Col(10,
-            Ui.Secondary("Tambahkan public key ini ke ~/.ssh/authorized_keys di server.", 13, true), pub), "Salin & tutup", "Tutup");
-        if (await done.ShowAsync() == ContentDialogResult.Primary) { Ui.CopyText(k.PublicKey); M.Flash("Public key disalin"); }
+            Ui.Secondary("Private key tersimpan terenkripsi di vault (tidak pernah ditulis polos ke disk). Pasang public key ke server, atau salin untuk ditambahkan manual ke ~/.ssh/authorized_keys.", 13, true), pub), "Pasang ke server…", "Tutup");
+        done.SecondaryButtonText = "Salin public key";
+        var res = await done.ShowAsync();
+        if (res == ContentDialogResult.Primary) await InstallDialog(k);
+        else if (res == ContentDialogResult.Secondary) { Ui.CopyText(k.PublicKey); M.Flash("Public key disalin"); }
     }
 
     private async Task ImportDialog()

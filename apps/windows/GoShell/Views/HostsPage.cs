@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using Microsoft.UI;
 using Microsoft.UI.Input;
@@ -21,9 +22,22 @@ internal sealed class HostsPage : PageBase
     private TextBlock? _subtitle;
 
     private bool IsGrid => (Settings.Str(Settings.HostLayout) ?? "grid") == "grid";
+    private static bool GroupByOs => Settings.Str(Settings.HostGrouping) == "os";
+
+    /// <summary>Titik status online per host (diperbarui di tempat, tanpa menggambar ulang halaman).</summary>
+    private readonly Dictionary<string, Border> _dots = [];
+    private readonly DispatcherTimer _statusTimer = new() { Interval = TimeSpan.FromSeconds(60) };
 
     public HostsPage() : base("data", "selection", "sessions", "logs", "editing")
     {
+        Loaded += (_, _) =>
+        {
+            HostStatus.Changed += OnStatus;
+            _statusTimer.Start();
+            HostStatus.CheckAll(M.Hosts);
+        };
+        Unloaded += (_, _) => { HostStatus.Changed -= OnStatus; _statusTimer.Stop(); };
+        _statusTimer.Tick += (_, _) => HostStatus.CheckAll(M.Hosts);
         var scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         var body = Ui.Col(26);
         body.Padding = new Thickness(28, 24, 28, 100);
@@ -44,12 +58,18 @@ internal sealed class HostsPage : PageBase
         var layout = Ui.Segmented(["Grid", "List"], IsGrid ? 0 : 1, i => { Settings.Set(Settings.HostLayout, i == 0 ? "grid" : "list"); Render(); RerenderHeader(); });
         layout.Width = 130;
         layout.Name = "layoutSwitch";
+        var grouping = Ui.Segmented(["Grup", "OS"], GroupByOs ? 1 : 0, i => { Settings.Set(Settings.HostGrouping, i == 1 ? "os" : "group"); Render(); });
+        grouping.Width = 110;
+        ToolTipService.SetToolTip(grouping, "Kelompokkan menurut grup host atau OS server (terdeteksi otomatis saat connect)");
         var eye = Ui.IconBtn(M.HideAddresses ? G.EyeOff : G.Eye, M.HideAddresses ? "Tampilkan alamat host" : "Sembunyikan alamat host", () => { M.HideAddresses = !M.HideAddresses; RerenderHeader(); });
         eye.Background = Theme.Ink(0.07);
         var search = Ui.Search("Cari host, IP, tag…", _query, q => { _query = q; Render(); }, M.EditingHost == null ? 220 : 160);
         var add = Ui.Primary("Host Baru", G.Add, () => M.Edit(HostExt.Blank()));
         ToolTipService.SetToolTip(add, "Host baru (Ctrl+N)");
-        var right = Ui.Row(8, layout, eye, search, add);
+        var refresh = Ui.IconBtn(G.Refresh, "Periksa status online semua host", () => HostStatus.CheckAll(M.Hosts, force: true));
+        refresh.Background = Theme.Ink(0.07);
+        refresh.Visibility = HostStatus.Enabled ? Visibility.Visible : Visibility.Collapsed;
+        var right = Ui.Row(8, grouping, layout, eye, refresh, search, add);
         return Ui.Columns("*,Auto", 12, left, right).With(g => g.Name = "header");
     }
 
@@ -66,7 +86,7 @@ internal sealed class HostsPage : PageBase
     {
         var q = _query.Trim().ToLowerInvariant();
         if (q.Length == 0) return M.Hosts;
-        return M.Hosts.Where(h => new[] { h.Label, h.Hostname, h.Username, h.Group ?? "" }.Concat(h.Tags).Any(s => s.ToLowerInvariant().Contains(q))).ToArray();
+        return M.Hosts.Where(h => new[] { h.Label, h.Hostname, h.Username, h.Group ?? "", h.Os ?? "" }.Concat(h.Tags).Any(s => s.ToLowerInvariant().Contains(q))).ToArray();
     }
 
     protected override void OnModelChanged(string what)
@@ -79,9 +99,11 @@ internal sealed class HostsPage : PageBase
         if (_subtitle != null)
         {
             var online = M.OnlineCount;
-            _subtitle.Text = $"{M.Hosts.Length} server" + (online > 0 ? $"  ·  ● {online} terhubung" : "");
+            var up = HostStatus.Enabled ? M.Hosts.Count(h => HostStatus.Get(h.Id)?.State == HostStatus.State.Online) : 0;
+            _subtitle.Text = $"{M.Hosts.Length} server" + (online > 0 ? $"  ·  ● {online} terhubung" : "") + (up > 0 ? $"  ·  {up} online" : "");
         }
         _groups.Children.Clear();
+        _dots.Clear();
         var hosts = Filtered();
         if (M.Hosts.Length == 0)
         {
@@ -94,12 +116,12 @@ internal sealed class HostsPage : PageBase
         }
         else
         {
-            var groups = hosts.GroupBy(h => string.IsNullOrWhiteSpace(h.Group) ? "" : h.Group!)
+            var groups = hosts.GroupBy(h => GroupByOs ? HostIcons.OsTag(h.Os) ?? "" : string.IsNullOrWhiteSpace(h.Group) ? "" : h.Group!)
                 .OrderBy(g => g.Key == "" ? 1 : 0).ThenBy(g => g.Key, StringComparer.OrdinalIgnoreCase);
             int n = 0;
             foreach (var g in groups)
             {
-                var title = Ui.Row(8, Ui.Caps(g.Key == "" ? "Hosts" : g.Key), Ui.Pill(g.Count().ToString()));
+                var title = Ui.Row(8, Ui.Caps(g.Key == "" ? (GroupByOs ? "OS belum terdeteksi" : "Hosts") : g.Key), Ui.Pill(g.Count().ToString()));
                 var line = new Border { Height = 1, Background = Theme.Ink(0.07), VerticalAlignment = VerticalAlignment.Center };
                 var head = Ui.Columns("Auto,*", 10, title, line);
                 UIElement items;
@@ -133,17 +155,28 @@ internal sealed class HostsPage : PageBase
     private FrameworkElement Tile(Host h, bool grid, int index)
     {
         var selected = M.Selection.Contains(h.Id);
-        var live = M.Sessions.Any(s => s.Host.Id == h.Id && s.State == TerminalSession.Status.Connected);
+        var open = M.OpenSessions(h.Id);
+        var live = open.Count > 0;
         double size = grid ? 46 : 34;
 
+        var (glyph, bg) = HostIcons.Render(h, size, selected);
         var iconBox = new Border
         {
             Width = size, Height = size, CornerRadius = new CornerRadius(size * 0.28),
-            Background = selected ? Theme.BrandGradient : Theme.TintGradient(h.Color),
-            BorderBrush = Theme.Brush("#FFFFFF", 0.25), BorderThickness = new Thickness(1),
-            Child = new FontIcon { Glyph = selected ? G.Check : G.Server, FontSize = size * 0.38, Foreground = Theme.Brush("#000000", 0.72) }
+            Background = bg, BorderBrush = Theme.Brush("#FFFFFF", 0.25), BorderThickness = new Thickness(1), Child = glyph
         };
         var icon = new Grid { Width = size, Height = size, Children = { iconBox } };
+        if (HostStatus.Enabled)
+        {
+            var dot = new Border
+            {
+                Width = size * 0.26, Height = size * 0.26, CornerRadius = new CornerRadius(size), BorderBrush = Theme.Bg, BorderThickness = new Thickness(2),
+                HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, -4, -4)
+            };
+            _dots[h.Id] = dot;
+            UpdateDot(dot, HostStatus.Get(h.Id));
+            icon.Children.Add(dot);
+        }
         if (live)
             icon.Children.Add(new Border
             {
@@ -155,7 +188,7 @@ internal sealed class HostsPage : PageBase
 
         var title = Ui.Text(h.Title(), grid ? 15 : 13, FontWeights.SemiBold);
         var addr = Ui.Text(h.DisplayAddress(M.HideAddresses), grid ? 12 : 11, fg: Theme.Text2, mono: true);
-        var connect = Ui.Primary(grid ? "Connect" : "", G.Bolt, () => M.Connect([h.Id]));
+        var connect = Ui.Primary(grid ? "Connect" : "", G.Bolt, () => _ = ConnectOrAsk(h));
         connect.Padding = new Thickness(10, 4, 10, 5);
         ToolTipService.SetToolTip(connect, "Connect");
         var edit = Ui.IconBtn(G.Edit, "Edit", () => M.Edit(h));
@@ -174,7 +207,7 @@ internal sealed class HostsPage : PageBase
         {
             var actions = Ui.Row(2, edit, Ui.IconBtn(G.Copy, "Duplikat", () => Duplicate(h)));
             actions.Opacity = 0;
-            var chip = StatusChip(h, live);
+            var chip = StatusChip(h, open);
             var top = Ui.Columns("Auto,*,Auto", 8, icon, new Border(), new Grid { Children = { chip, actions } });
             var bottom = Ui.Columns("*,Auto", 8, tags, connect);
             content = Ui.Col(12, top, Ui.Col(3, title, addr), bottom);
@@ -189,7 +222,7 @@ internal sealed class HostsPage : PageBase
         {
             var authL = Ui.Row(5, Ui.Icon(AuthGlyph(h), 11, Theme.Text3), Ui.Text(AuthLabel(h), 11, fg: Theme.Text3));
             authL.Width = 90;
-            var chip = StatusChip(h, live);
+            var chip = StatusChip(h, open);
             var row = Ui.Columns("Auto,Auto,*,Auto,Auto,Auto", 14, icon, Ui.Col(1, title, addr).With(c => c.MinWidth = 180), tags, authL, chip, Ui.Row(4, edit, connect));
             var card = MakeCard(new Border { Padding = new Thickness(12, 9, 12, 9), Child = row }, 12, selected, h);
             Ui.StaggerIn(card, index);
@@ -208,22 +241,24 @@ internal sealed class HostsPage : PageBase
         card.PointerExited += (_, _) => { card.Background = Theme.Card; if (!selected) card.BorderBrush = Theme.CardStroke; };
         Ui.HoverLift(card);
         card.Tapped += (_, _) => { if (CtrlDown() || M.Selection.Count > 0) M.ToggleSelect(h.Id); };
-        card.DoubleTapped += (_, _) => { if (M.Selection.Count == 0) M.Connect([h.Id]); };
+        card.DoubleTapped += (_, _) => { if (M.Selection.Count == 0) _ = ConnectOrAsk(h); };
         card.ContextFlyout = Menu(h);
         return card;
     }
 
-    private UIElement StatusChip(Host h, bool live)
+    private UIElement StatusChip(Host h, List<TerminalSession> open)
     {
-        if (live)
+        if (open.Count > 0)
         {
             var dot = new Border { Width = 6, Height = 6, CornerRadius = new CornerRadius(3), Background = Theme.Brush(Theme.Green) };
             Ui.Pulse(dot);
-            return new Border
-            {
-                Background = Theme.Brush(Theme.Green, 0.12), CornerRadius = new CornerRadius(10), Padding = new Thickness(8, 3, 8, 4), VerticalAlignment = VerticalAlignment.Top,
-                Child = Ui.Row(5, dot, Ui.Text("Terhubung", 10, FontWeights.SemiBold, Theme.Brush(Theme.Green)))
-            };
+            var chip = Ui.Plain(Ui.Row(5, dot, Ui.Text(open.Count == 1 ? "1 sesi aktif" : $"{open.Count} sesi aktif", 10, FontWeights.SemiBold, Theme.Brush(Theme.Green))),
+                () => _ = ConnectOrAsk(h), new Thickness(8, 3, 8, 4));
+            chip.Background = Theme.Brush(Theme.Green, 0.12);
+            chip.CornerRadius = new CornerRadius(10);
+            chip.VerticalAlignment = VerticalAlignment.Top;
+            ToolTipService.SetToolTip(chip, "Klik: buka sesi aktif atau buat sesi baru");
+            return chip;
         }
         var last = M.Logs.FirstOrDefault(l => l.HostId == h.Id);
         if (last != null)
@@ -248,7 +283,13 @@ internal sealed class HostsPage : PageBase
             i.Click += (_, _) => a();
             f.Items.Add(i);
         }
-        Item("Connect", G.Bolt, () => M.Connect([h.Id]));
+        Item("Connect", G.Bolt, () => _ = ConnectOrAsk(h));
+        Item("Sesi baru", G.Add, () => M.Connect([h.Id]));
+        if (HostStatus.Enabled) Item("Periksa status online", G.Refresh, () => HostStatus.CheckAll([h], force: true));
+        Item("Ganti ikon…", G.Sparkle, async () =>
+        {
+            if (await HostIcons.Pick(h.Icon, perHost: true) is { } v && M.HostById(h.Id) is { } cur) M.Save(cur with { Icon = v.Length == 0 ? null : v });
+        });
         Item("Buka SFTP", G.Folder, () => _ = M.OpenSftp(h));
         Item("Edit", G.Edit, () => M.Edit(h));
         Item("Duplikat", G.Copy, () => Duplicate(h));
@@ -259,6 +300,57 @@ internal sealed class HostsPage : PageBase
         del.Click += async (_, _) => { if (await Ui.Confirm($"Hapus host “{h.Title()}”?", "Host akan dihapus dari vault di semua perangkat yang tersinkron.")) M.Delete(h); };
         f.Items.Add(del);
         return f;
+    }
+
+    private void OnStatus(string hostId) => DispatcherQueue.TryEnqueue(() =>
+    {
+        if (_dots.TryGetValue(hostId, out var dot)) UpdateDot(dot, HostStatus.Get(hostId));
+        if (_subtitle != null && HostStatus.Enabled)
+        {
+            var online = M.OnlineCount;
+            var up = M.Hosts.Count(h => HostStatus.Get(h.Id)?.State == HostStatus.State.Online);
+            _subtitle.Text = $"{M.Hosts.Length} server" + (online > 0 ? $"  ·  ● {online} terhubung" : "") + (up > 0 ? $"  ·  {up} online" : "");
+        }
+    });
+
+    private static void UpdateDot(Border dot, HostStatus.Result? r)
+    {
+        var (color, text) = r?.State switch
+        {
+            HostStatus.State.Online => (Theme.Green, "Online"),
+            HostStatus.State.Offline => (Theme.Red, "Offline"),
+            HostStatus.State.Checking => ("#8A94A6", "Memeriksa…"),
+            HostStatus.State.Indirect => ("#5B9CF5", "Tidak dicek langsung"),
+            _ => ("#8A94A6", "Belum dicek"),
+        };
+        dot.Background = Theme.Brush(color);
+        dot.Opacity = r?.State == HostStatus.State.Checking ? 0.5 : 1;
+        ToolTipService.SetToolTip(dot, r == null ? text : $"{text} — {r.Detail}");
+    }
+
+    /// <summary>Connect: bila host sudah punya sesi terbuka, tanya dulu — buka sesi aktif atau buat sesi baru.</summary>
+    private async System.Threading.Tasks.Task ConnectOrAsk(Host h)
+    {
+        var open = M.OpenSessions(h.Id);
+        if (open.Count == 0) { M.Connect([h.Id]); return; }
+        TerminalSession? pick = null;
+        var fresh = false;
+        ContentDialog d = null!;
+        var col = Ui.Col(8, Ui.Secondary(open.Count == 1 ? $"“{h.Title()}” sudah punya 1 sesi terbuka." : $"“{h.Title()}” sudah punya {open.Count} sesi terbuka.", 13, true));
+        foreach (var s in open)
+        {
+            var state = s.State == TerminalSession.Status.Connected ? "tersambung" : "menyambung…";
+            var b = Ui.Secondary($"Buka sesi aktif: {s.Title} ({state})", G.Terminal, () => { pick = s; d.Hide(); });
+            b.HorizontalAlignment = HorizontalAlignment.Stretch;
+            col.Children.Add(b);
+        }
+        var nb = Ui.Primary("Buka sesi baru", G.Add, () => { fresh = true; d.Hide(); });
+        nb.HorizontalAlignment = HorizontalAlignment.Stretch;
+        col.Children.Add(nb);
+        d = Ui.Dialog("Sesi sudah terbuka", col.With(c => c.Width = 380), null);
+        await d.ShowAsync();
+        if (pick != null) M.Activate(pick);
+        else if (fresh) M.Connect([h.Id]);
     }
 
     private void Duplicate(Host h)

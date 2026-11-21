@@ -113,3 +113,80 @@ mod tests {
         assert!(session_key_pem(k.private_key, None, "pendek".into()).is_err());
     }
 }
+
+/// Hasil pemasangan public key ke server.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct KeyInstallResult {
+    /// `true` = key sudah ada di authorized_keys sebelumnya (tidak ditambah lagi).
+    pub already_present: bool,
+}
+
+/// Normalkan public key menjadi satu baris `algoritma base64 komentar-aman` (cegah injeksi shell lewat komentar).
+fn authorized_line(public_key: &str) -> Result<String, CoreError> {
+    let pk = ssh_key::PublicKey::from_openssh(public_key.trim()).map_err(|e| CoreError::InvalidKey { msg: e.to_string() })?;
+    let comment: String = pk.comment().chars().filter(|c| c.is_ascii_alphanumeric() || "@._-".contains(*c)).take(64).collect();
+    let mut bare = pk.clone();
+    bare.set_comment("");
+    let base = bare.to_openssh().map_err(|e| CoreError::InvalidKey { msg: e.to_string() })?;
+    let base = base.trim();
+    Ok(if comment.is_empty() { base.to_string() } else { format!("{base} {comment}") })
+}
+
+/// Pasang public key ke `~/.ssh/authorized_keys` server (seperti `ssh-copy-id`): login memakai kredensial host
+/// yang ada (password / key / agent), buat `~/.ssh` (700) & `authorized_keys` (600) bila belum ada, dan tambahkan
+/// key hanya bila belum tercantum. Private key tidak pernah dikirim.
+#[uniffi::export(async_runtime = "tokio")]
+pub async fn install_public_key(target: crate::ssh::SshTarget, public_key: String) -> Result<KeyInstallResult, CoreError> {
+    let line = authorized_line(&public_key)?;
+    // Baris hanya berisi [A-Za-z0-9+/=@._- ] (dicek di bawah) sehingga aman di dalam kutip tunggal
+    if !line.chars().all(|c| c.is_ascii_alphanumeric() || "+/=@._- ".contains(c)) {
+        return Err(CoreError::InvalidKey { msg: "public key mengandung karakter tak terduga".into() });
+    }
+    let key_part: String = line.split(' ').take(2).collect::<Vec<_>>().join(" ");
+    let script = format!(
+        "umask 077; mkdir -p ~/.ssh && chmod 700 ~/.ssh && touch ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys && \
+         if grep -qF '{key_part}' ~/.ssh/authorized_keys; then echo GOSHELL_KEY_PRESENT; \
+         else printf '%s\n' '{line}' >> ~/.ssh/authorized_keys && echo GOSHELL_KEY_ADDED; fi"
+    );
+    let h = crate::ssh::connect(&target).await?;
+    let mut ch = h.channel_open_session().await.map_err(|e| CoreError::Ssh { msg: e.to_string() })?;
+    ch.exec(true, script.as_str()).await.map_err(|e| CoreError::Ssh { msg: e.to_string() })?;
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    while let Some(msg) = ch.wait().await {
+        match msg {
+            russh::ChannelMsg::Data { data } => out.extend_from_slice(&data),
+            russh::ChannelMsg::ExtendedData { data, .. } => err.extend_from_slice(&data),
+            russh::ChannelMsg::Eof | russh::ChannelMsg::Close => break,
+            _ => {}
+        }
+    }
+    let _ = h.disconnect(russh::Disconnect::ByApplication, "", "").await;
+    let out = String::from_utf8_lossy(&out);
+    let who = format!("{}@{}:{}", target.username, target.hostname, target.port);
+    if out.contains("GOSHELL_KEY_ADDED") {
+        crate::audit::record("key.install", &who, &key_part, true);
+        Ok(KeyInstallResult { already_present: false })
+    } else if out.contains("GOSHELL_KEY_PRESENT") {
+        Ok(KeyInstallResult { already_present: true })
+    } else {
+        let msg = String::from_utf8_lossy(&err).trim().chars().take(300).collect::<String>();
+        crate::audit::record("key.install", &who, &msg, false);
+        Err(CoreError::Ssh { msg: if msg.is_empty() { "server tidak menjalankan perintah (shell bukan POSIX?)".into() } else { msg } })
+    }
+}
+
+#[cfg(test)]
+mod install_tests {
+    use super::*;
+
+    #[test]
+    fn authorized_line_strips_dangerous_comment() {
+        let k = generate_ed25519("uji").unwrap();
+        let evil = format!("{} x'; rm -rf ~; echo '", k.public_key.split(' ').take(2).collect::<Vec<_>>().join(" "));
+        let line = authorized_line(&evil).unwrap();
+        assert!(!line.contains('\'') && !line.contains(';'));
+        assert!(line.starts_with("ssh-ed25519 "));
+        assert!(authorized_line("bukan key").is_err());
+    }
+}

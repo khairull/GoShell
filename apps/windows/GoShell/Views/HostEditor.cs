@@ -159,7 +159,7 @@ internal sealed class HostEditor : Grid
         {
             CornerRadius = new CornerRadius(12), Padding = new Thickness(12), Background = Theme.Card, BorderBrush = Theme.Brush(_h.Color, 0.5), BorderThickness = new Thickness(1),
             Child = Ui.Columns("Auto,*", 10,
-                new Border { Width = 34, Height = 34, CornerRadius = new CornerRadius(9), Background = Theme.TintGradient(_h.Color), Child = new FontIcon { Glyph = G.Server, FontSize = 13, Foreground = Theme.Brush("#000000", 0.7) } },
+                PreviewIcon(),
                 Ui.Col(1, Ui.Text(string.IsNullOrEmpty(_h.Label) ? (string.IsNullOrEmpty(_h.Hostname) ? "Host baru" : _h.Hostname) : _h.Label, 13, FontWeights.SemiBold),
                     Ui.Text($"{_h.Username}@••••••••", 11, fg: Theme.Text2, mono: true)))
         };
@@ -184,7 +184,19 @@ internal sealed class HostEditor : Grid
         fly.Closed += (_, _) => SetColor(Theme.ToHex(picker.Color));
         pickBtn.Flyout = fly;
         var custom = Ui.Columns("*,Auto", 8, pickBtn.With(b => b.HorizontalAlignment = HorizontalAlignment.Left), Ui.Text(_h.Color.ToUpperInvariant(), 11, fg: Theme.Text2, mono: true));
-        _colorCard.Child = EditorCard("Warna kartu", preview, swatches, custom);
+        var iconRow = Ui.Columns("Auto,*,Auto", 10, Ui.Icon(G.Sparkle, 13, Theme.Text3),
+            Ui.Col(1, Ui.Text("Ikon", 13), Ui.Secondary(HostIcons.Describe(_h.Icon) + (string.IsNullOrEmpty(_h.Os) ? "" : $" · OS terdeteksi: {_h.Os}"), 11, true)),
+            Ui.Secondary("Ganti…", null, async () =>
+            {
+                if (await HostIcons.Pick(_h.Icon, perHost: true) is { } v) { _h = _h with { Icon = v.Length == 0 ? null : v }; RenderColor(); }
+            }));
+        _colorCard.Child = EditorCard("Warna & ikon kartu", preview, swatches, custom, Ui.Divider(), iconRow);
+    }
+
+    private UIElement PreviewIcon()
+    {
+        var (child, bg) = HostIcons.Render(_h, 34, false);
+        return new Border { Width = 34, Height = 34, CornerRadius = new CornerRadius(9), Background = bg, Child = child };
     }
 
     private void SetColor(string c)

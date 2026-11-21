@@ -125,6 +125,12 @@ internal static class Settings
     public const string LogAll = "terminal.logAll";                      // rekam semua sesi otomatis (default mati)
     public const string LogDir = "terminal.logDir";                      // folder log sesi (kosong = Dokumen\GoShell Logs)
     public const string LogRaw = "terminal.logRaw";                      // simpan mentah dengan escape ANSI (default: teks bersih)
+    public const string SidebarCollapsed = "ui.sidebarCollapsed";       // menu kiri diciutkan (ikon saja)
+    public const string StatusPing = "hosts.statusPing";                 // cek online dengan ping ICMP (default mati)
+    public const string StatusTcp = "hosts.statusTcp";                   // cek online dengan TCP ke port SSH (default mati)
+    public const string HostIcon = "hosts.icon";                         // ikon host global: default | os | glyph:<kode> | image:<data URL>
+    public const string AutoOsTag = "hosts.autoOsTag";                   // deteksi OS saat connect → tag otomatis (default aktif)
+    public const string HostGrouping = "hosts.grouping";                 // pengelompokan daftar host: group | os
     public const string LogRetentionDays = "logs.retentionDays";         // hapus rekaman lebih tua dari N hari (0 = tidak pernah; default 30)
     public const string LogMaxFileMb = "logs.maxFileMb";                 // rotasi: ukuran maks satu file rekaman (default 10 MB)
     public const string LogMaxTotalMb = "logs.maxTotalMb";               // total maks folder rekaman, hapus terlama (0 = tanpa batas; default 500)
@@ -340,7 +346,7 @@ internal static class HostExt
         Id: "", Hostname: "", Label: "", Group: null, Tags: [], Color: Theme.HostColors[0],
         Port: 22, Username: "root", Auth: AuthMethod.Password, Password: null, KeyId: null,
         AgentForwarding: false, X11Forwarding: false, StartupSnippet: null, JumpHostId: null, Proxy: null, Env: [],
-        Charset: "UTF-8", TerminalTheme: null, UpdatedAt: 0, Deleted: false);
+        Charset: "UTF-8", TerminalTheme: null, Icon: null, Os: null, UpdatedAt: 0, Deleted: false);
 
     public static string Title(this Host h) => string.IsNullOrEmpty(h.Label) ? h.Hostname : h.Label;
     public static string Address(this Host h) => $"{h.Username}@{h.Hostname}" + (h.Port == 22 ? "" : $":{h.Port}");

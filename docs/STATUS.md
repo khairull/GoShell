@@ -56,6 +56,22 @@ Diperbarui: 2026-11-21. Legenda: ✅ selesai & teruji · 🟡 terkompilasi, **be
 | 18 | X11 trusted tanpa peringatan tegas | — | ✅ konfirmasi saat diaktifkan + peringatan di editor |
 | 19 | Rekaman sesi teks polos | ✅ `recording_key` | ✅ `.gslog` AES-256-GCM, penampil & ekspor (dengan peringatan), rotasi per ukuran, hapus otomatis per umur/total, masa simpan audit log bisa diatur, rekaman teks lama dienkripsi otomatis. Diuji: berkas tanpa teks polos, dekripsi di penampil, hapus file 40 hari, migrasi `.log` → `.gslog`. Rotasi per ukuran belum diuji E2E |
 
+## Fitur v0.1 tambahan (UI & operasional)
+
+| Fitur | Status | Catatan uji |
+|---|---|---|
+| Menu kiri ciut/lebar (Ctrl+Shift+B, diingat) | ✅ | Diuji di app |
+| Status online host: ping ICMP dan/atau TCP ke port SSH (Pengaturan → Hosts, bawaan mati) | ✅ | Diuji: host uji online (hijau), host demo tak terjangkau (merah); host lewat jump/proxy ditandai "tidak dicek langsung" |
+| Info sesi aktif di kartu host + pilihan buka sesi aktif / sesi baru | ✅ | Diuji di app |
+| Deteksi OS saat connect → tag otomatis ("Ubuntu 24.04") + kelompokkan per OS | 🟡 | Kode & parsing tag selesai; belum diuji ke server Linux sungguhan (server uji tidak menjalankan perintah) |
+| Ikon host: default / otomatis sesuai OS / ikon tertentu / gambar — global + per host | ✅ | Validasi ikon di core (unit test); tampilan diuji |
+| SSH key: pasang ke server (`install_public_key`, seperti ssh-copy-id) + host langsung memakai key | 🟡 | Anti-injeksi komentar key (unit test); belum diuji ke server Linux sungguhan |
+| Onboarding: GoCloud sebagai pilihan utama; Windows Hello otomatis aktif setelah vault dibuat/dipulihkan (bila tersedia) | ✅ | — |
+| Sync GoCloud + Google bersamaan (gabung semua, unggah ke yang tertinggal) | 🟡 | Jalur GoCloud diuji sebelumnya; Google menunggu OAuth Client ID |
+| Kartu Database: teks panjang diberi "…" + tooltip, tinggi kartu cukup | ✅ | Diuji di app |
+| Logo baru (G + prompt) | ✅ | `apps/windows/GoShell/Assets/logo.png`, `goshell.ico` |
+| Penulisan vault di-fsync sebelum rename | ✅ | — |
+
 ## Fitur baru (RANCANGAN §8)
 
 | Fitur | Core | App Windows |

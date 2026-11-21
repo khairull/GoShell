@@ -2,9 +2,9 @@
 
 **Klien SSH native untuk Windows dengan fokus keamanan** — terminal SSH, SFTP, klien database,
 SSH key, port forwarding, dan proxy dalam satu aplikasi. Data terenkripsi di perangkat, sync opsional
-lewat Google Drive milik sendiri, dan audit log terenkripsi untuk kebutuhan investigasi.
+lewat GoCloud (Nextcloud) dan/atau Google Drive milik sendiri, dan audit log terenkripsi untuk kebutuhan investigasi.
 
-> Diturunkan dari [Djie Shell](https://github.com/masadjie/djie-shell) (MIT) — lihat [NOTICE.md](NOTICE.md).
+> Lisensi MIT — lihat [LICENSE](LICENSE) dan [NOTICE.md](NOTICE.md).
 > Status: **v0.1.0 dalam pengembangan** — lihat [docs/STATUS.md](docs/STATUS.md).
 
 ## Fitur
@@ -17,7 +17,7 @@ lewat Google Drive milik sendiri, dan audit log terenkripsi untuk kebutuhan inve
 | Keychain & tunnel | Ed25519 / impor OpenSSH; port forwarding L/R/D |
 | Keamanan | Vault Argon2id + XChaCha20-Poly1305, Windows Hello, verifikasi fingerprint host, TLS DB terverifikasi, audit log berantai |
 
-### Yang baru dibanding Djie Shell
+### Sorotan keamanan
 - **Verifikasi fingerprint** untuk server baru (tidak ada lagi penerimaan diam-diam), sertifikat host di-pin.
 - **Ganti master password** + sync otomatis menyesuaikan di perangkat lain.
 - **TLS database terverifikasi** secara default, dengan CA kustom per koneksi.

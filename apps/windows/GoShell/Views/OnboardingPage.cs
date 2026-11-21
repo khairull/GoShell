@@ -79,20 +79,21 @@ internal sealed class OnboardingPage : Grid
 
     private UIElement Welcome()
     {
-        var nextcloud = Ui.Primary("Masuk dengan Nextcloud", G.Cloud, () => _ = SignInNextcloud(), large: true).With(b => b.HorizontalAlignment = HorizontalAlignment.Stretch);
+        var nextcloud = Ui.Primary("Hubungkan GoCloud", G.Cloud, () => _ = SignInNextcloud(), large: true).With(b => b.HorizontalAlignment = HorizontalAlignment.Stretch);
+        var cloudNote = Center(Ui.Secondary("Disarankan: host, SSH key & pengaturan vault diambil dari GoCloud (Nextcloud) bila sudah pernah dipakai di perangkat lain.", 12, true)).With(t => t.MaxWidth = 380);
         UIElement? google = Config.GoogleConfigured
             ? Ui.Secondary("Masuk dengan Google", G.Globe, () => _ = SignIn()).With(b => { b.HorizontalAlignment = HorizontalAlignment.Stretch; b.Padding = new Thickness(12, 10, 12, 10); })
             : null;
-        var local = Ui.Secondary("Pakai tanpa akun", null, () => _m.SetPhase(Phase.CreatePassword)).With(b => { b.HorizontalAlignment = HorizontalAlignment.Stretch; b.Padding = new Thickness(12, 10, 12, 10); });
+        var local = Ui.Secondary("Pakai lokal saja (tanpa cloud)", null, () => _m.SetPhase(Phase.CreatePassword)).With(b => { b.HorizontalAlignment = HorizontalAlignment.Stretch; b.Padding = new Thickness(12, 10, 12, 10); });
         var note = Ui.Row(8, Ui.Icon(G.Shield, 13, Theme.AccentBrush),
-            Ui.Secondary("Data host dienkripsi di perangkatmu. Login Nextcloud/Google hanya untuk menyimpan salinan terenkripsi di penyimpananmu sendiri.", 12, true).With(t => t.MaxWidth = 360));
+            Ui.Secondary("Data host dienkripsi di perangkatmu; Windows Hello diaktifkan otomatis bila tersedia. GoCloud/Google hanya menyimpan salinan terenkripsi.", 12, true).With(t => t.MaxWidth = 360));
         note.HorizontalAlignment = HorizontalAlignment.Center;
         return Ui.Col(14,
             Logo(92),
             Center(Ui.Text("Selamat datang di GoShell", 28, FontWeights.Bold, wrap: true)),
             Typewriter("Semua servermu, satu terminal.", 700),
             new Border { Height = 18 },
-            nextcloud, google, local, new Border { Height = 6 }, note);
+            nextcloud, cloudNote, google, local, new Border { Height = 6 }, note);
     }
 
     private async Task SignInNextcloud()

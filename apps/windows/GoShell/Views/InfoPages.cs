@@ -148,7 +148,7 @@ internal sealed class AccountPage : PageBase
         // Profil
         var avatar = Ui.Avatar(M.ProfileName, M.AccountEmail, 64);
         var name = Ui.Col(3, Ui.Text(M.ProfileName ?? M.AccountEmail ?? "Tanpa akun", 22, FontWeights.Bold),
-            Ui.Secondary(M.AccountEmail ?? "Data hanya tersimpan di PC ini. Hubungkan Nextcloud untuk sync antar perangkat.", 13, true));
+            Ui.Secondary(M.AccountEmail ?? "Data hanya tersimpan di PC ini. Hubungkan GoCloud untuk sync antar perangkat.", 13, true));
         _body.Children.Add(Ui.Card(Ui.Columns("Auto,*", 16, avatar, name), 20, 16));
 
         // Statistik
@@ -168,35 +168,45 @@ internal sealed class AccountPage : PageBase
         }
         _body.Children.Add(stats);
 
-        // Sync
-        var syncCol = Ui.Col(10, Ui.Text(M.AccountEmail == null ? "Sync antar perangkat" : $"Sync {SyncStore.Name}", 15, FontWeights.SemiBold));
-        if (M.AccountEmail == null)
-        {
-            syncCol.Children.Add(Ui.Secondary("Vault yang sudah terenkripsi di PC ini disalin ke penyimpananmu sendiri, sehingga host & key ikut di perangkat lain. Penyedia penyimpanan tidak bisa membacanya.", 12.5, true));
-            var row = Ui.Row(8, Ui.Primary("Hubungkan Nextcloud", G.Cloud, () => _ = ConnectNextcloud()));
-            if (Config.GoogleConfigured) row.Children.Add(Ui.Secondary("Hubungkan Google Drive", G.Globe, () => _ = Connect()));
-            syncCol.Children.Add(row);
-        }
-        else
+        // Sync — GoCloud dan Google Drive bisa aktif bersamaan
+        var syncCol = Ui.Col(10, Ui.Text("Sync antar perangkat", 15, FontWeights.SemiBold),
+            Ui.Secondary("Vault yang sudah terenkripsi di PC ini disalin ke penyimpananmu sendiri, sehingga host & key ikut di perangkat lain. " +
+                         "Bila GoCloud dan Google Drive sama-sama terhubung, keduanya selalu berisi vault yang sama. Penyedia penyimpanan tidak bisa membacanya.", 12.5, true));
+        if (M.AccountEmail != null)
         {
             var warn = M.Sync is SyncKind.Failed or SyncKind.NeedsLogin or SyncKind.NeedsPassword;
             var st = Ui.Row(8, Ui.Icon(warn ? G.Warning : G.Cloud, 14, warn ? Theme.Brush(Theme.Orange) : Theme.AccentBrush), Ui.Text(M.SyncStatusText, 13));
-            syncCol.Children.Add(st);
+            var actions = Ui.Row(8);
+            if (M.Sync == SyncKind.NeedsPassword) actions.Children.Add(Ui.Primary("Masukkan master password baru", G.Key, () => _ = AdoptRemote()));
+            else actions.Children.Add(Ui.Secondary("Sinkronkan sekarang", G.Sync, M.SyncNow));
+            syncCol.Children.Add(Ui.Columns("*,Auto", 8, st, actions));
             if (M.SyncError is { } err) syncCol.Children.Add(Ui.Text(err, 12, fg: Theme.Brush(Theme.Orange), wrap: true));
-            var row = Ui.Row(8);
-            if (M.Sync == SyncKind.NeedsLogin) row.Children.Add(SyncStore.Provider == SyncProvider.Nextcloud
-                ? Ui.Primary("Masuk ulang Nextcloud", G.Cloud, () => _ = ConnectNextcloud())
-                : Ui.Primary("Masuk ulang Google", G.Globe, () => _ = Connect()));
-            else if (M.Sync == SyncKind.NeedsPassword) row.Children.Add(Ui.Primary("Masukkan master password baru", G.Key, () => _ = AdoptRemote()));
-            else row.Children.Add(Ui.Secondary("Sinkronkan sekarang", G.Sync, M.SyncNow));
-            row.Children.Add(Ui.Secondary($"Putuskan {SyncStore.Name}", null, async () =>
-            {
-                var msg = SyncStore.Provider == SyncProvider.Nextcloud
-                    ? "App password GoShell di Nextcloud akan dicabut. Salinan vault terenkripsi di Nextcloud tidak dihapus."
-                    : "Login Google di PC ini dilupakan. Salinan vault terenkripsi di Drive tidak dihapus.";
-                if (await Ui.Confirm($"Putuskan {SyncStore.Name}?", msg, "Putuskan")) M.DisconnectGoogle();
-            }, Theme.Brush("#E5484D")));
-            syncCol.Children.Add(row);
+        }
+        UIElement ProviderRow(SyncProvider p, string glyph, string desc, Func<Task> connect)
+        {
+            var on = SyncStore.Has(p);
+            var needsLogin = on && !SyncStore.HasCredentials(p);
+            var sub = !on ? desc : needsLogin ? "Sesi login berakhir — masuk ulang" : (SyncStore.Account(p) ?? "Terhubung");
+            UIElement button = !on || needsLogin
+                ? Ui.Primary(needsLogin ? "Masuk ulang" : "Hubungkan", glyph, () => _ = connect())
+                : Ui.Secondary("Putuskan", null, async () =>
+                {
+                    var msg = p == SyncProvider.Nextcloud
+                        ? "App password GoShell di GoCloud akan dicabut. Salinan vault terenkripsi di GoCloud tidak dihapus."
+                        : "Login Google di PC ini dilupakan. Salinan vault terenkripsi di Drive tidak dihapus.";
+                    if (await Ui.Confirm($"Putuskan {SyncStore.NameOf(p)}?", msg, "Putuskan")) { M.Disconnect(p); Render(); }
+                }, Theme.Brush("#E5484D"));
+            var dot = new Border { Width = 8, Height = 8, CornerRadius = new CornerRadius(4), VerticalAlignment = VerticalAlignment.Center,
+                Background = Theme.Brush(!on ? "#7A8594" : needsLogin ? Theme.Orange : Theme.Green) };
+            return Ui.Columns("Auto,Auto,*,Auto", 10, Ui.Icon(glyph, 18, Theme.AccentBrush), dot,
+                Ui.Col(1, Ui.Text(SyncStore.NameOf(p), 13, FontWeights.Medium), Ui.Secondary(sub, 11.5, true)), button);
+        }
+        syncCol.Children.Add(Ui.Divider());
+        syncCol.Children.Add(ProviderRow(SyncProvider.Nextcloud, G.Cloud, "Nextcloud Pemprov (gocloud.gorontaloprov.go.id) atau server Nextcloud lain", ConnectNextcloud));
+        if (Config.GoogleConfigured || SyncStore.Has(SyncProvider.Google))
+        {
+            syncCol.Children.Add(Ui.Divider());
+            syncCol.Children.Add(ProviderRow(SyncProvider.Google, G.Globe, "Folder tersembunyi aplikasi di Google Drive milikmu", Connect));
         }
         _body.Children.Add(Ui.Card(syncCol, 18, 14));
 
@@ -238,6 +248,43 @@ internal sealed class AccountPage : PageBase
         });
         var openDir = Ui.Secondary("Buka folder", null, () => { System.IO.Directory.CreateDirectory(SessionRecorder.Dir); Ui.OpenFolder(SessionRecorder.Dir); });
         _body.Children.Add(Ui.Card(Ui.Col(12, Ui.Text("Terminal", 15, FontWeights.SemiBold), puttyRow, Ui.Divider(), multiRow, Ui.Divider(), cwdRow, Ui.Divider(), logRow, Ui.Row(10, logRaw, pickDir, openDir)), 18, 14));
+
+        // Hosts: status online, ikon, tag OS
+        var hostIconBtn = Ui.Secondary(HostIcons.Describe(HostIcons.Global), null, async () =>
+        {
+            if (await HostIcons.Pick(HostIcons.Global, perHost: false) is { Length: > 0 } v)
+            {
+                Settings.Set(Settings.HostIcon, v == "default" ? null : v);
+                M.Audit("settings.hosts", "icon", HostIcons.Describe(v));
+                Render();
+            }
+        });
+        ToggleSwitch StatusToggle(string key) => Toggle(key, false).With(t => t.Toggled += (_, _) =>
+        {
+            HostStatus.Clear();
+            HostStatus.CheckAll(M.Hosts, force: true);
+        });
+        var hostsCard = Ui.Col(12, Ui.Text("Hosts", 15, FontWeights.SemiBold),
+            Ui.Columns("Auto,*,Auto", 12, Ui.Icon(G.Globe, 18, Theme.AccentBrush),
+                Ui.Col(1, Ui.Text("Cek online: ping (ICMP)", 13, FontWeights.Medium),
+                    Ui.Secondary("Saat halaman Hosts dibuka & tiap menit, kirim ping ke setiap host. Server yang memblokir ping akan tampak offline.", 11.5, true)),
+                StatusToggle(Settings.StatusPing)),
+            Ui.Divider(),
+            Ui.Columns("Auto,*,Auto", 12, Ui.Icon(G.Terminal, 18, Theme.AccentBrush),
+                Ui.Col(1, Ui.Text("Cek online: TCP ke port SSH", 13, FontWeights.Medium),
+                    Ui.Secondary("Sambung TCP ke port SSH lalu langsung ditutup (tanpa login). Bila aktif, inilah penentu status online. Host lewat jump/proxy tidak dicek langsung.", 11.5, true)),
+                StatusToggle(Settings.StatusTcp)),
+            Ui.Divider(),
+            Ui.Columns("Auto,*,Auto", 12, Ui.Icon(G.Tag, 18, Theme.AccentBrush),
+                Ui.Col(1, Ui.Text("Tag OS otomatis", 13, FontWeights.Medium),
+                    Ui.Secondary("Saat connect, versi OS server dibaca (koneksi SSH terpisah dengan kredensial host yang sama) dan dijadikan tag, mis. \"Ubuntu 24.04\". Hosts bisa dikelompokkan per OS.", 11.5, true)),
+                Toggle(Settings.AutoOsTag)),
+            Ui.Divider(),
+            Ui.Columns("Auto,*,Auto", 12, Ui.Icon(G.Sparkle, 18, Theme.AccentBrush),
+                Ui.Col(1, Ui.Text("Ikon host (global)", 13, FontWeights.Medium),
+                    Ui.Secondary("Default, otomatis sesuai OS, ikon tertentu, atau gambar. Tiap host bisa menimpa lewat editor host / klik kanan → Ganti ikon.", 11.5, true)),
+                hostIconBtn));
+        _body.Children.Add(Ui.Card(hostsCard, 18, 14));
 
         // Penyimpanan log: rotasi & penghapusan otomatis
         ComboBox Choice(string key, int fallback, (int Value, string Label)[] options, Action? changed = null)
@@ -402,7 +449,7 @@ internal sealed class AccountPage : PageBase
     private async Task ConnectNextcloud()
     {
         var (ok, _) = await NextcloudLogin.Run();
-        if (ok) M.Flash($"Tersambung ke Nextcloud sebagai {M.AccountEmail}");
+        if (ok) M.Flash($"Tersambung ke GoCloud sebagai {SyncStore.Account(SyncProvider.Nextcloud)}");
         Render();
     }
 
@@ -430,7 +477,7 @@ internal sealed class AboutPage : PageBase
         var tagline = Ui.Text("Semua servermu, satu terminal.", 14, fg: Theme.Text2, mono: true).With(t => t.HorizontalAlignment = HorizontalAlignment.Center);
         var badges = Ui.Row(8, Ui.Badge($"VERSI {Config.Version}"), Ui.Badge($"CORE {uniffi.goshell_core.GoshellCoreMethods.CoreVersion()}", Theme.Accent2), Ui.Badge("MIT", Theme.Accent3));
         badges.HorizontalAlignment = HorizontalAlignment.Center;
-        var desc = Ui.Secondary("SSH client native untuk Windows & macOS — gratis, tanpa iklan, tanpa server. Host, SSH key, dan snippet dienkripsi di perangkatmu dan tersinkron lewat Nextcloud atau Google Drive milikmu sendiri.", 13.5, true)
+        var desc = Ui.Secondary("SSH client native untuk Windows & macOS — gratis, tanpa iklan, tanpa server. Host, SSH key, dan snippet dienkripsi di perangkatmu dan tersinkron lewat GoCloud (Nextcloud) dan/atau Google Drive milikmu sendiri.", 13.5, true)
             .With(t => { t.TextAlignment = TextAlignment.Center; t.MaxWidth = 540; t.HorizontalAlignment = HorizontalAlignment.Center; });
         var links = Ui.Row(10,
             Ui.Secondary("Website", G.Globe, () => Ui.Open(Config.Website)),
@@ -448,16 +495,16 @@ internal sealed class AboutPage : PageBase
         if (update is FrameworkElement fu) fu.HorizontalAlignment = HorizontalAlignment.Center;
 
         var info = Ui.Col(0,
-            InfoRow("Berbasis", "Djie Shell oleh Adjie Kurniawan (MIT)"), InfoRow("Antarmuka", "WinUI 3 (native Windows)"),
+            InfoRow("Antarmuka", "WinUI 3 (native Windows)"),
             InfoRow("Inti", "goshell-core · Rust (vault, sync, keychain)"), InfoRow("Enkripsi", "Argon2id + XChaCha20-Poly1305"),
-            InfoRow("Terminal", "xterm.js · ConPTY · OpenSSH"), InfoRow("Sync", "Nextcloud (WebDAV) / Google Drive (appDataFolder), zero-knowledge", true));
+            InfoRow("Terminal", "xterm.js · ConPTY · OpenSSH"), InfoRow("Sync", "GoCloud/Nextcloud (WebDAV) + Google Drive (appDataFolder), zero-knowledge", true));
         var infoCard = Ui.Card(info, 4).With(c => { c.MaxWidth = 560; c.HorizontalAlignment = HorizontalAlignment.Center; });
         var legal = Ui.Row(14,
             Ui.Plain(Ui.Text("Kebijakan Privasi", 12, fg: Theme.AccentBrush), () => Ui.Open(Config.Privacy)),
             Ui.Plain(Ui.Text("Syarat Layanan", 12, fg: Theme.AccentBrush), () => Ui.Open(Config.Terms)));
         legal.HorizontalAlignment = HorizontalAlignment.Center;
         if (Config.RepoUrl.Length == 0) legal.Visibility = Visibility.Collapsed;
-        var copy = Ui.Text("© 2026 Kontributor GoShell · © 2026 Adjie Kurniawan (Djie Shell) · Lisensi MIT", 11, fg: Theme.Text3).With(t => t.HorizontalAlignment = HorizontalAlignment.Center);
+        var copy = Ui.Text("© 2026 Kontributor GoShell · Lisensi MIT (lihat LICENSE & NOTICE)", 11, fg: Theme.Text3).With(t => t.HorizontalAlignment = HorizontalAlignment.Center);
 
         var col = Ui.Col(18, logo, title, tagline, badges, desc, links, update, infoCard, legal, copy);
         col.Padding = new Thickness(0, 24, 0, 24);

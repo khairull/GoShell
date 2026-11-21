@@ -62,6 +62,13 @@ pub struct Host {
     pub charset: String,
     #[serde(default)]
     pub terminal_theme: Option<String>,
+    /// Ikon kartu host. `None` = ikuti pengaturan global. Nilai: `"default"`, `"os"` (otomatis sesuai OS),
+    /// `"glyph:<kode>"` (ikon bawaan), atau `"image:<data URL PNG/JPEG base64>"` (gambar kecil, ikut tersinkron).
+    #[serde(default)]
+    pub icon: Option<String>,
+    /// OS server yang terdeteksi saat connect (mis. "Ubuntu 24.04.1 LTS"); dipakai untuk tag & ikon otomatis.
+    #[serde(default)]
+    pub os: Option<String>,
 
     /// Epoch milidetik.
     pub updated_at: i64,

@@ -119,7 +119,6 @@ internal sealed class AppModel
 
     private Vault? _vault;
     private CancellationTokenSource? _syncCts;
-    private object? _remoteFile;
     private readonly DispatcherQueue _dq;
     private readonly Windows.UI.ViewManagement.UISettings _ui = new();
 
@@ -313,6 +312,22 @@ internal sealed class AppModel
         if (PendingAccountEmail != null) v.SetAccountEmail(PendingAccountEmail);
         Open(v);
         HelloUnlock.Forget(); // vault baru: kunci Hello lama tidak berlaku
+        _ = AutoEnableHello();
+    }
+
+    /// <summary>
+    /// Setelah vault dibuat/dipulihkan di perangkat ini: aktifkan Windows Hello otomatis (bila tersedia) agar kunci
+    /// vault terlindungi TPM dan vault bisa dibuka tanpa mengetik master password. Bisa dimatikan di Akun.
+    /// </summary>
+    private async Task AutoEnableHello()
+    {
+        try
+        {
+            if (_vault == null || HelloUnlock.HasStoredKey || !await HelloUnlock.IsAvailable()) return;
+            await EnableHello(true);
+            if (HelloUnlock.HasStoredKey) Flash("Windows Hello aktif — vault berikutnya bisa dibuka dengan PIN/sidik jari");
+        }
+        catch { }
     }
 
     public async Task Unlock(string password)
@@ -334,6 +349,7 @@ internal sealed class AppModel
             if (PendingAccountEmail != null) v.SetAccountEmail(PendingAccountEmail);
             PendingRemoteBlob = null;
             Open(v);
+            _ = AutoEnableHello();
         }
         catch
         {
@@ -504,72 +520,77 @@ internal sealed class AppModel
     public async Task<bool> SignInGoogle()
     {
         var r = await GoogleAuth.SignIn();
-        SyncStore.Use(SyncProvider.Google);
-        SaveProfile(r.Name, r.Picture);
-        PendingAccountEmail = r.Email;
-        if (_vault != null)
-        {
-            _vault.SetAccountEmail(r.Email);
-            AccountEmail = r.Email;
-            Sync = SyncKind.Idle;
-            Raise("sync");
-            SyncNow();
-            return false;
-        }
-        if (await DriveClient.Find() is { } file)
-        {
-            PendingRemoteBlob = await DriveClient.Download(file);
-            return true;
-        }
-        return false;
+        SyncStore.Add(SyncProvider.Google);
+        if (ProfileName == null) SaveProfile(r.Name, r.Picture);
+        Audit("sync.connect", r.Email, "Google Drive");
+        return await AfterConnect(r.Email, async () => await DriveClient.Find(), f => DriveClient.Download((DriveClient.RemoteFile)f));
     }
 
     /// <summary>
-    /// Login Nextcloud (Login Flow v2). Jika vault sudah ada di Nextcloud dan belum ada vault lokal, kembalikan true (perlu dipulihkan).
+    /// Login GoCloud/Nextcloud (Login Flow v2). Jika vault sudah ada di sana dan belum ada vault lokal, kembalikan true (perlu dipulihkan).
     /// </summary>
     public async Task<bool> SignInNextcloud(string server, CancellationToken ct)
     {
         var acc = await Nextcloud.SignIn(server, ct);
-        if (SyncStore.Provider == SyncProvider.Google) GoogleTokens.Forget();
-        SyncStore.Use(SyncProvider.Nextcloud);
+        SyncStore.Add(SyncProvider.Nextcloud);
         SaveProfile(acc.LoginName, null);
-        PendingAccountEmail = acc.Display;
-        Audit("sync.connect", acc.Display, "Nextcloud (Login Flow v2, app password)");
+        Audit("sync.connect", acc.Display, "GoCloud/Nextcloud (Login Flow v2, app password)");
+        return await AfterConnect(acc.Display, async () => await Nextcloud.Find(), f => Nextcloud.Download((Nextcloud.RemoteFile)f));
+    }
+
+    /// <summary>Setelah satu penyedia terhubung: vault terbuka → sync; belum ada vault → cek salinan untuk dipulihkan.</summary>
+    private async Task<bool> AfterConnect(string account, Func<Task<object?>> find, Func<object, Task<byte[]>> download)
+    {
         if (_vault != null)
         {
-            _vault.SetAccountEmail(acc.Display);
-            AccountEmail = acc.Display;
+            if (AccountEmail == null) { _vault.SetAccountEmail(account); AccountEmail = account; }
             Sync = SyncKind.Idle;
             Raise("sync");
             SyncNow();
             return false;
         }
-        if (await Nextcloud.Find() is { } file)
+        PendingAccountEmail = account;
+        if (await find() is { } file)
         {
-            PendingRemoteBlob = await Nextcloud.Download(file);
+            PendingRemoteBlob = await download(file);
             return true;
         }
         return false;
     }
 
-    /// <summary>Putuskan sync aktif (Google: lupakan token; Nextcloud: cabut app password di server).</summary>
-    public void DisconnectGoogle()
+    /// <summary>Putuskan satu penyedia (GoCloud: cabut app password di server; Google: lupakan token).</summary>
+    public void Disconnect(SyncProvider p)
     {
-        Audit("sync.disconnect", AccountEmail ?? "", SyncStore.Name);
-        if (SyncStore.Provider == SyncProvider.Nextcloud) _ = Nextcloud.SignOut();
+        Audit("sync.disconnect", SyncStore.Account(p) ?? AccountEmail ?? "", SyncStore.NameOf(p));
+        _ = SyncStore.SignOut(p);
+        SyncStore.Remove(p);
+        if (SyncStore.Providers.Count == 0) { DisconnectAll(); return; }
+        if (p == SyncProvider.Nextcloud && SyncStore.Account(SyncProvider.Nextcloud) == null) SaveProfile(null, null);
+        Sync = SyncKind.Idle; SyncError = null;
+        Raise("sync");
+    }
+
+    /// <summary>Putuskan semua penyedia sync.</summary>
+    public void DisconnectAll()
+    {
+        foreach (var p in SyncStore.Providers.ToList())
+        {
+            Audit("sync.disconnect", SyncStore.Account(p) ?? AccountEmail ?? "", SyncStore.NameOf(p));
+            _ = SyncStore.SignOut(p);
+            SyncStore.Remove(p);
+        }
         GoogleTokens.Forget();
         SaveProfile(null, null);
         try { _vault?.SetAccountEmail(null); } catch { }
         AccountEmail = null;
-        _remoteFile = null;
         Sync = SyncKind.Off;
         Raise("sync");
     }
 
-    /// <summary>Keluar: putuskan Google & kunci; jika deleteLocal, hapus vault & kunci Hello dari PC ini.</summary>
+    /// <summary>Keluar: putuskan sync & kunci; jika deleteLocal, hapus vault & kunci Hello dari PC ini.</summary>
     public void SignOut(bool deleteLocal)
     {
-        DisconnectGoogle();
+        DisconnectAll();
         Lock();
         if (!deleteLocal) return;
         try { File.Delete(Config.VaultPath); } catch { }
@@ -595,49 +616,74 @@ internal sealed class AppModel
         _ = PerformSync(cts.Token);
     }
 
+    /// <summary>Penyedia yang sesi login-nya habis (perlu masuk ulang).</summary>
+    public SyncProvider? NeedsLoginProvider { get; private set; }
+
+    /// <summary>
+    /// Sync ke semua penyedia: (1) tarik & gabungkan salinan dari setiap penyedia, (2) unggah hasil gabungan ke
+    /// penyedia yang belum punya / tertinggal. Dengan begitu GoCloud dan Google Drive selalu berisi vault yang sama.
+    /// </summary>
     private async Task PerformSync(CancellationToken ct)
     {
         if (_vault == null) return;
         var vault = _vault;
-        if (!SyncStore.HasCredentials) { Sync = SyncKind.NeedsLogin; Raise("sync"); return; }
+        var providers = SyncStore.Providers;
+        var missing = providers.Where(p => !SyncStore.HasCredentials(p)).ToList();
+        NeedsLoginProvider = missing.Count > 0 ? missing[0] : null;
+        var active = providers.Where(SyncStore.HasCredentials).ToList();
+        if (active.Count == 0) { Sync = providers.Count == 0 ? SyncKind.Off : SyncKind.NeedsLogin; Raise("sync"); return; }
         Sync = SyncKind.Syncing; Raise("sync");
+        SyncProvider? current = null;
         try
         {
-            var remote = await SyncStore.Find();
-            _remoteFile = remote;
-            if (ct.IsCancellationRequested) return;
-            if (remote != null)
+            var remotes = new Dictionary<SyncProvider, (object? Handle, byte[]? Blob)>();
+            foreach (var p in active)
             {
-                var blob = await SyncStore.Download(remote);
-                var outcome = vault.MergeRemote(blob);
-                Audit("sync.pull", AccountEmail ?? "", outcome.LocalChanged ? "ada perubahan" : "tidak ada perubahan");
-                if (outcome.LocalChanged) { Reload(); Raise("data"); }
-                if (outcome.RemoteOutdated) { await SyncStore.Upload(vault.EncryptedBlob(), remote); Audit("sync.push", AccountEmail ?? "", SyncStore.Name); }
+                current = p;
+                var remote = await SyncStore.Find(p);
+                if (ct.IsCancellationRequested) return;
+                byte[]? blob = null;
+                if (remote != null)
+                {
+                    blob = await SyncStore.Download(remote);
+                    var outcome = vault.MergeRemote(blob);
+                    Audit("sync.pull", SyncStore.Account(p) ?? AccountEmail ?? "", $"{SyncStore.NameOf(p)}: " + (outcome.LocalChanged ? "ada perubahan" : "tidak ada perubahan"));
+                    if (outcome.LocalChanged) { Reload(); Raise("data"); }
+                }
+                remotes[p] = (remote, blob);
             }
-            else
+            foreach (var p in active)
             {
-                await SyncStore.Upload(vault.EncryptedBlob(), null);
-                Audit("sync.push", AccountEmail ?? "", $"{SyncStore.Name}: salinan pertama");
+                current = p;
+                var (handle, blob) = remotes[p];
+                // Setelah semua digabung: penyedia ini tertinggal bila salinannya belum ada atau kurang baru
+                var outdated = blob == null || vault.MergeRemote(blob).RemoteOutdated;
+                if (!outdated) continue;
+                await SyncStore.Upload(p, vault.EncryptedBlob(), handle);
+                Audit("sync.push", SyncStore.Account(p) ?? AccountEmail ?? "", blob == null ? $"{SyncStore.NameOf(p)}: salinan pertama" : SyncStore.NameOf(p));
             }
-            Sync = SyncKind.Synced; LastSynced = DateTimeOffset.Now; SyncError = null;
+            current = null;
+            Sync = NeedsLoginProvider != null ? SyncKind.NeedsLogin : SyncKind.Synced;
+            LastSynced = DateTimeOffset.Now; SyncError = null;
         }
-        catch (NotSignedInException) { Sync = SyncKind.NeedsLogin; }
+        catch (NotSignedInException) { Sync = SyncKind.NeedsLogin; NeedsLoginProvider = current; }
         catch (CoreException.KeyMismatch)
         {
             // Master password diganti di perangkat lain: minta password baru lalu AdoptRemote
             Sync = SyncKind.NeedsPassword;
             SyncError = "Master password vault diganti di perangkat lain. Masukkan master password yang baru untuk melanjutkan sync.";
-            Audit("sync.pull", AccountEmail ?? "", $"salinan {SyncStore.Name} memakai master password lain", false);
+            Audit("sync.pull", AccountEmail ?? "", $"salinan {(current is { } c ? SyncStore.NameOf(c) : "cloud")} memakai master password lain", false);
         }
-        catch (Exception e) { Sync = SyncKind.Failed; SyncError = Errors.Text(e); }
+        catch (Exception e) { Sync = SyncKind.Failed; SyncError = (current is { } c ? SyncStore.NameOf(c) + ": " : "") + Errors.Text(e); }
         Raise("sync");
     }
 
     // MARK: Master password
 
     /// <summary>
-    /// Ganti master password. Bila sync aktif: tarik & gabungkan salinan Drive dulu (supaya perubahan dari
-    /// perangkat lain tidak hilang), ganti password, lalu unggah vault baru. Kunci Windows Hello ikut diperbarui.
+    /// Ganti master password. Bila sync aktif: tarik & gabungkan salinan di semua penyedia dulu (supaya perubahan
+    /// dari perangkat lain tidak hilang), ganti password, lalu unggah vault baru ke semua penyedia. Kunci Windows
+    /// Hello ikut diperbarui.
     /// </summary>
     public async Task ChangePassword(string oldPassword, string newPassword)
     {
@@ -653,25 +699,24 @@ internal sealed class AppModel
     private async Task ChangePasswordCore(Vault vault, string oldPassword, string newPassword)
     {
         _syncCts?.Cancel();
-        object? remote = null;
-        var syncing = AccountEmail != null && SyncStore.HasCredentials;
-        if (syncing)
+        List<SyncProvider> active = AccountEmail == null ? [] : SyncStore.Providers.Where(SyncStore.HasCredentials).ToList();
+        if (active.Count > 0)
         {
             Sync = SyncKind.Syncing; Raise("sync");
-            remote = await SyncStore.Find();
-            if (remote != null)
+            foreach (var p in active)
             {
+                if (await SyncStore.Find(p) is not { } remote) continue;
                 var outcome = vault.MergeRemote(await SyncStore.Download(remote)); // KeyMismatch → dilempar ke pemanggil
                 if (outcome.LocalChanged) { Reload(); Raise("data"); }
             }
         }
         await Task.Run(() => vault.ChangePassword(oldPassword, newPassword));
         await RewrapHello(vault);
-        if (syncing)
+        if (active.Count > 0)
         {
             // ETag lama sudah tidak berlaku setelah merge di atas: ambil ulang sebelum mengganti
-            await SyncStore.Upload(vault.EncryptedBlob(), await SyncStore.Find());
-            Audit("sync.push", AccountEmail ?? "", "vault dengan master password baru");
+            foreach (var p in active) await SyncStore.Upload(p, vault.EncryptedBlob(), await SyncStore.Find(p));
+            Audit("sync.push", AccountEmail ?? "", $"vault dengan master password baru ({SyncStore.Name})");
             Sync = SyncKind.Synced; LastSynced = DateTimeOffset.Now; SyncError = null; Raise("sync");
         }
     }
@@ -681,13 +726,20 @@ internal sealed class AppModel
     {
         if (_vault == null) throw new InvalidOperationException("Vault terkunci");
         var vault = _vault;
-        var remote = await SyncStore.Find() ?? throw new Exception($"Salinan vault di {SyncStore.Name} tidak ditemukan");
-        var blob = await SyncStore.Download(remote);
-        var outcome = await Task.Run(() => vault.AdoptRemote(blob, newPassword));
+        byte[]? blob = null;
+        foreach (var p in SyncStore.Providers.Where(SyncStore.HasCredentials))
+        {
+            if (await SyncStore.Find(p) is not { } r) continue;
+            var b = await SyncStore.Download(r);
+            try { vault.MergeRemote(b); }
+            catch (CoreException.KeyMismatch) { blob = b; break; }
+        }
+        if (blob == null) throw new Exception($"Salinan vault dengan password baru tidak ditemukan di {SyncStore.Name}");
+        await Task.Run(() => vault.AdoptRemote(blob, newPassword));
         await RewrapHello(vault);
         Reload(); Raise("data");
-        if (outcome.RemoteOutdated) await SyncStore.Upload(vault.EncryptedBlob(), await SyncStore.Find());
-        Sync = SyncKind.Synced; LastSynced = DateTimeOffset.Now; SyncError = null; Raise("sync");
+        Sync = SyncKind.Idle; SyncError = null; Raise("sync");
+        SyncNow(); // gabungkan & samakan semua penyedia dengan kunci baru
     }
 
     // MARK: Audit
@@ -710,7 +762,7 @@ internal sealed class AppModel
         SyncKind.Synced => LastSynced is { } d && DateTimeOffset.Now - d < TimeSpan.FromMinutes(1) ? "Tersinkron" : $"Sinkron {Ui.Relative(LastSynced ?? DateTimeOffset.Now)}",
         SyncKind.Failed => "Sync gagal — klik untuk ulang",
         SyncKind.NeedsPassword => "Perlu master password baru",
-        _ => $"Masuk ulang {SyncStore.Name}",
+        _ => $"Masuk ulang {(NeedsLoginProvider is { } np ? SyncStore.NameOf(np) : SyncStore.Name)}",
     };
 
     // MARK: Navigasi
@@ -1113,7 +1165,58 @@ internal sealed class AppModel
         Activate(Sessions[next]);
     }
 
-    public void SessionStatusChanged() => Raise("sessions");
+    public void SessionStatusChanged()
+    {
+        Raise("sessions");
+        foreach (var s in Sessions.Where(s => !s.IsLocal && s.State == TerminalSession.Status.Connected)) MaybeDetectOs(s.Host.Id);
+    }
+
+    private readonly HashSet<string> _osChecked = [];
+
+    /// <summary>
+    /// Setelah terminal tersambung: ambil versi OS server (koneksi SSH terpisah lewat core, kredensial host yang
+    /// sama, sekali per host per sesi app) lalu jadikan tag otomatis — mis. "Ubuntu 24.04" — untuk pengelompokan.
+    /// Gagal (mis. login butuh OTP / password tidak tersimpan) = diam saja.
+    /// </summary>
+    private void MaybeDetectOs(string hostId)
+    {
+        if (!Settings.Bool(Settings.AutoOsTag, true) || !_osChecked.Add(hostId)) return;
+        if (SshTarget(hostId) is not { } target) return;
+        _ = Task.Run(async () =>
+        {
+            await Task.Delay(4000);
+            try
+            {
+                var m = await ServerMonitor.Connect(target);
+                try
+                {
+                    var info = await m.Info();
+                    _dq.TryEnqueue(() => ApplyOs(hostId, info.Os));
+                }
+                finally { await m.Close(); }
+            }
+            catch { }
+        });
+    }
+
+    private void ApplyOs(string hostId, string os)
+    {
+        os = os.Trim();
+        if (HostById(hostId) is not { } h || os.Length == 0 || os.Length > 120) return;
+        var oldTag = HostIcons.OsTag(h.Os);
+        var newTag = HostIcons.OsTag(os);
+        var tags = h.Tags.Where(t => oldTag == null || !t.Equals(oldTag, StringComparison.OrdinalIgnoreCase)).ToList();
+        if (newTag != null && !tags.Contains(newTag, StringComparer.OrdinalIgnoreCase)) tags.Add(newTag);
+        if (h.Os == os && tags.SequenceEqual(h.Tags)) return;
+        if (Save(h with { Os = os, Tags = [.. tags] }) != null) Audit("host.os", h.Title(), os);
+    }
+
+    /// <summary>Sesi terminal yang masih terbuka (menyambung / tersambung) untuk host ini.</summary>
+    public List<TerminalSession> OpenSessions(string hostId) =>
+        Sessions.Where(s => !s.IsLocal && s.Host.Id == hostId && s.State != TerminalSession.Status.Disconnected).ToList();
+
+    /// <summary>Pintasan Ctrl+Shift+B dari terminal: ShellPage menciutkan/melebarkan menu kiri.</summary>
+    public event Action? SidebarToggleRequested;
 
     public void HandleTerminalShortcut(string k)
     {
@@ -1123,6 +1226,7 @@ internal sealed class AppModel
             case "prevTab": CycleTab(-1); break;
             case "close": CloseActive(); break;
             case "lock": Lock(); break;
+            case "sidebar": SidebarToggleRequested?.Invoke(); break;
             default:
                 if (k.StartsWith("tab") && int.TryParse(k[3..], out var n)) FocusTab(n);
                 break;

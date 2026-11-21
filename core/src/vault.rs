@@ -540,7 +540,13 @@ impl Vault {
             crypto::seal(&sec.key, &sec.header, &plain)
         };
         let tmp = self.path.with_extension("tmp");
-        fs::write(&tmp, blob)?;
+        {
+            // Tulis + fsync sebelum rename: mati listrik di tengah jalan tidak meninggalkan vault kosong/terpotong
+            use std::io::Write;
+            let mut f = fs::File::create(&tmp)?;
+            f.write_all(&blob)?;
+            f.sync_all()?;
+        }
         fs::rename(&tmp, &self.path)?;
         Ok(())
     }
@@ -601,6 +607,8 @@ mod tests {
             env: vec![],
             charset: "UTF-8".into(),
             terminal_theme: None,
+            icon: None,
+            os: None,
             tags: vec!["production".into()],
             color: "#3fd0b4".into(),
             updated_at: 0,

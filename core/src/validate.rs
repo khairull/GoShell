@@ -87,7 +87,52 @@ pub fn validate_host(host: Host) -> Result<(), CoreError> {
             return Err(invalid(format!("nilai variabel {} mengandung karakter kontrol", e.name)));
         }
     }
+    if let Some(icon) = host.icon.as_deref() {
+        check_icon(icon)?;
+    }
+    if host.os.as_deref().is_some_and(|o| o.chars().count() > 120 || o.chars().any(|c| c.is_control())) {
+        return Err(invalid("nama OS tidak valid"));
+    }
     Ok(())
+}
+
+/// Ikon host: nilai yang dikenal saja; gambar hanya data URL PNG/JPEG base64 berukuran kecil (ikut vault & sync).
+fn check_icon(icon: &str) -> Result<(), CoreError> {
+    match icon {
+        "" | "default" | "os" => Ok(()),
+        g if g.starts_with("glyph:") => {
+            let code = &g[6..];
+            if code.chars().count() <= 4 && !code.is_empty() { Ok(()) } else { Err(invalid("ikon tidak valid")) }
+        }
+        i if i.starts_with("image:") => {
+            let data = &i[6..];
+            let ok_prefix = data.starts_with("data:image/png;base64,") || data.starts_with("data:image/jpeg;base64,");
+            let b64 = data.split_once(',').map(|x| x.1).unwrap_or("");
+            if !ok_prefix || b64.is_empty() || !b64.bytes().all(|b| b.is_ascii_alphanumeric() || b"+/=".contains(&b)) {
+                return Err(invalid("gambar ikon harus PNG/JPEG"));
+            }
+            if data.len() > 96 * 1024 {
+                return Err(invalid("gambar ikon terlalu besar (maks. 96 KB)"));
+            }
+            Ok(())
+        }
+        _ => Err(invalid("ikon tidak valid")),
+    }
+}
+
+#[cfg(test)]
+mod icon_tests {
+    use super::check_icon;
+
+    #[test]
+    fn icon_values() {
+        for ok in ["", "default", "os", "glyph:\u{E7F8}", "image:data:image/png;base64,iVBORw0KGgo="] {
+            assert!(check_icon(ok).is_ok(), "{ok}");
+        }
+        for bad in ["x", "glyph:", "image:https://evil/x.png", "image:data:image/svg+xml;base64,PHN2Zz4=", "image:data:image/png;base64,<script>"] {
+            assert!(check_icon(bad).is_err(), "{bad}");
+        }
+    }
 }
 
 /// Nama file dari server (SFTP) yang aman dipakai sebagai satu komponen path lokal.

@@ -60,7 +60,8 @@ internal sealed class DatabasePage : PageBase
         {
             var rep = new ItemsRepeater
             {
-                Layout = new UniformGridLayout { MinItemWidth = 280, MinItemHeight = 160, MinColumnSpacing = 14, MinRowSpacing = 14, ItemsStretch = UniformGridLayoutItemsStretch.Fill },
+                // Tinggi cukup untuk 3 baris meta (alamat, tunnel, database) + tombol, agar kartu tidak terpotong
+                Layout = new UniformGridLayout { MinItemWidth = 280, MinItemHeight = 204, MinColumnSpacing = 14, MinRowSpacing = 14, ItemsStretch = UniformGridLayoutItemsStretch.Fill },
                 ItemsSource = M.Databases.Select((c, i) => (object)Card(c, i)).ToList()
             };
             col.Children.Add(rep);
@@ -73,16 +74,27 @@ internal sealed class DatabasePage : PageBase
         var p = DbPreset.Find(c);
         var where = c.Engine == DbEngine.Sqlite ? c.FilePath : (M.HideAddresses && c.Host != "127.0.0.1" && c.Host != "localhost" ? "••••••••" : c.Host) + (c.Port > 0 ? $":{c.Port}" : "");
         var tunnel = M.HostById(c.SshHostId);
-        var info = Ui.Col(3, Ui.Text(c.Title(), 15, FontWeights.SemiBold), Ui.Text(p.Name, 11.5, fg: Theme.Text2));
+        // Teks panjang dipotong rapi (…) dengan tooltip berisi teks lengkap — bukan terpotong tanpa tanda
+        static TextBlock Fit(TextBlock t)
+        {
+            t.TextTrimming = TextTrimming.CharacterEllipsis;
+            t.TextWrapping = TextWrapping.NoWrap;
+            t.MinWidth = 0;
+            ToolTipService.SetToolTip(t, t.Text);
+            return t;
+        }
+        static Grid Line(string glyph, TextBlock text) => Ui.Columns("Auto,*", 6, Ui.Icon(glyph, 11, Theme.Text3), Fit(text));
+        var info = Ui.Col(3, Fit(Ui.Text(c.Title(), 15, FontWeights.SemiBold)), Fit(Ui.Text(p.Name, 11.5, fg: Theme.Text2)));
         var top = Ui.Columns("Auto,*,Auto", 12, EngineBadge(p), info, Ui.Row(2,
             Ui.IconBtn(G.Edit, "Edit", () => _ = Editor(c)),
             Ui.IconBtn(G.Delete, "Hapus", async () => { if (await Ui.Confirm($"Hapus koneksi “{c.Title()}”?", "Koneksi dan password-nya dihapus dari vault.")) M.Delete(c); }, Theme.Brush("#E5484D"))));
         var meta = Ui.Col(4,
-            Ui.Row(6, Ui.Icon(c.Engine == DbEngine.Sqlite ? G.Document : G.Globe, 11, Theme.Text3), Ui.Text(where, 11.5, fg: Theme.Text2, mono: true)),
-            tunnel != null ? Ui.Row(6, Ui.Icon(G.Forward, 11, Theme.Text3), Ui.Text($"Tunnel SSH lewat {tunnel.Title()}", 11.5, fg: Theme.Text2)) : null,
-            string.IsNullOrEmpty(c.Database) ? null : Ui.Row(6, Ui.Icon(G.Database, 11, Theme.Text3), Ui.Text(c.Database, 11.5, fg: Theme.Text2)));
+            Line(c.Engine == DbEngine.Sqlite ? G.Document : G.Globe, Ui.Text(where, 11.5, fg: Theme.Text2, mono: true)),
+            tunnel != null ? Line(G.Forward, Ui.Text($"Tunnel SSH lewat {tunnel.Title()}", 11.5, fg: Theme.Text2)) : null,
+            string.IsNullOrEmpty(c.Database) ? null : Line(G.Database, Ui.Text(c.Database, 11.5, fg: Theme.Text2)));
         var open = Ui.Primary("Buka", G.Bolt, () => _ = M.OpenDatabase(c)).With(b => b.HorizontalAlignment = HorizontalAlignment.Stretch);
-        var card = Ui.HoverCard(Ui.Col(12, top, meta, open), 16, 16);
+        // Tombol "Buka" selalu di dasar kartu walau baris meta lebih sedikit
+        var card = Ui.HoverCard(Ui.Rows("Auto,*,Auto", 12, top, meta, open), 16, 16);
         card.DoubleTapped += (_, _) => _ = M.OpenDatabase(c);
         Ui.HoverLift(card);
         Ui.StaggerIn(card, index);
@@ -552,7 +564,7 @@ internal sealed class DatabasePage : PageBase
             ItemsSource = ws.UserDatabases.Concat(ws.ShowSystem ? ws.SystemDbs : []).Select((db, i) =>
             {
                 var n = ws.DbTables.TryGetValue(db, out var t) ? $"{t.Length} tabel" : "";
-                var b = Ui.Plain(Ui.Columns("Auto,*", 10, Ui.TintIcon(G.Database, "#F97316", 32, 13, 9), Ui.Col(1, Ui.Text(db, 13, FontWeights.SemiBold), Ui.Text(n, 11, fg: Theme.Text2))),
+                var b = Ui.Plain(Ui.Columns("Auto,*", 10, Ui.TintIcon(G.Database, "#F97316", 32, 13, 9), Ui.Col(1, Ui.Text(db, 13, FontWeights.SemiBold).With(t => { t.TextTrimming = TextTrimming.CharacterEllipsis; ToolTipService.SetToolTip(t, db); }), Ui.Text(n, 11, fg: Theme.Text2))),
                     () => _ = ws.SelectDatabase(db), new Thickness(12));
                 b.Background = Theme.Card; b.BorderBrush = Theme.CardStroke; b.BorderThickness = new Thickness(1); b.CornerRadius = new CornerRadius(12);
                 b.HorizontalAlignment = HorizontalAlignment.Stretch;

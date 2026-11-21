@@ -62,7 +62,8 @@ internal sealed class ShellPage : Grid
 
     public ShellPage()
     {
-        ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(236) });
+        M.SidebarToggleRequested += ToggleSidebar;
+        ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(SidebarCollapsed ? CollapsedWidth : ExpandedWidth) });
         ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
@@ -88,7 +89,11 @@ internal sealed class ShellPage : Grid
         SyncTerminals();
     }
 
-    public void Detach() => M.Changed -= _onChange;
+    public void Detach()
+    {
+        M.Changed -= _onChange;
+        M.SidebarToggleRequested -= ToggleSidebar;
+    }
 
     /// <summary>Gambar ulang semua bagian (mis. setelah ganti tema terang/gelap). View terminal tidak dibuat ulang.</summary>
     public void Retheme()
@@ -130,8 +135,61 @@ internal sealed class ShellPage : Grid
 
     // MARK: Sidebar
 
+    private const double ExpandedWidth = 236, CollapsedWidth = 68;
+    private static bool SidebarCollapsed => Settings.Bool(Settings.SidebarCollapsed, false);
+
+    /// <summary>Ciutkan / lebarkan menu kiri (Ctrl+Shift+B). Pilihan diingat.</summary>
+    public void ToggleSidebar()
+    {
+        Settings.Set(Settings.SidebarCollapsed, !SidebarCollapsed);
+        ColumnDefinitions[0].Width = new GridLength(SidebarCollapsed ? CollapsedWidth : ExpandedWidth);
+        RenderSidebar();
+    }
+
+    private Button CollapseButton()
+    {
+        var b = Ui.IconBtn(SidebarCollapsed ? "\uE76C" : "\uE76B", SidebarCollapsed ? "Lebarkan menu (Ctrl+Shift+B)" : "Ciutkan menu (Ctrl+Shift+B)", ToggleSidebar, size: 11);
+        return b;
+    }
+
+    private void RenderCollapsedSidebar()
+    {
+        var logo = new Image { Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri("ms-appx:///Assets/logo.png")), Width = 32, Height = 32, HorizontalAlignment = HorizontalAlignment.Center };
+        var header = Ui.Col(10, logo, CollapseButton().With(b => b.HorizontalAlignment = HorizontalAlignment.Center));
+        header.Margin = new Thickness(0, 2, 0, 14);
+        var list = Ui.Col(4);
+        foreach (var s in SectionInfo.Main.Concat(SectionInfo.Community))
+        {
+            var selected = M.ActiveSessionId == null && M.Section == s;
+            var icon = Ui.TintIcon(s.Glyph(), s.Tint());
+            icon.HorizontalAlignment = HorizontalAlignment.Center;
+            var n = Badge(s);
+            var grid = new Grid { Children = { icon } };
+            if (n > 0)
+                grid.Children.Add(new Border
+                {
+                    Width = 7, Height = 7, CornerRadius = new CornerRadius(4), Background = Theme.Brush(s.Tint()),
+                    HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, -1, 6, 0)
+                });
+            var b = Ui.Plain(grid, () => M.Navigate(s), new Thickness(0, 7, 0, 7));
+            b.Height = 40;
+            b.HorizontalAlignment = HorizontalAlignment.Stretch;
+            b.Background = selected ? Theme.Ink(0.09) : new SolidColorBrush(Colors.Transparent);
+            b.CornerRadius = new CornerRadius(10);
+            ToolTipService.SetToolTip(b, n > 0 ? $"{s.Title()} ({n})" : s.Title());
+            list.Children.Add(b);
+        }
+        var scroll = new ScrollViewer { Content = list, Padding = new Thickness(10, 0, 10, 0), VerticalScrollBarVisibility = ScrollBarVisibility.Hidden };
+        var avatar = Ui.Plain(Ui.Avatar(M.ProfileName, M.AccountEmail, 30).With(a => a.HorizontalAlignment = HorizontalAlignment.Center), () => M.Navigate(Section.Account), new Thickness(6));
+        avatar.HorizontalAlignment = HorizontalAlignment.Center;
+        avatar.Margin = new Thickness(0, 0, 0, 12);
+        ToolTipService.SetToolTip(avatar, $"{M.ProfileName ?? M.AccountEmail ?? "Tanpa akun"} · {M.SyncStatusText}");
+        _sidebar.Child = Ui.Rows("Auto,*,Auto", 0, header, scroll, avatar);
+    }
+
     private void RenderSidebar()
     {
+        if (SidebarCollapsed) { RenderCollapsedSidebar(); return; }
         var logo = new Image { Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri("ms-appx:///Assets/logo.png")), Width = 34, Height = 34 };
         var version = new Border
         {
@@ -139,7 +197,7 @@ internal sealed class ShellPage : Grid
             Child = new TextBlock { Text = Config.Version, FontSize = 9.5, FontFamily = Theme.MonoFont, FontWeight = FontWeights.SemiBold, Foreground = Theme.AccentBrush }
         };
         var name = Ui.Col(1, Ui.Text("GoShell", 15, FontWeights.Bold), Ui.Row(5, Ui.Text("SSH Client", 10.5, fg: Theme.Text2), version));
-        var header = Ui.Columns("Auto,*,Auto", 10, logo, name, AppearanceButton());
+        var header = Ui.Columns("Auto,*,Auto,Auto", 6, logo, name, AppearanceButton(), CollapseButton());
         header.Margin = new Thickness(16, 2, 10, 16);
 
         var list = Ui.Col(3);
@@ -216,10 +274,10 @@ internal sealed class ShellPage : Grid
         var menu = Ui.IconBtn(G.More, "Akun", () => { });
         var f = new MenuFlyout();
         void Item(string t, Action a) { var i = new MenuFlyoutItem { Text = t }; i.Click += (_, _) => a(); f.Items.Add(i); }
-        if (M.AccountEmail == null) Item("Hubungkan sync (Nextcloud / Google)…", () => M.Navigate(Section.Account));
-        else if (M.Sync == SyncKind.NeedsLogin) Item($"Masuk ulang {SyncStore.Name}…", () => M.Navigate(Section.Account));
+        if (M.AccountEmail == null) Item("Hubungkan sync (GoCloud / Google)…", () => M.Navigate(Section.Account));
+        else if (M.Sync == SyncKind.NeedsLogin) Item("Masuk ulang sync…", () => M.Navigate(Section.Account));
         else if (M.Sync == SyncKind.NeedsPassword) Item("Masukkan master password baru…", () => M.Navigate(Section.Account));
-        else { Item("Sinkronkan sekarang", M.SyncNow); f.Items.Add(new MenuFlyoutSeparator()); Item($"Putuskan {SyncStore.Name}", M.DisconnectGoogle); }
+        else { Item("Sinkronkan sekarang", M.SyncNow); Item("Atur sync…", () => M.Navigate(Section.Account)); }
         f.Items.Add(new MenuFlyoutSeparator());
         Item("Lihat profil", () => M.Navigate(Section.Account));
         Item("Kunci vault", M.Lock);

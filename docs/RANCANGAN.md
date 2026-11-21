@@ -6,20 +6,17 @@
 
 GoShell adalah klien SSH desktop untuk Windows: terminal SSH, SFTP dua panel, klien database
 (MySQL/MariaDB, PostgreSQL, SQL Server, SQLite, Redis, MongoDB, ClickHouse), manajemen SSH key,
-port forwarding, proxy SOCKS5/HTTP, dan sync vault terenkripsi lewat Google Drive milik pengguna.
-
-GoShell diturunkan dari **Djie Shell** (© 2026 Adjie Kurniawan, lisensi MIT,
-`github.com/masadjie/djie-shell`, commit `1d12589`). Sistem kerja dan fiturnya diadopsi,
-lalu diperkuat dari sisi keamanan dan ditambah fitur untuk kebutuhan operasional/CSIRT.
-Pemberitahuan hak cipta asli wajib dipertahankan (lihat `LICENSE` dan `NOTICE.md`).
+port forwarding, proxy SOCKS5/HTTP, dan sync vault terenkripsi lewat GoCloud (Nextcloud) dan/atau Google
+Drive milik pengguna. Dirancang dengan fokus keamanan dan kebutuhan operasional/CSIRT.
+Asal-usul kode & pemberitahuan hak cipta: lihat `LICENSE` dan `NOTICE.md` (wajib dipertahankan, lisensi MIT).
 
 **Tujuan utama v0.1**
 
-1. Menutup 10 temuan keamanan hasil analisis Djie Shell (§7).
+1. Menutup 10 temuan keamanan hasil analisis kode asal (§7).
 2. Menambah: verifikasi fingerprint host, ganti master password, opsi TLS per koneksi DB,
    audit log + ekspor CSV (§8).
-3. Identitas sendiri: nama, bundle/AppId, folder data, format file, OAuth client — tidak ada
-   yang bertabrakan dengan instalasi Djie Shell di mesin yang sama.
+3. Identitas sendiri: nama, logo, bundle/AppId, folder data, format file, OAuth client — tidak ada
+   yang bertabrakan dengan aplikasi lain di mesin yang sama.
 
 **Di luar cakupan v0.1:** aplikasi macOS (ditunda sampai tersedia perangkat Mac; core Rust sudah
 lintas platform sehingga tinggal membuat UI SwiftUI), Linux, mobile.
@@ -59,6 +56,8 @@ dipercaya di terminal juga dikenali SFTP/DB dan sebaliknya.
 | `%LOCALAPPDATA%\GoShell\pending-audit.jsonl` | Antrean kejadian dari proses askpass (host, fingerprint, keputusan — tanpa rahasia), dipindah ke audit log saat app memakai vault | Tidak (sementara) | Tidak | Tidak |
 | `%LOCALAPPDATA%\GoShell\session-keys\<uuid>` | Private key sementara untuk `ssh.exe -i` — **dienkripsi ulang** (OpenSSH bcrypt-pbkdf + AES) dengan passphrase acak sekali pakai yang hanya diberikan broker askpass | Ya; ACL hanya user ini; dihapus saat sesi selesai & saat app start | Tidak | Ya |
 | `Dokumen\GoShell Logs\*.gslog` (folder bisa diganti) | Rekaman sesi terminal — AES-256-GCM per potongan, kunci per file = HMAC(kunci rekaman dari vault, fileId); rotasi per ukuran (`-partN`), hapus otomatis per umur & total ukuran (Akun → Penyimpanan log) | Ya | Tidak | Ya |
+| `%LOCALAPPDATA%\GoShell\settings.json` (tambahan) | `ui.sidebarCollapsed`, `hosts.statusPing`, `hosts.statusTcp`, `hosts.icon`, `hosts.autoOsTag`, `hosts.grouping`, `sync.providers` (mis. `nextcloud,google`) | Tidak (bukan rahasia) | Tidak | Tidak |
+| Vault: `Host.icon`, `Host.os` | Ikon per host (gambar ≤ 96 KB sebagai data URL PNG/JPEG) & OS terdeteksi | Ya | Ya | — |
 | Named pipe `goshell-askpass-<pid>-<acak>` | Broker askpass: ssh.exe/askpass meminta password/passphrase/password proxy dengan token per sesi; rahasia tidak pernah ada di environment proses ssh | — (hanya user ini, `CurrentUserOnly`) | Tidak | Tidak |
 | `%LOCALAPPDATA%\GoShell\WebView2\` | Profil WebView2 terminal | — | Tidak | Tidak |
 | `%LOCALAPPDATA%\GoShell\error.log` | Crash log (tanpa rahasia) | Tidak | Tidak | Tidak |
@@ -91,8 +90,7 @@ AAD = byte 0..33 (seluruh header) → header tidak bisa diubah tanpa terdeteksi
 - KDF default: **Argon2id m=64 MiB, t=3, p=1** (≈0,3–0,5 detik). Batas bawah yang diterima saat
   membuka: m ≥ 19 MiB, t ≥ 2 (mencegah file "dilemahkan").
 - Plaintext = JSON `VaultData` (§3.3). Penulisan atomik: `vault.goshell.tmp` → rename.
-- Magic & versi berbeda dari Djie Shell (`DJIE` v1); file Djie Shell tidak dibuka (impor
-  bisa ditambahkan nanti sebagai fitur terpisah).
+- Magic & versi khusus GoShell (`GOSH` v2); file vault format lain tidak dibuka.
 
 ### 3.3 Skema `VaultData`
 
@@ -169,9 +167,9 @@ askpass menjawab **hanya** prompt milik `user@host` tujuan → audit `ssh.sessio
 **SFTP / DB lewat tunnel:** `SftpClient::connect` → `UnknownHostKey`? → dialog → `known_hosts_trust`
 → ulangi → audit `ssh.connect`, `sftp.*` / `db.*`.
 
-## 7. Perbaikan Keamanan (dari analisis Djie Shell)
+## 7. Perbaikan Keamanan (dari analisis kode asal)
 
-| # | Temuan di Djie Shell | Perbaikan di GoShell | Lokasi |
+| # | Temuan pada kode asal | Perbaikan di GoShell | Lokasi |
 |---|---|---|---|
 | 1 | Sertifikat host SSH diterima tanpa validasi | Kunci publik di dalam sertifikat diperlakukan seperti host key biasa (pin via known_hosts) | `core/src/ssh.rs` |
 | 2 | Path traversal saat download folder SFTP | `safe_name()` menolak `/ \ :`, `..`, nama kosong, nama perangkat Windows; path akhir dicek tetap di bawah folder tujuan | `core/src/sftp.rs` |
@@ -185,7 +183,7 @@ askpass menjawab **hanya** prompt milik `user@host` tujuan → audit `ssh.sessio
 | 10 | Riwayat perintah menyimpan secret | Filter pola rahasia (`-p…`, `password=`, `token`, `*_KEY=` …); perintah diawali spasi tidak disimpan; opsi matikan riwayat | `term.js` |
 
 Tambahan: minimal master password 10 karakter, zeroize kunci, Google OAuth client milik GoShell
-sendiri (tidak memakai client ID Djie Shell), halaman donasi & data kontak pribadi pembuat asli dihapus.
+sendiri, tanpa halaman donasi maupun data kontak pribadi pihak lain.
 
 ## 8. Fitur Baru
 
@@ -252,7 +250,7 @@ Lihat §7 #10. Pengaturan `terminal.history` (aktif/nonaktif) dan tombol hapus r
 
 ## 9. Sync Google Drive — konfigurasi
 
-GoShell **tidak** memakai OAuth client Djie Shell. Untuk mengaktifkan sync:
+GoShell memakai OAuth client miliknya sendiri. Untuk mengaktifkan sync Google:
 1. Google Cloud Console → buat project → aktifkan *Google Drive API*.
 2. OAuth consent screen (External/Internal) dengan scope `openid email profile drive.appdata`.
 3. Buat OAuth Client ID tipe **iOS** (dipakai sebagai installed app dengan skema URL
@@ -283,7 +281,7 @@ berfungsi penuh secara lokal.
 | Versi | Isi |
 |---|---|
 | 0.1 | Rebrand, perbaikan keamanan #1–#10, 4 fitur baru, Windows x64/ARM64 |
-| 0.2 | Impor vault Djie Shell, kebijakan organisasi (mis. paksa `tls_verify`), kunci otomatis saat idle |
+| 0.2 | Kebijakan organisasi (mis. paksa `tls_verify`), kunci otomatis saat idle |
 | 0.3 | Aplikasi macOS (SwiftUI) memakai core yang sama |
 | later | Dukungan `@cert-authority` penuh, FIDO2/`sk-` key |
 
