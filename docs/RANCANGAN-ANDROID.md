@@ -52,25 +52,25 @@ Semua perubahan core juga dipakai Windows sehingga **wajib lulus uji regresi Win
 
 ### 4.1 `shell.rs` — sesi shell interaktif (baru)
 ```rust
+// Terimplementasi di core/src/shell.rs (Fase 1)
 #[uniffi::export(with_foreign)]
 pub trait ShellListener: Send + Sync {
-    fn on_data(&self, data: Vec<u8>);
-    fn on_exit(&self, exit_code: Option<u32>);
-    fn on_error(&self, err: CoreError);
+    fn on_data(&self, data: Vec<u8>);                                   // dari thread latar
+    fn on_closed(&self, exit_code: Option<u32>, error: Option<String>);
 }
 
-#[derive(uniffi::Object)]
-pub struct ShellSession { /* handle russh + channel */ }
+pub struct ShellOptions { term: String, cols: u32, rows: u32, env: Vec<EnvVar> }
 
 impl ShellSession {
-    async fn open(target: SshTarget, cols: u16, rows: u16, term: String,
-                  env: Vec<EnvVar>, listener: Arc<dyn ShellListener>) -> Result<Arc<Self>, CoreError>;
-    async fn write(&self, data: Vec<u8>) -> Result<(), CoreError>;
-    async fn resize(&self, cols: u16, rows: u16) -> Result<(), CoreError>;
-    async fn close(&self);
+    async fn open(target: SshTarget, options: ShellOptions, listener: Arc<dyn ShellListener>) -> Result<Arc<Self>, CoreError>;
+    fn write(&self, data: Vec<u8>) -> Result<(), CoreError>;   // tidak memblokir (antrean)
+    fn resize(&self, cols: u32, rows: u32);
+    fn disconnect(&self);                                      // `close()` dipakai AutoCloseable di Kotlin
+    fn is_open(&self) -> bool;
+    fn target(&self) -> String;
 }
 ```
-- `request_pty` (`xterm-256color`, mode terminal standar) → `request_shell`; keepalive dapat diatur.
+- `pty-req` (`xterm-256color` bawaan; nilai `TERM` divalidasi) → `env` (boleh ditolak server) → `shell`; keepalive 30 dtk.
 - Jump host & proxy memakai `JumpTarget`/`HostProxy` yang sudah ada; `validate_host()` tetap dipanggil.
 - Audit: `ssh.session.start|end` dicatat oleh core (di Windows dicatat app).
 
@@ -86,6 +86,12 @@ impl ShellSession {
   `ssh.exe` via `-o UserKnownHostsFile="<file GoShell>" "<file user>"`.
 - **Konflik antarperangkat** (host:port sama, kunci beda) **tidak pernah diselesaikan otomatis**. Kedua entri ditandai
   konflik, koneksi ditolak, dan pengguna diarahkan ke halaman Known Hosts. Audit `hostkey.conflict`.
+- Terimplementasi (Fase 1): `id` = hash(host, port, kunci) sehingga trust yang sama di dua perangkat tergabung jadi satu
+  record; nama host disimpan huruf kecil. API: `Vault.enable_known_hosts()` (aktif selama vault terbuka; tanpa ini
+  perilaku 0.1 = file OpenSSH), `known_hosts()`, `known_host_conflicts()`, `delete_known_host(id)`,
+  `import_known_hosts_file(path)` (migrasi `~/.ssh/known_hosts`, baris hashed/`@marker` dilewati),
+  `export_known_hosts_file(path)` (untuk `ssh.exe`; host berkonflik tidak ditulis). Error baru `HostKeyConflict`.
+  Saat vault aktif, `known_hosts_trust` menulis ke vault saja; file OpenSSH tetap dibaca untuk host lama.
 
 ### 4.4 `sync.rs` — sinkronisasi di core (K7)
 - Nextcloud: Login Flow v2 (start/poll), WebDAV GET/PUT dengan `If-Match`/`If-None-Match`, cabut app password.
@@ -93,6 +99,12 @@ impl ShellSession {
 - Google Drive: app menangani OAuth (PKCE + `state`) dan memberikan access token ke core; core memanggil Drive REST `appDataFolder`.
 - Merge memakai `updated_at` + tombstone yang sudah ada; tag AEAD diverifikasi sebelum data dipakai.
 - Token **tidak** disimpan di core. Penyimpanan token tanggung jawab platform (DPAPI / Keystore).
+- Terimplementasi (Fase 1): `nextcloud_normalize_server`, `nextcloud_login_start` / `nextcloud_login_poll` (app membuka
+  `login_url` di browser/Custom Tab dan polling tiap ±2 dtk), `nextcloud_revoke`, `cloud_fetch_vault(provider)`
+  (perangkat baru), `Vault.sync(providers)` (gabung semua penyedia → unggah ke yang tertinggal; 412 → ulang sekali).
+  Redirect HTTP tidak diikuti; kredensial Nextcloud hanya dikirim ke URL di bawah server akun. Error baru
+  `CloudAuth{provider}` (login ulang), `Cloud{msg}`, `SyncConflict`. Google Drive belum punya kontrol konkurensi
+  (sama seperti 0.1) — rencana: `If-Match` dengan ETag/`headRevisionId` Drive.
 
 ### 4.5 TLS → rustls (K8)
 | Komponen | Perubahan |
@@ -109,9 +121,10 @@ impl ShellSession {
 ### 4.6 Kompatibilitas vault antarversi
 - Field baru selalu `#[serde(default)]`.
 - **Risiko:** GoShell Windows 0.1 yang membaca vault baru lalu menyimpannya akan **membuang** `known_hosts`.
-  Mitigasi: tambah `VaultData.min_app_version`. Versi lama yang belum mengenal field tidak bisa dicegah, jadi
+  Mitigasi (terimplementasi sebagai `VaultData.schema`, bukan nomor versi app): skema dinaikkan ke
+  `VAULT_SCHEMA = 2` begitu vault berisi known_hosts. Core 0.2+ menolak **membuka** maupun **menggabungkan** vault
+  berskema lebih tinggi (`VaultTooNew`). Versi 0.1 yang belum mengenal field ini tidak bisa dicegah, jadi
   **rilis Windows 0.2 (dengan K6–K8) wajib sudah terpasang di semua perangkat sebelum Android dipakai**.
-  Mulai 0.2, app menolak menyimpan vault yang `min_app_version`-nya lebih tinggi dari versinya sendiri.
 
 ## 5. Terminal
 
@@ -208,17 +221,37 @@ unggah (`If-Match`; 412 → tarik, merge, ulangi). Offline: pakai salinan lokal,
 
 ## 9. Fase & Kriteria Selesai
 
-### Fase 0 — Fondasi (± 2 minggu)
-- [ ] Verifikasi lisensi library terminal Termux; bila tidak cocok, pilih alternatif sebelum Fase 1.
-- [ ] `cargo-ndk` build `arm64-v8a` & `x86_64`; binding Kotlin UniFFI; proyek Gradle `apps/android`.
-- [ ] Migrasi rustls (K8) + uji regresi Windows (`cargo test`, `test-db.sh`, uji TLS PostgreSQL yang tertunda).
-- [ ] Bukti konsep: buka vault + koneksi russh dari emulator ke `cargo run --example uji_sshd` (`10.0.2.2`).
+### Fase 0 — Fondasi (± 2 minggu) — ✅ selesai 2026-11-21 (kecuali catatan)
+- [x] Lisensi: `terminal-emulator` + `terminal-view` Termux **Apache 2.0** (sisa termux-app GPLv3 — tidak dipakai).
+      JitPack `com.termux.termux-app:terminal-view` (rilis terbaru v0.118.3).
+- [x] `cargo-ndk` build `arm64-v8a` & `x86_64` (`scripts/build-core-android.ps1`); binding Kotlin UniFFI
+      (`core/uniffi.toml`: `close` → `disconnect` di Kotlin karena bentrok dengan `AutoCloseable`); proyek Gradle `apps/android`.
+- [x] Migrasi rustls (K8): `core/src/tls.rs`; native-tls & OpenSSL hilang dari dependensi; `cargo test` lulus +
+      uji TLS lokal baru (CA tak dikenal ditolak, CA kustom diterima, nama host salah ditolak, tanpa-validasi eksplisit).
+      Sekaligus memperbaiki bug Windows 0.1: **TLS MySQL/MariaDB panic** (mysql_async tanpa backend TLS).
+      ⬜ Belum: uji TLS ke server DB sungguhan (Docker tidak jalan di PC dev) & build ulang app Windows dengan core ini.
+- [x] Bukti konsep di emulator Android 15 (x86_64): vault buatan core di Windows (`examples/buat_vault_uji.rs`) dibuka
+      di Android; dialog fingerprint muncul dengan SHA256 yang sama persis dengan server uji; *Batal* → tidak dipercaya
+      (dialog muncul lagi); *Percayai* → login password + daftar folder SFTP; sambung ulang tanpa dialog;
+      file privat app ber-izin 600/700; audit log terenkripsi terbentuk; `FLAG_SECURE` aktif.
+      Server uji tidak mendukung `exec`, jadi pengganti `uname -a` adalah login + listing SFTP.
 
-**Selesai bila:** APK debug membuka vault asli dari Windows dan menjalankan `uname -a` di server uji.
+**Catatan lingkungan dev (Windows):**
+- `android`/`sdkmanager`/`avdmanager` (Java) gagal "Unable to establish loopback connection" bila path `TEMP` panjang
+  (batas socket AF_UNIX). Jalankan dengan `TEMP=TMP=D:\tmp` dan `JAVA_TOOL_OPTIONS=-Djdk.net.unixdomain.tmpdir=D:\tmp`.
+- Build debug `libgoshell_core.so` ±300 MB per ABI (belum strip); Gradle men-strip-nya bila `ndkVersion` diisi → APK debug ±110 MB.
+  Build rilis (`-Release`, LTO) jauh lebih kecil.
+- Argon2id di build debug lambat; ukur ulang waktu buka vault di build rilis pada perangkat nyata.
 
 ### Fase 1 — Windows 0.2 (prasyarat) + inti core (± 3 minggu)
-- [ ] `shell.rs`, `known_hosts` di vault + konflik, `sync.rs` (Nextcloud & Google) di core.
-- [ ] Windows memakai sync dari core dan known_hosts vault; `min_app_version`.
+- [x] Core (branch `android`, 2026-11-21): `shell.rs`, known_hosts di vault + konflik, `VaultData.schema`, `sync.rs`.
+      Tes: `tests/shell_session.rs` (PTY, echo, resize, exit, disconnect), `tests/known_hosts_vault.rs`,
+      `tests/sync_nextcloud.rs` (mock Nextcloud: login, salinan pertama, pemulihan, gabung dua arah, pencabutan),
+      unit test konflik/skema/impor-ekspor. 37 tes unit + 10 tes integrasi lulus; APK Android ter-build dengan API baru.
+      ⬜ Sync Google Drive belum diuji (butuh OAuth client); 412 Nextcloud hanya teruji di app Windows 0.1.
+- [ ] Windows memakai sync dari core (ganti `Nextcloud.cs`/`DriveClient`), known_hosts vault
+      (`enable_known_hosts`, impor `~/.ssh/known_hosts` sekali, `export_known_hosts_file` + `UserKnownHostsFile` untuk ssh.exe).
+      Menyentuh app Windows → dikerjakan bersama sesi/branch Windows.
 - [ ] Rilis Windows 0.2.
 
 **Selesai bila:** semua uji E2E Windows di STATUS.md lulus ulang memakai core baru.

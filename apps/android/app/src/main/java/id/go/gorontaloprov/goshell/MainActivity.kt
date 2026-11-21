@@ -42,6 +42,15 @@ class MainActivity : ComponentActivity() {
 
 private data class PendingTrust(val err: CoreException.UnknownHostKey)
 
+/** Pesan error yang bisa dibaca; varian tanpa field (mis. WrongPassword) tidak punya `message`. */
+private fun CoreException.describe(): String = when (this) {
+    is CoreException.WrongPassword -> "Master password salah"
+    is CoreException.WeakPassword -> "Master password minimal 10 karakter"
+    is CoreException.AuthFailed -> "Login ditolak server — periksa username, password, atau key"
+    is CoreException.HostKeyChanged -> "Kunci server $host:$port BERUBAH ($fingerprint). Koneksi ditolak."
+    else -> message?.takeIf { it.isNotBlank() } ?: javaClass.simpleName
+}
+
 @Composable
 private fun PocScreen(dir: File) {
     val scope = rememberCoroutineScope()
@@ -89,14 +98,15 @@ private fun PocScreen(dir: File) {
                 val c = SftpClient.connect(target())
                 val home = c.home()
                 val items = c.list(home)
-                c.close()
+                c.disconnect()
+                c.close() // lepas handle Rust
                 vault?.audit("ssh.connect", "${user}@${host}:${port}", "PoC Android SFTP", true)
                 "✓ Login berhasil. $home (${items.size} entri)\n" +
                     items.take(20).joinToString("\n") { (if (it.isDir) "d " else "- ") + it.name }
             } catch (e: CoreException.UnknownHostKey) {
                 pending = PendingTrust(e); "Server belum dikenal — verifikasi fingerprint."
             } catch (e: CoreException) {
-                "✗ ${e.message}"
+                "✗ ${e.describe()}"
             } finally { busy = false }
         }
     }
@@ -124,7 +134,7 @@ private fun PocScreen(dir: File) {
                             v.audit("vault.unlock", "android", "PoC", true)
                             vault = v; exists = true; master = ""
                             "✓ Vault terbuka: ${v.hosts().size} host, ${v.keys().size} key"
-                        } catch (e: CoreException) { "✗ ${e.message}" }
+                        } catch (e: CoreException) { "✗ ${e.describe()}" }
                     }
                 }) { Text(if (exists) "Buka" else "Buat") }
                 OutlinedButton(onClick = { importer.launch(arrayOf("*/*")) }) { Text("Impor dari file") }

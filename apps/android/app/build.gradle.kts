@@ -7,6 +7,8 @@ plugins {
 android {
     namespace = "id.go.gorontaloprov.goshell"
     compileSdk = 36
+    // NDK dipakai Gradle untuk men-strip simbol debug dari libgoshell_core.so
+    ndkVersion = "29.0.14206865"
 
     defaultConfig {
         // Keputusan terbuka T2 (docs/RANCANGAN-ANDROID.md §13)
