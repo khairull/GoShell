@@ -119,6 +119,7 @@ internal sealed class ShellPage : Grid
             case "nav": RenderSidebar(); RenderTabs(); RenderContent(); break;
             case "data": case "sync": case "update": RenderSidebar(); RenderTabs(); break;
             case "sessions": SyncTerminals(); RenderTabs(); RenderContent(); M.SyncServerStats(); RenderServerPanel(); break;
+            case "pane": LayoutTerminals(); RenderTabs(); M.SyncServerStats(); RenderServerPanel(); break;
             case "serverinfo": RenderTabs(); RenderServerPanel(); break;
             case "session": RenderTabs(); break;
             case "editing": RenderInspector(); break;
@@ -339,6 +340,25 @@ internal sealed class ShellPage : Grid
         void Item(string t, Action a) { var i = new MenuFlyoutItem { Text = t }; i.Click += (_, _) => a(); menu.Items.Add(i); }
         Item(s.IsLocal ? "Buka ulang" : "Sambung ulang", s.Reconnect);
         Item(s.Recording ? "Hentikan rekam sesi" : "Rekam sesi ke file", () => { if (s.Recording) s.StopRecording(); else s.StartRecording(); });
+        // Split pane: tampilkan sesi lain di samping sesi ini
+        var others = M.Sessions.Where(o => o.Id != s.Id && !(M.InSplit(s) && M.InSplit(o))).ToList();
+        if (others.Count > 0)
+        {
+            var sub = new MenuFlyoutSubItem { Text = "Split dengan…", Icon = new FontIcon { Glyph = G.Grid } };
+            foreach (var o in others)
+            {
+                var it = new MenuFlyoutItem { Text = o.Title };
+                it.Click += (_, _) => M.SplitWith(s, o);
+                sub.Items.Add(it);
+            }
+            menu.Items.Add(sub);
+        }
+        if (M.InSplit(s))
+        {
+            Item(M.SplitSideBySide ? "Susun atas-bawah" : "Susun berdampingan", M.ToggleSplitOrientation);
+            Item("Keluarkan dari split", () => M.Unsplit(s));
+            Item("Tutup semua split", M.ClearSplit);
+        }
         Item("Duplikat tab", () => { if (s.Local is { } l) M.OpenLocalTerminal(l); else M.Connect([s.Host.Id]); });
         if (!s.IsLocal) Item("Buka SFTP", () => _ = M.OpenSftp(s.Host));
         menu.Items.Add(new MenuFlyoutSeparator());
@@ -387,22 +407,70 @@ internal sealed class ShellPage : Grid
         // Tambahkan view baru, buang view sesi yang sudah ditutup
         foreach (var s in M.Sessions)
             if (!_terminals.Children.Contains(s.View)) _terminals.Children.Add(s.View);
-        foreach (var v in _terminals.Children.OfType<FrameworkElement>().ToList())
+        foreach (var v in _terminals.Children.OfType<WebView2>().ToList())
             if (!M.Sessions.Any(s => s.View == v)) _terminals.Children.Remove(v);
-        foreach (var s in M.Sessions)
-        {
-            var active = s.Id == M.ActiveSessionId;
-            s.View.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
-            if (active) s.Focus();
-        }
+        LayoutTerminals();
+        M.ActiveSession?.Focus();
         _terminals.Visibility = M.ActiveSessionId == null ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private readonly List<Border> _paneFrames = [];
+
+    /// <summary>Satu terminal penuh, atau 2–4 panel (split) dengan bingkai aksen pada panel aktif.</summary>
+    private void LayoutTerminals()
+    {
+        var panes = M.VisiblePanes;
+        foreach (var f in _paneFrames) _terminals.Children.Remove(f);
+        _paneFrames.Clear();
+        _terminals.RowDefinitions.Clear();
+        _terminals.ColumnDefinitions.Clear();
+        _terminals.RowSpacing = _terminals.ColumnSpacing = 0;
+
+        if (panes.Count < 2)
+        {
+            foreach (var s in M.Sessions)
+            {
+                s.View.Visibility = s.Id == M.ActiveSessionId ? Visibility.Visible : Visibility.Collapsed;
+                s.View.Margin = new Thickness(0);
+                SetRow(s.View, 0); SetColumn(s.View, 0);
+            }
+            return;
+        }
+
+        // 2 panel: berdampingan atau atas-bawah; 3–4 panel: grid 2×2
+        int cols = panes.Count == 2 ? (M.SplitSideBySide ? 2 : 1) : 2;
+        int rows = panes.Count == 2 ? (M.SplitSideBySide ? 1 : 2) : 2;
+        for (int c = 0; c < cols; c++) _terminals.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        for (int r = 0; r < rows; r++) _terminals.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        _terminals.RowSpacing = _terminals.ColumnSpacing = 2;
+
+        foreach (var s in M.Sessions) if (!panes.Contains(s)) s.View.Visibility = Visibility.Collapsed;
+        for (int i = 0; i < panes.Count; i++)
+        {
+            var s = panes[i];
+            int row = i / cols, col = i % cols;
+            s.View.Visibility = Visibility.Visible;
+            s.View.Margin = new Thickness(2);
+            SetRow(s.View, row); SetColumn(s.View, col);
+            // 3 panel: panel ketiga melebar di baris bawah
+            SetColumnSpan(s.View, panes.Count == 3 && i == 2 ? 2 : 1);
+            var active = s.Id == M.ActiveSessionId;
+            var frame = new Border
+            {
+                BorderThickness = new Thickness(active ? 2 : 1), CornerRadius = new CornerRadius(4), IsHitTestVisible = false,
+                BorderBrush = active ? Theme.AccentBrush : Theme.Ink(0.12),
+            };
+            SetRow(frame, row); SetColumn(frame, col); SetColumnSpan(frame, GetColumnSpan(s.View));
+            _paneFrames.Add(frame);
+            _terminals.Children.Add(frame);
+        }
     }
 
     private void RenderContent()
     {
         var home = M.ActiveSessionId == null;
         _terminals.Visibility = home ? Visibility.Collapsed : Visibility.Visible;
-        foreach (var s in M.Sessions) s.View.Visibility = s.Id == M.ActiveSessionId ? Visibility.Visible : Visibility.Collapsed;
+        LayoutTerminals();
         _content.Visibility = home ? Visibility.Visible : Visibility.Collapsed;
         if (!home) { _shownHome = false; return; }
         if (_shownSection == M.Section && _shownHome && _content.Children.Count > 0) return;

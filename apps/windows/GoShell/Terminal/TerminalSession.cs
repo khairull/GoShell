@@ -130,6 +130,9 @@ internal sealed class TerminalSession
             case "key":
                 _model.HandleTerminalShortcut(m.GetProperty("k").GetString() ?? "");
                 break;
+            case "focused":
+                _model.PaneFocused(this);
+                break;
         }
     }
 

@@ -212,6 +212,8 @@
   }
 
   term.onData((d) => { post({ t: 'in', d }); consume(d); });
+  // Fokus panel (split pane): beri tahu app agar panel ini menjadi sesi aktif
+  if (term.textarea) term.textarea.addEventListener('focus', () => post({ t: 'focused' }));
   term.onTitleChange((s) => post({ t: 'title', s }));
   term.onScroll(() => { if (ac.items.length) render(); });
 

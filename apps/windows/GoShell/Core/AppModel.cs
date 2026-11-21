@@ -849,11 +849,68 @@ internal sealed class AppModel
         var idx = Sessions.IndexOf(s);
         if (idx < 0) return;
         Sessions.RemoveAt(idx);
+        RemoveFromSplit(s.Id);
         if (ActiveSessionId == s.Id) ActiveSessionId = Sessions.Count == 0 ? null : Sessions[Math.Max(0, idx - 1)].Id;
         Raise("sessions");
     }
 
     public void Activate(TerminalSession s) { ActiveSessionId = s.Id; Raise("sessions"); s.Focus(); }
+
+    // MARK: Split pane
+
+    /// <summary>Sesi yang ditampilkan bersama (maks. 4). Tampil sebagai split bila sesi aktif termasuk di dalamnya.</summary>
+    public List<Guid> SplitIds { get; } = [];
+    /// <summary>true = berdampingan (kiri-kanan), false = atas-bawah. Berlaku untuk 2 panel; 3–4 panel = grid 2×2.</summary>
+    public bool SplitSideBySide { get; private set; } = true;
+    public const int MaxPanes = 4;
+
+    public bool InSplit(TerminalSession s) => SplitIds.Contains(s.Id);
+
+    /// <summary>Sesi yang sedang tampil sebagai panel (urut sesuai tab), atau kosong bila tidak sedang split.</summary>
+    public List<TerminalSession> VisiblePanes =>
+        ActiveSessionId is { } aid && SplitIds.Contains(aid) && SplitIds.Count >= 2
+            ? Sessions.Where(s => SplitIds.Contains(s.Id)).ToList()
+            : [];
+
+    /// <summary>Tampilkan <paramref name="other"/> di samping <paramref name="s"/>.</summary>
+    public void SplitWith(TerminalSession s, TerminalSession other)
+    {
+        if (s.Id == other.Id) return;
+        // Mulai grup baru bila s belum ada di grup yang sedang ada
+        if (!SplitIds.Contains(s.Id)) { SplitIds.Clear(); SplitIds.Add(s.Id); }
+        if (!SplitIds.Contains(other.Id))
+        {
+            if (SplitIds.Count >= MaxPanes) { Flash($"Maksimal {MaxPanes} panel"); return; }
+            SplitIds.Add(other.Id);
+        }
+        ActiveSessionId = s.Id;
+        Raise("sessions");
+        s.Focus();
+    }
+
+    public void RemoveFromSplit(Guid id)
+    {
+        if (!SplitIds.Remove(id)) return;
+        if (SplitIds.Count < 2) SplitIds.Clear();
+    }
+
+    public void Unsplit(TerminalSession s)
+    {
+        RemoveFromSplit(s.Id);
+        Raise("sessions");
+    }
+
+    public void ClearSplit() { SplitIds.Clear(); Raise("sessions"); }
+
+    public void ToggleSplitOrientation() { SplitSideBySide = !SplitSideBySide; Raise("sessions"); }
+
+    /// <summary>Dipanggil saat pengguna mengklik/mengetik di sebuah panel: jadikan panel aktif tanpa keluar dari split.</summary>
+    public void PaneFocused(TerminalSession s)
+    {
+        if (ActiveSessionId == s.Id || !InSplit(s)) return;
+        ActiveSessionId = s.Id;
+        Raise("pane");
+    }
 
     public TerminalSession? ActiveSession => Sessions.FirstOrDefault(s => s.Id == ActiveSessionId);
 
