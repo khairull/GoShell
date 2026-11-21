@@ -128,6 +128,7 @@ internal sealed class AppModel
         _dq = DispatcherQueue.GetForCurrentThread();
         Phase = GoshellCoreMethods.VaultExists(Config.VaultPath) ? Phase.Locked : Phase.Welcome;
         Sftp = new SftpModel(this);
+        Sftp.Finished += OnTransferFinished;
         Tunnels.Changed += () => Raise("tunnels");
         IsDark = ComputeDark();
         _ui.ColorValuesChanged += (_, _) => _dq.TryEnqueue(() =>
@@ -768,9 +769,51 @@ internal sealed class AppModel
     /// <summary>Folder kerja terminal berubah (OSC 7): SFTP ke host yang sama ikut pindah folder.</summary>
     public void TerminalCwdChanged(TerminalSession s)
     {
+        Raise("pane"); // label menu tab ("Buka SFTP di <folder>") ikut diperbarui
         if (s.Cwd is not { } cwd || s.Id != ActiveSessionId) return;
         if (Sftp.Host?.Id == s.Host.Id && Sftp.State == SftpModel.Status.Connected && Sftp.RemotePath != cwd)
             _ = Sftp.OpenRemote(cwd);
+    }
+
+    // MARK: Transfer dari terminal (pengganti rz/sz)
+
+    /// <summary>
+    /// Pastikan SFTP tersambung ke host sesi ini (tanpa pindah halaman) dan kembalikan folder kerja terminal,
+    /// atau folder home bila folder kerja belum diketahui. Null bila tidak bisa (sesi lokal/Telnet/serial, gagal connect).
+    /// </summary>
+    public async Task<string?> SftpFolderFor(TerminalSession s)
+    {
+        if (s.IsLocal) { Flash("Upload/download hanya untuk sesi SSH"); return null; }
+        if (Sftp.Host?.Id != s.Host.Id || Sftp.State != SftpModel.Status.Connected)
+        {
+            Flash($"Menyambungkan SFTP ke {s.Title}…");
+            await Sftp.Connect(s.Host, KeyById(s.Host.KeyId));
+        }
+        if (Sftp.State != SftpModel.Status.Connected) { Flash(Sftp.FailMessage ?? "SFTP gagal tersambung"); return null; }
+        if (s.Cwd is { } cwd) return cwd;
+        Flash("Folder kerja terminal belum diketahui — memakai folder home (aktifkan \"Lacak folder terminal\" di Akun → Terminal)");
+        return Sftp.HomePath;
+    }
+
+    /// <summary>Unggah file/folder lokal ke folder kerja terminal.</summary>
+    public async Task UploadToTerminal(TerminalSession s, IReadOnlyList<string> paths)
+    {
+        if (paths.Count == 0) return;
+        var dir = await SftpFolderFor(s);
+        if (dir == null) return;
+        Sftp.Upload(paths, dir);
+        Flash($"Mengunggah {paths.Count} item ke {dir}…");
+    }
+
+    private void OnTransferFinished(Transfer t)
+    {
+        var what = t.Direction == Transfer.Kind.Upload ? "Upload" : "Download";
+        Flash(t.Status switch
+        {
+            Transfer.State.Done => $"{what} selesai: {t.Name}",
+            Transfer.State.Cancelled => $"{what} dibatalkan: {t.Name}",
+            _ => $"{what} gagal: {t.Name} — {t.Error}",
+        });
     }
 
     /// <summary>Buka SFTP ke host sesi ini, langsung di folder kerja terminal bila diketahui.</summary>

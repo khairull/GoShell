@@ -377,7 +377,12 @@ internal sealed class ShellPage : Grid
             Item("Tutup semua split", M.ClearSplit);
         }
         Item("Duplikat tab", () => { if (s.Local is { } l) M.OpenLocalTerminal(l); else M.Connect([s.Host.Id]); });
-        if (!s.IsLocal) Item(s.Cwd != null ? $"Buka SFTP di {s.Cwd}" : "Buka SFTP", () => _ = M.OpenSftpHere(s));
+        if (!s.IsLocal)
+        {
+            Item(s.Cwd != null ? $"Buka SFTP di {s.Cwd}" : "Buka SFTP", () => _ = M.OpenSftpHere(s));
+            Item("Upload file ke folder terminal…", () => _ = TerminalTransfer.Upload(s));
+            Item("Download dari folder terminal…", () => _ = TerminalTransfer.Download(s));
+        }
         menu.Items.Add(new MenuFlyoutSeparator());
         Item("Tutup", () => M.Close(s));
         chip.ContextFlyout = menu;

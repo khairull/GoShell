@@ -212,6 +212,15 @@
   }
 
   term.onData((d) => { post({ t: 'in', d }); consume(d); });
+  // Seret-lepas file dari Explorer: host (C#) mendapat path aslinya lewat postMessageWithAdditionalObjects
+  const stopDrag = (e) => { e.preventDefault(); if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy'; };
+  document.addEventListener('dragover', stopDrag);
+  document.addEventListener('drop', (e) => {
+    e.preventDefault();
+    const files = e.dataTransfer && e.dataTransfer.files;
+    if (files && files.length && host.postMessageWithAdditionalObjects) host.postMessageWithAdditionalObjects({ t: 'drop' }, files);
+  });
+
   // OSC 7 (file://host/folder): folder kerja shell, dipakai SFTP "ikut terminal"
   term.parser.registerOscHandler(7, (data) => {
     try {

@@ -148,6 +148,14 @@ internal sealed class TerminalSession
             case "focused":
                 _model.PaneFocused(this);
                 break;
+            case "drop":
+                // File yang diseret ke terminal: SSH → upload ke folder kerja; lokal → tempel path-nya
+                var dropped = (args.AdditionalObjects ?? (System.Collections.Generic.IReadOnlyList<object>)[])
+                    .OfType<CoreWebView2File>().Select(f => f.Path).Where(p => !string.IsNullOrEmpty(p)).ToList();
+                if (dropped.Count == 0) break;
+                if (IsLocal) Post(new { t = "paste", d = string.Join(" ", dropped.Select(p => p.Contains(' ') ? $"\"{p}\"" : p)) });
+                else _ = _model.UploadToTerminal(this, dropped);
+                break;
             case "cwd":
                 var path = m.GetProperty("path").GetString();
                 if (!string.IsNullOrEmpty(path) && path != Cwd) { Cwd = path; _model.TerminalCwdChanged(this); }
@@ -218,6 +226,14 @@ internal sealed class TerminalSession
         var folder = new MenuFlyoutItem { Text = "Buka folder log" };
         folder.Click += (_, _) => { System.IO.Directory.CreateDirectory(SessionRecorder.Dir); Ui.Open(SessionRecorder.Dir); };
         f.Items.Add(new MenuFlyoutSeparator()); f.Items.Add(rec); f.Items.Add(folder);
+        if (!IsLocal)
+        {
+            var up = new MenuFlyoutItem { Text = "Upload file ke folder ini…", Icon = new FontIcon { Glyph = G.Upload } };
+            up.Click += (_, _) => _ = Views.TerminalTransfer.Upload(this);
+            var down = new MenuFlyoutItem { Text = "Download dari folder ini…", Icon = new FontIcon { Glyph = G.Download } };
+            down.Click += (_, _) => _ = Views.TerminalTransfer.Download(this);
+            f.Items.Add(new MenuFlyoutSeparator()); f.Items.Add(up); f.Items.Add(down);
+        }
         if (State == Status.Disconnected)
         {
             var re = new MenuFlyoutItem { Text = "Sambung ulang", Icon = new FontIcon { Glyph = G.Refresh } };

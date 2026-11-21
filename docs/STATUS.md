@@ -78,7 +78,8 @@ Diperbarui: 2026-11-21. Legenda: ✅ selesai & teruji · 🟡 terkompilasi, **be
 | Telnet (menu + → Telnet…; ECHO/SGA/NAWS/TTYPE; peringatan tanpa enkripsi; audit) | ✅ diuji terhadap `scripts/test-telnet.py`: negosiasi benar (NAWS 126x42, TTYPE XTERM-256COLOR), input/output OK |
 | Serial/COM (menu + → Serial (COM)…; baud, 8N1/7E1/…, flow control) | ✅ dialog tanpa port diuji; 🟡 koneksi serial sungguhan belum diuji (PC ini tidak punya port COM) |
 | Telnet/serial sebagai host tersimpan | ⬜ belum (dibuka langsung dari menu) |
-| Zmodem | ⬜ tahap 8 |
+| Pengganti Zmodem: upload/download lewat SFTP ke folder kerja terminal (menu terminal & tab, seret-lepas file ke terminal) | ✅ upload via menu diuji (masuk ke folder kerja `/jebakan`); download via dialog diuji (file biasa terunduh, nama berbahaya ditolak); 🟡 seret-lepas file dari Explorer belum diuji (alat uji tidak bisa menyeret dari Explorer) |
+| Zmodem (rz/sz) sungguhan | ❌ tidak didukung: ConPTY Windows tidak meneruskan data biner Zmodem; butuh backend SSH native (keputusan: diganti upload/download SFTP) |
 
 ## Langkah berikutnya
 

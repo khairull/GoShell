@@ -63,6 +63,10 @@ internal sealed class SftpModel
     public Status State { get; private set; } = Status.Idle;
     public string? FailMessage { get; private set; }
     public string RemotePath { get; private set; } = "";
+    /// <summary>Folder home di server (diisi saat connect).</summary>
+    public string HomePath { get; private set; } = "/";
+    /// <summary>Transfer selesai / gagal / dibatalkan (untuk notifikasi dari luar halaman SFTP).</summary>
+    public event Action<Transfer>? Finished;
     public List<FileItem> RemoteItems { get; private set; } = [];
     public bool RemoteLoading { get; private set; }
     public string LocalPath { get; private set; } = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
@@ -97,6 +101,7 @@ internal sealed class SftpModel
             var c = await HostKeys.Connect("SFTP", () => SftpClient.Connect(target));
             _client = c;
             var home = await c.Home();
+            HomePath = home;
             State = Status.Connected;
             Raise();
             await OpenRemote(home);
@@ -307,6 +312,7 @@ internal sealed class SftpModel
             catch (Exception e) { t.Status = Transfer.State.Failed; t.Error = Errors.Text(e); }
             _bridges.Remove(t.Id);
             RaiseTransfers();
+            Finished?.Invoke(t);
             await onDone();
         }
     }
