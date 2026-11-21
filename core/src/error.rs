@@ -24,6 +24,12 @@ pub enum CoreError {
     HostKeyChanged { host: String, port: u16, fingerprint: String },
     /// Host belum ada di known_hosts. App menampilkan fingerprint, dan bila pengguna setuju
     /// memanggil `known_hosts_trust(host, port, pubkey)` lalu mengulang koneksi.
+    /// Vault berisi dua kunci berbeda untuk host:port yang sama (dipercaya di perangkat berbeda).
+    #[error("Kunci server {host}:{port} bertentangan antarperangkat ({fingerprints}). Koneksi ditolak — verifikasi lewat jalur lain, lalu hapus kunci yang salah di Known Hosts.")]
+    HostKeyConflict { host: String, port: u16, fingerprints: String },
+    /// Vault dibuat/diubah oleh versi GoShell yang lebih baru.
+    #[error("Vault ini memakai format lebih baru (skema {found}, didukung {supported}). Perbarui GoShell agar data tidak hilang.")]
+    VaultTooNew { found: u32, supported: u32 },
     #[error("Server {host}:{port} belum dikenal. Fingerprint {algorithm}: {fingerprint}")]
     UnknownHostKey { host: String, port: u16, algorithm: String, fingerprint: String, pubkey: String },
     #[error("Server meminta verifikasi tambahan yang tidak bisa dijawab otomatis: {prompt}")]
@@ -34,6 +40,14 @@ pub enum CoreError {
     UnsafePath { name: String, reason: String },
     #[error("Database: {msg}")]
     Db { msg: String },
+    /// Sync: login ke penyedia tidak berlaku lagi (401) — app meminta login ulang lalu membuang kredensial lama.
+    #[error("Sesi sync {provider} berakhir. Masuk lagi untuk melanjutkan sync.")]
+    CloudAuth { provider: String },
+    #[error("Sync: {msg}")]
+    Cloud { msg: String },
+    /// Salinan di cloud berubah dari perangkat lain di tengah sync (sync diulang otomatis sekali).
+    #[error("Salinan vault di cloud baru saja berubah dari perangkat lain — sync akan diulang")]
+    SyncConflict,
     #[error("Transfer dibatalkan")]
     Cancelled,
     #[error("Gagal membaca/menulis file: {msg}")]

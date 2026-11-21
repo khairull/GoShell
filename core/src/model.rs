@@ -232,6 +232,40 @@ pub struct VaultData {
     /// Ada di dalam vault sehingga tetap sama walau master password diganti.
     #[serde(default)]
     pub audit_key: Option<String>,
+    /// Kunci host tepercaya, ikut tersinkron antarperangkat (docs/RANCANGAN-ANDROID.md §4.3).
+    #[serde(default)]
+    pub known_hosts: Vec<KnownHost>,
+    /// Tingkat skema data. Versi app yang mengenal skema lebih rendah menolak membuka/menggabungkan
+    /// vault ini agar tidak membuang data yang tidak dikenalnya. 0/kosong = skema 0.1.
+    #[serde(default)]
+    pub schema: u32,
+}
+
+/// Skema data yang dipahami core ini. Naikkan saat menambah data yang tidak boleh hilang
+/// bila vault disimpan ulang oleh versi lama (2 = `known_hosts` di vault).
+pub const VAULT_SCHEMA: u32 = 2;
+
+/// Satu kunci host tepercaya (setara satu baris known_hosts OpenSSH).
+///
+/// `id` diturunkan dari host, port, dan kunci, sehingga perangkat yang mempercayai kunci yang sama
+/// menghasilkan record yang sama (tergabung saat sync). Dua kunci berbeda untuk host:port yang sama
+/// = konflik, dan koneksi ditolak sampai pengguna menghapus salah satunya.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+pub struct KnownHost {
+    pub id: String,
+    pub host: String,
+    pub port: u16,
+    /// `<algoritma> <base64>`
+    pub key_line: String,
+    pub algorithm: String,
+    /// `SHA256:...`
+    pub fingerprint: String,
+    /// Epoch ms saat pertama kali dipercaya.
+    pub added_at: i64,
+    /// Perangkat yang mempercayai kunci ini.
+    pub device: String,
+    pub updated_at: i64,
+    pub deleted: bool,
 }
 
 pub fn now_ms() -> i64 {
@@ -268,4 +302,4 @@ macro_rules! impl_record {
         }
     )*};
 }
-impl_record!(Host, SshKey, Snippet, PortForward, SessionLog, DbConnection);
+impl_record!(Host, SshKey, Snippet, PortForward, SessionLog, DbConnection, KnownHost);
