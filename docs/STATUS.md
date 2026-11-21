@@ -30,7 +30,7 @@ Diperbarui: 2026-11-21. Legenda: ✅ selesai & teruji · 🟡 terkompilasi, **be
 | Hapus macOS, website, promo, donasi, data kontak pembuat asli | ✅ | |
 | Logo/ikon sementara | ✅ | `Assets/logo.png`, `goshell.ico` (bisa diganti) |
 | OAuth Client ID diisi saat build | 🟡 | `-p:GoogleClientID=` / secret CI `GOSHELL_GOOGLE_CLIENT_ID` |
-| Sync Nextcloud (Login Flow v2, WebDAV, If-Match, cabut app password) | ✅ | Diuji terhadap server tiruan: login, unggah vault terenkripsi (`GOSH`), pulihkan di perangkat baru, putuskan + cabut. 🟡 Belum diuji ke gocloud.gorontaloprov.go.id (butuh login Anda) |
+| Sync Nextcloud (Login Flow v2, WebDAV, If-Match, cabut app password) | ✅ | Diuji terhadap server tiruan: login, unggah vault terenkripsi (`GOSH`), pulihkan di perangkat baru, putuskan + cabut. ✅ Diuji langsung ke gocloud.gorontaloprov.go.id (Nextcloud 34.0.5, 2026-11-21): login, buat vault, unggah, pulihkan di perangkat kedua (host muncul) |
 
 ## Perbaikan keamanan (RANCANGAN §7)
 
