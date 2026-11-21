@@ -102,7 +102,11 @@ internal sealed class TerminalSession
                 Start();
                 break;
             case "in":
-                _pty?.Write(m.GetProperty("d").GetString() ?? "");
+                var input = m.GetProperty("d").GetString() ?? "";
+                _pty?.Write(input);
+                // Broadcast (multi-exec): ketikan di terminal aktif ikut dikirim ke target
+                if (_model.Broadcast && _model.ActiveSessionId == Id)
+                    foreach (var target in _model.BroadcastTargets(this)) target.WriteInput(input);
                 break;
             case "resize":
                 _cols = m.GetProperty("cols").GetInt32();
@@ -207,6 +211,9 @@ internal sealed class TerminalSession
         }
         f.ShowAt(View, new FlyoutShowOptions { Position = new Windows.Foundation.Point(x, y) });
     }
+
+    /// <summary>Kirim input langsung ke proses (dipakai broadcast); tidak melewati xterm.js terminal ini.</summary>
+    public void WriteInput(string data) => _pty?.Write(data);
 
     // MARK: Rekam sesi
 

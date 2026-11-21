@@ -72,7 +72,8 @@ Diperbarui: 2026-11-21. Legenda: ✅ selesai & teruji · 🟡 terkompilasi, **be
 | Mode gaya Windows Terminal (toggle Akun → Terminal) | 🟡 terkompilasi |
 | Rekam sesi ke file (per sesi lewat menu tab/terminal, atau semua sesi otomatis; teks bersih atau mentah; penanda merah di tab; tercatat di audit) | ✅ rekam otomatis diuji (teks bersih benar); 🟡 rekam manual via menu & mode mentah belum diklik |
 | Split pane (2–4 panel; berdampingan/atas-bawah; panel aktif lewat klik; menu tab) | ✅ 2 panel diuji (split, pindah fokus, ubah susunan); 🟡 grid 3–4 panel belum diuji |
-| Multi-exec, SFTP ikut folder, X11, Telnet/serial, Zmodem | ⬜ tahap 4–8 |
+| Broadcast / multi-exec (panel split atau semua sesi tersambung; konfirmasi + penanda oranye; audit) | ✅ diuji: ketikan masuk ke kedua panel saat aktif, hanya panel aktif saat mati |
+| SFTP ikut folder, X11, Telnet/serial, Zmodem | ⬜ tahap 5–8 |
 
 ## Langkah berikutnya
 

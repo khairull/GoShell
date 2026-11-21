@@ -850,6 +850,7 @@ internal sealed class AppModel
         if (idx < 0) return;
         Sessions.RemoveAt(idx);
         RemoveFromSplit(s.Id);
+        if (Broadcast && Sessions.Count(x => x.State == TerminalSession.Status.Connected) < 2) Broadcast = false;
         if (ActiveSessionId == s.Id) ActiveSessionId = Sessions.Count == 0 ? null : Sessions[Math.Max(0, idx - 1)].Id;
         Raise("sessions");
     }
@@ -903,6 +904,40 @@ internal sealed class AppModel
     public void ClearSplit() { SplitIds.Clear(); Raise("sessions"); }
 
     public void ToggleSplitOrientation() { SplitSideBySide = !SplitSideBySide; Raise("sessions"); }
+
+    // MARK: Broadcast (multi-exec)
+
+    /// <summary>Ketikan di terminal aktif ikut dikirim ke <see cref="BroadcastTargets"/>.</summary>
+    public bool Broadcast { get; private set; }
+
+    /// <summary>Target broadcast: panel lain dalam split bila sedang split, selain itu semua sesi lain yang tersambung.</summary>
+    public List<TerminalSession> BroadcastTargets(TerminalSession from)
+    {
+        var panes = VisiblePanes;
+        var pool = panes.Count >= 2 ? panes : Sessions.Where(s => s.State == TerminalSession.Status.Connected).ToList();
+        return pool.Where(s => s.Id != from.Id).ToList();
+    }
+
+    public async Task ToggleBroadcast()
+    {
+        if (Broadcast)
+        {
+            Broadcast = false;
+            Audit("terminal.broadcast", "", "mati");
+            Raise("sessions");
+            return;
+        }
+        if (ActiveSession is not { } from) return;
+        var targets = BroadcastTargets(from);
+        if (targets.Count == 0) { Flash("Tidak ada terminal lain yang tersambung untuk broadcast"); return; }
+        var names = string.Join(", ", targets.Select(t => t.Title));
+        if (!await Ui.Confirm("Aktifkan broadcast?",
+                $"Semua yang kamu ketik di terminal aktif juga dikirim ke {targets.Count} terminal lain:\n{names}\n\nPerintah yang salah akan langsung berlaku di semua server tersebut.",
+                "Aktifkan", false)) return;
+        Broadcast = true;
+        Audit("terminal.broadcast", from.Title, $"aktif → {names}");
+        Raise("sessions");
+    }
 
     /// <summary>Dipanggil saat pengguna mengklik/mengetik di sebuah panel: jadikan panel aktif tanpa keluar dari split.</summary>
     public void PaneFocused(TerminalSession s)

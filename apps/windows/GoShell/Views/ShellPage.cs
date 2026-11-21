@@ -266,6 +266,14 @@ internal sealed class ShellPage : Grid
         }
         if (M.ActiveSessionId != null)
         {
+            // Broadcast / multi-exec: oranye saat aktif
+            var bc = Ui.Plain(Ui.Row(6, Ui.Icon("", 12, M.Broadcast ? Theme.Brush(Theme.Orange) : Theme.Text2),
+                    Ui.Text(M.Broadcast ? "Broadcast AKTIF" : "Broadcast", 12, M.Broadcast ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal,
+                        M.Broadcast ? Theme.Brush(Theme.Orange) : Theme.Text2)),
+                () => _ = M.ToggleBroadcast(), new Thickness(10, 5, 10, 5));
+            if (M.Broadcast) bc.Background = Theme.Brush(Theme.Orange, 0.16);
+            ToolTipService.SetToolTip(bc, M.Broadcast ? "Matikan broadcast" : "Kirim ketikan ke semua panel split / semua terminal yang tersambung");
+            right.Children.Add(bc);
             right.Children.Add(AutocompleteMenu());
             if (M.Snippets.Length > 0)
             {
@@ -327,6 +335,8 @@ internal sealed class ShellPage : Grid
         };
         if (s.State == TerminalSession.Status.Connecting && !s.IsLocal) Ui.Pulse(dot);
         UIElement mark = s.IsLocal ? Ui.Icon(G.Terminal, 11, active ? Theme.Text : Theme.Text2) : dot;
+        if (M.Broadcast && M.ActiveSession is { } src && (s.Id == src.Id || M.BroadcastTargets(src).Contains(s)))
+            mark = Ui.Row(4, mark, Ui.Icon("", 10, Theme.Brush(Theme.Orange)));
         // Penanda rekam sesi (merah) agar selalu terlihat bahwa output sedang disimpan ke file
         if (s.Recording) mark = Ui.Row(4, mark, new Border { Width = 7, Height = 7, CornerRadius = new CornerRadius(4), Background = Theme.Brush("#E5484D") }.With(b => ToolTipService.SetToolTip(b, $"Merekam ke {s.RecordingPath}")));
         var title = Ui.Text(s.Title, 12, FontWeights.Medium, active ? Theme.Text : Theme.Text2).With(t => t.MaxWidth = 150);
@@ -457,8 +467,8 @@ internal sealed class ShellPage : Grid
             var active = s.Id == M.ActiveSessionId;
             var frame = new Border
             {
-                BorderThickness = new Thickness(active ? 2 : 1), CornerRadius = new CornerRadius(4), IsHitTestVisible = false,
-                BorderBrush = active ? Theme.AccentBrush : Theme.Ink(0.12),
+                BorderThickness = new Thickness(active || M.Broadcast ? 2 : 1), CornerRadius = new CornerRadius(4), IsHitTestVisible = false,
+                BorderBrush = M.Broadcast && !active ? Theme.Brush(Theme.Orange) : active ? Theme.AccentBrush : Theme.Ink(0.12),
             };
             SetRow(frame, row); SetColumn(frame, col); SetColumnSpan(frame, GetColumnSpan(s.View));
             _paneFrames.Add(frame);
