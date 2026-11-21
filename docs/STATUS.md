@@ -63,9 +63,9 @@ Diperbarui: 2026-11-21. Legenda: ✅ selesai & teruji · 🟡 terkompilasi, **be
 | Menu kiri ciut/lebar (Ctrl+Shift+B, diingat) | ✅ | Diuji di app |
 | Status online host: ping ICMP dan/atau TCP ke port SSH (Pengaturan → Hosts, bawaan mati) | ✅ | Diuji: host uji online (hijau), host demo tak terjangkau (merah); host lewat jump/proxy ditandai "tidak dicek langsung" |
 | Info sesi aktif di kartu host + pilihan buka sesi aktif / sesi baru | ✅ | Diuji di app |
-| Deteksi OS saat connect → tag otomatis ("Ubuntu 24.04") + kelompokkan per OS | 🟡 | Kode & parsing tag selesai; belum diuji ke server Linux sungguhan (server uji tidak menjalankan perintah) |
+| Deteksi OS saat connect → tag otomatis ("Ubuntu 24.04") + kelompokkan per OS | ✅ | Diuji ke server Ubuntu 24.04 sungguhan: OS terdeteksi, tag & ikon "Ub", grup OS |
 | Ikon host: default / otomatis sesuai OS / ikon tertentu / gambar — global + per host | ✅ | Validasi ikon di core (unit test); tampilan diuji |
-| SSH key: pasang ke server (`install_public_key`, seperti ssh-copy-id) + host langsung memakai key | 🟡 | Anti-injeksi komentar key (unit test); belum diuji ke server Linux sungguhan |
+| SSH key: pasang ke server (`install_public_key`, seperti ssh-copy-id) + host langsung memakai key | ✅ | Diuji ke server Ubuntu sungguhan: key terpasang, login dengan `-i` key sesi terenkripsi tanpa password; anti-injeksi komentar (unit test) |
 | Onboarding: GoCloud sebagai pilihan utama; Windows Hello otomatis aktif setelah vault dibuat/dipulihkan (bila tersedia) | ✅ | — |
 | Sync GoCloud + Google bersamaan (gabung semua, unggah ke yang tertinggal) | 🟡 | Jalur GoCloud diuji sebelumnya; Google menunggu OAuth Client ID |
 | Kartu Database: teks panjang diberi "…" + tooltip, tinggi kartu cukup | ✅ | Diuji di app |

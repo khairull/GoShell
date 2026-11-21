@@ -98,10 +98,29 @@ internal sealed class HostEditor : Grid
             Group = string.IsNullOrWhiteSpace(_h.Group) ? null : _h.Group!.Trim(),
             Env = _h.Env.Where(e => !string.IsNullOrWhiteSpace(e.Name)).ToArray(),
         };
-        if (M.Save(h) is not { } saved) return;
+        if (M.Save(MergeWithLatest(h)) is not { } saved) return;
         M.Edit(null);
         M.Flash(IsNew ? $"Host “{saved.Title()}” ditambahkan" : "Perubahan disimpan");
         if (connect) M.Connect([saved.Id]);
+    }
+
+    /// <summary>
+    /// Gabung tiga arah: hanya field yang benar-benar diubah di editor yang ditulis; field lain mengikuti versi
+    /// terbaru di vault. Mencegah editor yang lama terbuka menimpa perubahan dari tempat lain — mis. host beralih ke
+    /// SSH key lewat "Pasang ke server", tag/ikon OS hasil deteksi otomatis, atau hasil sync dari perangkat lain.
+    /// </summary>
+    private Host MergeWithLatest(Host edited)
+    {
+        if (IsNew || M.HostById(_original.Id) is not { } latest) return edited;
+        var result = latest with { };
+        foreach (var p in typeof(Host).GetProperties())
+        {
+            if (p.Name is nameof(Host.Id) or nameof(Host.UpdatedAt) or nameof(Host.Deleted) || p.SetMethod == null) continue;
+            var before = System.Text.Json.JsonSerializer.Serialize(p.GetValue(_original));
+            var mine = p.GetValue(edited);
+            if (before != System.Text.Json.JsonSerializer.Serialize(mine)) p.SetValue(result, mine);
+        }
+        return result;
     }
 
     // MARK: Kartu

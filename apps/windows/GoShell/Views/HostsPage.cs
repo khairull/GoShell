@@ -58,7 +58,7 @@ internal sealed class HostsPage : PageBase
         var layout = Ui.Segmented(["Grid", "List"], IsGrid ? 0 : 1, i => { Settings.Set(Settings.HostLayout, i == 0 ? "grid" : "list"); Render(); RerenderHeader(); });
         layout.Width = 130;
         layout.Name = "layoutSwitch";
-        var grouping = Ui.Segmented(["Grup", "OS"], GroupByOs ? 1 : 0, i => { Settings.Set(Settings.HostGrouping, i == 1 ? "os" : "group"); Render(); });
+        var grouping = Ui.Segmented(["Grup", "OS"], GroupByOs ? 1 : 0, i => { Settings.Set(Settings.HostGrouping, i == 1 ? "os" : "group"); RerenderHeader(); });
         grouping.Width = 110;
         ToolTipService.SetToolTip(grouping, "Kelompokkan menurut grup host atau OS server (terdeteksi otomatis saat connect)");
         var eye = Ui.IconBtn(M.HideAddresses ? G.EyeOff : G.Eye, M.HideAddresses ? "Tampilkan alamat host" : "Sembunyikan alamat host", () => { M.HideAddresses = !M.HideAddresses; RerenderHeader(); });

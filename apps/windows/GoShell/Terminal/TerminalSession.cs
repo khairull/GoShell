@@ -19,7 +19,7 @@ internal sealed class TerminalSession
     public enum Status { Connecting, Connected, Disconnected }
 
     public Guid Id { get; } = Guid.NewGuid();
-    public Host Host { get; }
+    public Host Host { get; private set; }
     /// <summary>Shell lokal (PowerShell/CMD/WSL), null = sesi SSH.</summary>
     public LocalShell? Local { get; }
     public bool IsLocal => Local != null;
@@ -30,8 +30,8 @@ internal sealed class TerminalSession
     public WebView2 View { get; }
     public event Action? Changed;
 
-    private readonly SshKey? _key;
-    private readonly Host? _jump;
+    private SshKey? _key;
+    private Host? _jump;
     private readonly string? _run;
     private readonly AppModel _model;
     private readonly DispatcherQueue _dq;
@@ -338,6 +338,14 @@ internal sealed class TerminalSession
             Write("\r\n\x1b[33mOpenSSH Client belum terpasang di Windows ini.\x1b[0m\r\nPasang lewat Settings → System → Optional features → OpenSSH Client.\r\n");
             State = Status.Disconnected; Changed?.Invoke();
             return;
+        }
+        // Selalu pakai data host terbaru (mis. setelah host beralih ke SSH key atau password diganti) — penting
+        // untuk "Hubungkan ulang" di tab yang dibuat sebelum perubahan itu
+        if (_model.HostById(Host.Id) is { } fresh)
+        {
+            Host = fresh;
+            _key = _model.KeyById(fresh.KeyId);
+            _jump = _model.HostById(fresh.JumpHostId);
         }
         try { _cmd = new SshCommand(Host, _key, _jump); }
         catch (Exception e)
