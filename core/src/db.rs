@@ -515,7 +515,7 @@ fn custom_ca(c: &DbConnection) -> Result<Option<&str>, CoreError> {
     match c.tls_ca_pem.as_deref().map(str::trim).filter(|p| !p.is_empty()) {
         None => Ok(None),
         Some(pem) => {
-            crate::tls::parse_ca(pem).map_err(db_err)?;
+            native_tls::Certificate::from_pem(pem.as_bytes()).map_err(|e| db_err(format!("CA (PEM) tidak valid: {e}")))?;
             Ok(Some(pem))
         }
     }
@@ -541,7 +541,6 @@ impl Drop for TempFile {
 /// `host`/`port` = alamat yang benar-benar dihubungi (127.0.0.1 bila lewat tunnel);
 /// `c.host` = nama host asli, dipakai untuk validasi nama di sertifikat TLS.
 async fn connect_engine(c: &DbConnection, host: String, port: u16, tunneled: bool) -> Result<Conn, CoreError> {
-    crate::tls::ensure_provider();
     let ca = if c.tls { custom_ca(c)? } else { None };
     match c.engine {
         DbEngine::Postgres => {
@@ -559,8 +558,14 @@ async fn connect_engine(c: &DbConnection, host: String, port: u16, tunneled: boo
             if c.tls {
                 // Wajib TLS: tidak ada fallback diam-diam ke koneksi tanpa enkripsi
                 cfg.ssl_mode(SslMode::Require);
-                let cfg_tls = crate::tls::client_config(c.tls_verify, ca).map_err(db_err)?;
-                let tls = tokio_postgres_rustls::MakeRustlsConnect::new(cfg_tls);
+                let mut b = native_tls::TlsConnector::builder();
+                if !c.tls_verify {
+                    b.danger_accept_invalid_certs(true);
+                }
+                if let Some(pem) = ca {
+                    b.add_root_certificate(native_tls::Certificate::from_pem(pem.as_bytes()).map_err(db_err)?);
+                }
+                let tls = postgres_native_tls::MakeTlsConnector::new(b.build().map_err(db_err)?);
                 let (client, connection) = cfg.connect(tls).await.map_err(db_err)?;
                 tokio::spawn(connection);
                 Ok(Conn::Pg(client))
@@ -674,7 +679,12 @@ async fn connect_engine(c: &DbConnection, host: String, port: u16, tunneled: boo
         DbEngine::Clickhouse => {
             let mut b = reqwest::Client::builder().timeout(Duration::from_secs(60));
             let base = if c.tls {
-                b = b.use_preconfigured_tls(crate::tls::client_config(c.tls_verify, ca).map_err(db_err)?);
+                if !c.tls_verify {
+                    b = b.danger_accept_invalid_certs(true);
+                }
+                if let Some(pem) = ca {
+                    b = b.add_root_certificate(reqwest::Certificate::from_pem(pem.as_bytes()).map_err(db_err)?);
+                }
                 if tunneled {
                     // Nama host asli diarahkan ke ujung tunnel, sehingga validasi nama tetap jalan
                     b = b.resolve(&c.host, std::net::SocketAddr::from(([127, 0, 0, 1], port)));

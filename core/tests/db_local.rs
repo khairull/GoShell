@@ -81,7 +81,7 @@ async fn databases() {
     let key = std::fs::read_to_string(std::env::var("GOSHELL_TEST_KEY").unwrap()).unwrap();
     let ssh = SshTarget {
         hostname: "127.0.0.1".into(), port: 2224, username: std::env::var("USER").unwrap(),
-        password: None, private_key: Some(key), passphrase: None, use_agent: false, proxy: None, jump: None,
+        password: None, private_key: Some(key), passphrase: None, use_agent: false, proxy: None,
     };
     let tun = DbSession::connect(conn(DbEngine::Postgres, 55432, "postgres", "rahasia", "postgres"), Some(ssh)).await.expect("tunnel connect");
     let r = tun.run("SELECT count(*) AS n FROM goshell_t".into()).await.unwrap();
