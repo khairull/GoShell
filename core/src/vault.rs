@@ -2,7 +2,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::audit::{self, AuditReport};
 use crate::crypto::{self, Header, Key};
@@ -143,6 +143,7 @@ impl Vault {
         h.deleted = true;
         h.updated_at = now_ms();
         let what = format!("{} ({}@{})", h.label, h.username, h.hostname);
+        scrub_tombstones(&mut data);
         self.persist(&data)?;
         audit::record("host.delete", &what, "", true);
         Ok(())
@@ -194,6 +195,7 @@ impl Vault {
             h.key_id = None;
             h.updated_at = now;
         }
+        scrub_tombstones(&mut data);
         self.persist(&data)?;
         audit::record("key.delete", &what.0, &what.1, true);
         Ok(())
@@ -256,6 +258,17 @@ impl Vault {
 impl Vault {
     /// Aktifkan audit log di `dir` (mis. `%LOCALAPPDATA%\GoShell\audit`). File lebih tua dari
     /// `retention_months` bulan dihapus (0 = simpan selamanya).
+    /// Kunci 32 byte untuk enkripsi rekaman sesi terminal (berkas `.gslog`), diturunkan dari kunci audit
+    /// (acak, tersimpan di vault, tidak berubah saat master password diganti, ikut tersinkron).
+    pub fn recording_key(&self) -> Result<Vec<u8>, CoreError> {
+        use sha2::{Digest, Sha256};
+        let k = self.audit_key()?;
+        let mut h = Sha256::new();
+        h.update(b"GoShell session recording v1\0");
+        h.update(k.as_ref());
+        Ok(h.finalize().to_vec())
+    }
+
     pub fn enable_audit(&self, dir: String, retention_months: u32) -> Result<(), CoreError> {
         let key = self.audit_key()?;
         audit::install(PathBuf::from(&dir), *key, retention_months)?;
@@ -406,11 +419,50 @@ fn remove<T: Record>(list: &mut [T], id: &str) -> Result<(), CoreError> {
     Ok(())
 }
 
+/// Record yang sudah dihapus (tombstone) tetap disimpan & disinkron agar penghapusan menyebar ke perangkat
+/// lain — tetapi rahasianya tidak perlu ikut: kosongkan password, private key, passphrase, env, isi snippet.
+/// Mengembalikan `true` bila ada yang dibersihkan.
+fn scrub_tombstones(d: &mut VaultData) -> bool {
+    let mut changed = false;
+    let mut clear = |s: &mut Option<String>| {
+        if let Some(mut v) = s.take() {
+            v.zeroize();
+            changed = true;
+        }
+    };
+    for h in d.hosts.iter_mut().filter(|h| h.deleted) {
+        clear(&mut h.password);
+        if let Some(p) = h.proxy.as_mut() {
+            clear(&mut p.password);
+        }
+    }
+    for k in d.keys.iter_mut().filter(|k| k.deleted) {
+        clear(&mut k.passphrase);
+    }
+    for c in d.databases.iter_mut().filter(|c| c.deleted) {
+        clear(&mut c.password);
+    }
+    for h in d.hosts.iter_mut().filter(|h| h.deleted && !h.env.is_empty()) {
+        h.env.clear();
+        changed = true;
+    }
+    for k in d.keys.iter_mut().filter(|k| k.deleted && !k.private_key.is_empty()) {
+        k.private_key.zeroize();
+        changed = true;
+    }
+    for s in d.snippets.iter_mut().filter(|s| s.deleted && !s.command.is_empty()) {
+        s.command.zeroize();
+        changed = true;
+    }
+    changed
+}
+
 impl Vault {
     /// Ubah data lalu langsung simpan terenkripsi.
     fn mutate<R>(&self, f: impl FnOnce(&mut VaultData) -> Result<R, CoreError>) -> Result<R, CoreError> {
         let mut data = self.data.lock().unwrap();
         let out = f(&mut data)?;
+        scrub_tombstones(&mut data);
         self.persist(&data)?;
         Ok(out)
     }
@@ -431,8 +483,14 @@ impl Vault {
 
     fn open_with(path: PathBuf, key: Key, header: Header, blob: &[u8]) -> Result<Arc<Self>, CoreError> {
         let plain = Zeroizing::new(crypto::open(&key, blob)?);
-        let data: VaultData = serde_json::from_slice(&plain)?;
-        Ok(Arc::new(Self::new(path, key, header, data)))
+        let mut data: VaultData = serde_json::from_slice(&plain)?;
+        // Vault dari versi lama: bersihkan rahasia di record yang sudah dihapus
+        let dirty = scrub_tombstones(&mut data);
+        let v = Self::new(path, key, header, data);
+        if dirty {
+            v.persist(&v.data.lock().unwrap())?;
+        }
+        Ok(Arc::new(v))
     }
 
     /// Kunci audit dari vault; dibuat & disimpan bila belum ada.
@@ -460,8 +518,9 @@ impl Vault {
             merge_records(&mut data.logs, remote.logs),
             merge_records(&mut data.databases, remote.databases),
         ];
+        let scrubbed = scrub_tombstones(&mut data);
         let outcome = SyncOutcome {
-            local_changed: results.iter().any(|r| r.0),
+            local_changed: results.iter().any(|r| r.0) || scrubbed,
             remote_outdated: results.iter().any(|r| r.1),
         };
         if outcome.local_changed {
@@ -743,5 +802,28 @@ mod tests {
         drop(v);
         fs::remove_file(path).ok();
         fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn deleted_records_drop_their_secrets() {
+        let path = tmp_path("scrub");
+        let v = Vault::create(path.clone(), "rahasia-panjang-1".into()).unwrap();
+        let k = v.generate_key("k".into()).unwrap();
+        let h = sample();
+        let h = v.upsert_host(h).unwrap();
+        v.delete_host(h.id.clone()).unwrap();
+        v.delete_key(k.id.clone()).unwrap();
+        drop(v);
+        let v = Vault::unlock(path.clone(), "rahasia-panjang-1".into()).unwrap();
+        let data = v.data.lock().unwrap();
+        let th = data.hosts.iter().find(|x| x.id == h.id).unwrap();
+        assert!(th.deleted && th.password.is_none());
+        let tk = data.keys.iter().find(|x| x.id == k.id).unwrap();
+        assert!(tk.deleted && tk.private_key.is_empty() && tk.passphrase.is_none());
+        drop(data);
+        let key = v.recording_key().unwrap();
+        assert_eq!(key.len(), 32);
+        assert_eq!(key, v.recording_key().unwrap());
+        std::fs::remove_file(path).ok();
     }
 }

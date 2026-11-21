@@ -24,7 +24,9 @@ public static class Program
             string Env(string n) => Environment.GetEnvironmentVariable(n) ?? "";
             var proxy = new HostProxy(Env("GOSHELL_PROXY_KIND") == "http" ? ProxyKind.Http : ProxyKind.Socks5, Env("GOSHELL_PROXY_HOST"),
                 ushort.TryParse(Env("GOSHELL_PROXY_PORT"), out var pp) ? pp : (ushort)1080,
-                Environment.GetEnvironmentVariable("GOSHELL_PROXY_USER"), Environment.GetEnvironmentVariable("GOSHELL_PROXY_PASS"));
+                Environment.GetEnvironmentVariable("GOSHELL_PROXY_USER"),
+                // Password proxy diminta dari proses GoShell utama lewat pipe askpass (tidak di environment)
+                Environment.GetEnvironmentVariable("GOSHELL_PROXY_HAS_PASS") == "1" ? AskpassBroker.Ask("proxy") : null);
             try
             {
                 GoshellCoreMethods.ProxyStdio(proxy, args[1], ushort.TryParse(args[2], out var tp) ? tp : (ushort)22);
@@ -72,9 +74,8 @@ public static class Program
 }
 
 /// <summary>
-/// Jawaban askpass untuk ssh.exe. Rahasia hanya diberikan ke prompt yang jelas milik pemiliknya:
-/// password host tujuan → host tujuan, password jump host → jump host, passphrase → key sesi ini.
-/// Prompt lain (OTP, pertanyaan) ditolak.
+/// Proses askpass (dipanggil ssh.exe). Konfirmasi host baru ditampilkan di sini; password/passphrase diminta dari
+/// proses GoShell utama lewat <see cref="AskpassBroker"/> — proses ini tidak pernah memegang rahasia sesi lain.
 /// </summary>
 internal static class Askpass
 {
@@ -87,46 +88,6 @@ internal static class Askpass
             PendingAudit.HostKeyDecision(prompt, trusted);
             return trusted ? "yes" : "no";
         }
-
-        var secret = Environment.GetEnvironmentVariable("GOSHELL_SECRET");
-        var jumpSecret = Environment.GetEnvironmentVariable("GOSHELL_JUMP_SECRET");
-        if (string.IsNullOrEmpty(secret) && string.IsNullOrEmpty(jumpSecret)) return null;
-        var p = prompt.Trim();
-        if (p.Contains('\n') || p.Contains('\r')) return null;
-        if (Regex.IsMatch(p, @"\b(otp|token|code|kode|verification|one-time)\b", RegexOptions.IgnoreCase)) return null;
-
-        // Passphrase key sementara: prompt lokal OpenSSH persis "Enter passphrase for key '<file>':"
-        if (!string.IsNullOrEmpty(secret) && IsPassphrasePrompt(p, Environment.GetEnvironmentVariable("GOSHELL_KEYFILE"))) return secret;
-        if (!string.IsNullOrEmpty(jumpSecret) && IsPassphrasePrompt(p, Environment.GetEnvironmentVariable("GOSHELL_JUMP_KEYFILE"))) return jumpSecret;
-
-        // Password: dicocokkan utuh dari awal sampai akhir baris, bukan "mengandung". Teks prompt
-        // keyboard-interactive berasal dari server, jadi server (mis. jump host jahat) tidak boleh bisa
-        // menyisipkan "@host-tujuan's password" untuk memancing password host lain.
-        var toTarget = !string.IsNullOrEmpty(secret) && IsPasswordPromptFor(p, Environment.GetEnvironmentVariable("GOSHELL_TARGET_HOST"));
-        var toJump = !string.IsNullOrEmpty(jumpSecret) && IsPasswordPromptFor(p, Environment.GetEnvironmentVariable("GOSHELL_JUMP_HOST"));
-        // Nama host sama persis (prompt OpenSSH tidak memuat port): hanya jawab bila password-nya identik
-        if (toTarget && toJump) return secret == jumpSecret ? secret : null;
-        if (toTarget) return secret;
-        if (toJump) return jumpSecret;
-        return null;
-    }
-
-    internal static bool IsPassphrasePrompt(string prompt, string? keyFile) =>
-        !string.IsNullOrEmpty(keyFile) &&
-        Regex.IsMatch(prompt, @"^Enter passphrase for key '" + Regex.Escape(keyFile) + @"':$", RegexOptions.IgnoreCase);
-
-    /// <summary>
-    /// Prompt password OpenSSH milik <paramref name="host"/>:
-    /// - auth password: <c>user@host's password:</c> (dibuat oleh ssh.exe sendiri);
-    /// - keyboard-interactive: <c>(user@host) Password:</c> — awalan "(user@host) " dari ssh.exe, sisanya dari
-    ///   server dan hanya boleh berupa label password biasa tanpa '@', '(' atau ')'.
-    /// </summary>
-    internal static bool IsPasswordPromptFor(string prompt, string? host)
-    {
-        if (string.IsNullOrEmpty(host)) return false;
-        var h = Regex.Escape(host);
-        const string user = @"[^\s@()']{0,64}";
-        if (Regex.IsMatch(prompt, $@"^{user}@{h}'s password:$", RegexOptions.IgnoreCase)) return true;
-        return Regex.IsMatch(prompt, $@"^\({user}@{h}\) (password|kata ?sandi)[^@()\n]{{0,40}}:$", RegexOptions.IgnoreCase);
+        return AskpassBroker.Ask("prompt", prompt);
     }
 }

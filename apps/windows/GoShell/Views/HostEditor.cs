@@ -273,10 +273,23 @@ internal sealed class HostEditor : Grid
         fwd.Toggled += (_, _) => _h = _h with { AgentForwarding = fwd.IsOn };
         var fwdRow = Ui.Columns("Auto,*,Auto", 10, Ui.Icon(G.Forward, 13, Theme.Text3), Ui.Text("Agent Forwarding", 13), fwd);
         var x11 = new ToggleSwitch { IsOn = _h.X11Forwarding, OnContent = "", OffContent = "", MinWidth = 0 };
-        x11.Toggled += (_, _) => _h = _h with { X11Forwarding = x11.IsOn };
+        x11.Toggled += async (_, _) =>
+        {
+            if (x11.IsOn && !_h.X11Forwarding &&
+                !await Ui.Confirm("Aktifkan X11 trusted?",
+                    "Dengan X11 forwarding (mode trusted, -Y), server ini bisa mengakses SELURUH tampilan X lokalmu: " +
+                    "membaca ketikan di jendela X lain, mengambil gambar layar X, dan mengirim input. " +
+                    "Aktifkan hanya untuk server yang benar-benar tepercaya.", "Aktifkan", destructive: true))
+            {
+                x11.IsOn = false;
+                return;
+            }
+            _h = _h with { X11Forwarding = x11.IsOn };
+        };
         var x11Row = Ui.Columns("Auto,*,Auto", 10, Ui.Icon(G.Apps, 13, Theme.Text3),
             Ui.Col(1, Ui.Text("X11 Forwarding", 13),
-                Ui.Secondary($"Aplikasi grafis Linux tampil di Windows. Butuh X server (VcXsrv/X410/Xming) di {X11.Display}. Mode trusted: server ini bisa mengakses tampilan X lokalmu — aktifkan hanya untuk server tepercaya.", 11, true)),
+                Ui.Secondary($"Aplikasi grafis Linux tampil di Windows. Butuh X server (VcXsrv/X410/Xming) di {X11.Display}.", 11, true),
+                Ui.Text("⚠ Mode trusted: server ini bisa membaca ketikan & layar X lokalmu — hanya untuk server tepercaya.", 11, fg: Theme.Brush(Theme.Orange))),
             x11);
 
         var startup = Ui.Field("Startup snippet (dijalankan setelah login)", _h.StartupSnippet ?? "", mono: true);

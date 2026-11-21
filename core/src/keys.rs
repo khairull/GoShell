@@ -26,6 +26,45 @@ pub fn import(label: &str, private_key: &str, passphrase: Option<String>) -> Res
     to_record(label, &private, passphrase.filter(|p| !p.is_empty()))
 }
 
+/// Siapkan private key untuk file sementara ssh.exe: buka passphrase asli (bila ada) lalu enkripsi ulang
+/// dengan passphrase sekali pakai (`one_time`, acak per sesi). Private key mentah tidak pernah ditulis ke disk;
+/// passphrase sekali pakai hanya diberikan GoShell lewat askpass untuk prompt file itu.
+#[uniffi::export]
+pub fn session_key_pem(private_key: String, passphrase: Option<String>, one_time: String) -> Result<String, CoreError> {
+    if one_time.chars().count() < 16 {
+        return Err(CoreError::Invalid { msg: "passphrase sesi terlalu pendek".into() });
+    }
+    let err = |e: ssh_key::Error| CoreError::InvalidKey { msg: e.to_string() };
+    let mut private = PrivateKey::from_openssh(private_key.trim()).map_err(err)?;
+    if private.is_encrypted() {
+        let pass = passphrase
+            .filter(|p| !p.is_empty())
+            .ok_or_else(|| CoreError::InvalidKey { msg: "key ini memakai passphrase, isi passphrase-nya".into() })?;
+        private = private.decrypt(pass.as_bytes()).map_err(err)?;
+    }
+    let enc = private.encrypt(&mut OsRng, one_time.as_bytes()).map_err(err)?;
+    Ok(enc.to_openssh(LineEnding::LF).map_err(err)?.to_string())
+}
+
+/// RNG OS untuk ssh-key (lewat getrandom).
+struct OsRng;
+impl ssh_key::rand_core::RngCore for OsRng {
+    fn next_u32(&mut self) -> u32 {
+        u32::from_le_bytes(crypto::random())
+    }
+    fn next_u64(&mut self) -> u64 {
+        u64::from_le_bytes(crypto::random())
+    }
+    fn fill_bytes(&mut self, dest: &mut [u8]) {
+        getrandom::fill(dest).expect("OS RNG tidak tersedia")
+    }
+    fn try_fill_bytes(&mut self, dest: &mut [u8]) -> Result<(), ssh_key::rand_core::Error> {
+        self.fill_bytes(dest);
+        Ok(())
+    }
+}
+impl ssh_key::rand_core::CryptoRng for OsRng {}
+
 fn comment_for(label: &str) -> String {
     let clean: String = label.chars().filter(|c| c.is_ascii_graphic()).collect();
     if clean.is_empty() { "goshell".into() } else { format!("{clean}@goshell") }
@@ -48,4 +87,29 @@ fn to_record(label: &str, private: &PrivateKey, passphrase: Option<String>) -> R
         updated_at: now_ms(),
         deleted: false,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn session_key_is_encrypted_with_one_time_passphrase() {
+        let k = generate_ed25519("uji").unwrap();
+        let one = "sekali-pakai-0123456789";
+        let pem = session_key_pem(k.private_key.clone(), None, one.into()).unwrap();
+        let parsed = PrivateKey::from_openssh(&pem).unwrap();
+        assert!(parsed.is_encrypted(), "file sementara tidak boleh berisi key mentah");
+        let dec = parsed.decrypt(one.as_bytes()).unwrap();
+        assert_eq!(dec.public_key().to_openssh().unwrap(), k.public_key);
+        assert!(PrivateKey::from_openssh(&pem).unwrap().decrypt(b"salah").is_err());
+
+        // Key yang sudah ber-passphrase: dibuka dulu dengan passphrase asli lalu dienkripsi ulang
+        let orig = PrivateKey::from_openssh(&k.private_key).unwrap().encrypt(&mut OsRng, b"asli-123").unwrap();
+        let orig_pem = orig.to_openssh(LineEnding::LF).unwrap().to_string();
+        assert!(session_key_pem(orig_pem.clone(), None, one.into()).is_err());
+        let pem2 = session_key_pem(orig_pem, Some("asli-123".into()), one.into()).unwrap();
+        assert!(PrivateKey::from_openssh(&pem2).unwrap().decrypt(one.as_bytes()).is_ok());
+        assert!(session_key_pem(k.private_key, None, "pendek".into()).is_err());
+    }
 }

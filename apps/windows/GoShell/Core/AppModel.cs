@@ -392,6 +392,11 @@ internal sealed class AppModel
         }
     }
 
+    private byte[]? _recordingKey;
+
+    /// <summary>Salinan kunci rekaman sesi (pemanggil wajib mengosongkannya). Null bila vault terkunci.</summary>
+    public byte[]? RecordingKey => _recordingKey == null ? null : (byte[])_recordingKey.Clone();
+
     public void Lock()
     {
         _ = Sftp.Disconnect();
@@ -402,6 +407,7 @@ internal sealed class AppModel
         ActiveSessionId = null;
         try { _vault?.Audit("vault.lock", "", "", true); _vault?.Dispose(); } catch { }
         _vault = null;
+        if (_recordingKey != null) { System.Security.Cryptography.CryptographicOperations.ZeroMemory(_recordingKey); _recordingKey = null; }
         Hosts = []; Keys = []; Snippets = []; Forwards = []; Logs = []; Databases = [];
         DbWorkspace = null;
         EditingHost = null;
@@ -414,6 +420,9 @@ internal sealed class AppModel
     {
         _vault = v;
         EnableAudit(v);
+        try { _recordingKey = v.RecordingKey(); } catch { _recordingKey = null; }
+        LogMaintenance.StartSchedule();
+        _ = Task.Run(LogMaintenance.Run);
         Reload();
         AccountEmail = v.AccountEmail();
         Sync = AccountEmail == null ? SyncKind.Off : SyncKind.Idle;
@@ -910,11 +919,17 @@ internal sealed class AppModel
     /// <summary>Aktifkan audit log terenkripsi di %LOCALAPPDATA%\GoShell\audit (docs/RANCANGAN.md §8.4).</summary>
     private static void EnableAudit(Vault v)
     {
-        try { v.EnableAudit(Config.AuditDir, Config.AuditRetentionMonths); }
+        try { v.EnableAudit(Config.AuditDir, (uint)Math.Max(0, Settings.Int(Settings.AuditRetentionMonths, (int)Config.AuditRetentionMonths))); }
         catch (Exception e)
         {
             try { File.AppendAllText(Path.Combine(Config.LocalDir, "error.log"), $"{DateTime.Now:O} audit: {Errors.Text(e)}\n"); } catch { }
         }
+    }
+
+    /// <summary>Terapkan ulang masa simpan audit log (memangkas file lama sekarang juga).</summary>
+    public void ApplyAuditRetention()
+    {
+        if (_vault != null) EnableAudit(_vault);
     }
 
     /// <summary>Catat kejadian sisi app ke audit log (tidak pernah melempar exception).</summary>

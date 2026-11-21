@@ -48,6 +48,13 @@ Diperbarui: 2026-11-21. Legenda: ✅ selesai & teruji · 🟡 terkompilasi, **be
 | 10 | Rahasia di riwayat perintah | — | 🟡 filter C# & JS (regex teruji di .NET dan Node) |
 | 11 | Windows Hello hanya dialog (kunci vault mentah di Credential Manager) | — | ✅ kunci vault dibungkus AES-GCM dengan kunci dari tanda tangan KeyCredential (TPM); format lama dihapus otomatis; dialog Hello dipaksa tampil di depan. Diuji: aktifkan → blob `GSH2` 96 B → buka vault dengan Hello |
 | 12 | Askpass: prompt server bisa menyebut host lain | — | ✅ prompt dicocokkan utuh; diuji 12 kasus termasuk 6 serangan (jump host menyisipkan host tujuan, host mirip, passphrase lewat KI) |
+| 13 | Rahasia di environment ssh.exe | — | ✅ broker askpass lewat named pipe (`CurrentUserOnly`) + token per sesi yang dicabut saat selesai; password proxy juga lewat broker. Diuji E2E: login password & key ber-passphrase ke server uji |
+| 14 | Private key mentah di file sementara | ✅ `session_key_pem` (unit test) | ✅ file sesi terenkripsi passphrase sekali pakai; diuji: `ssh-keygen -y` tanpa passphrase ditolak, login key berhasil. Ditemukan & diperbaiki: OpenSSH memotong path di prompt jadi 100 karakter |
+| 15 | `Ui.Open` menjalankan skema apa pun | — | ✅ hanya http/https; folder lewat `OpenFolder` |
+| 16 | URL Nextcloud `StartsWith` / `server` dari respons | — | ✅ asal & path dasar dicocokkan persis; `server` lain ditolak |
+| 17 | Rahasia tetap ada di record yang dihapus | ✅ tombstone dibersihkan saat hapus, merge & buka vault (unit test) | — |
+| 18 | X11 trusted tanpa peringatan tegas | — | ✅ konfirmasi saat diaktifkan + peringatan di editor |
+| 19 | Rekaman sesi teks polos | ✅ `recording_key` | ✅ `.gslog` AES-256-GCM, penampil & ekspor (dengan peringatan), rotasi per ukuran, hapus otomatis per umur/total, masa simpan audit log bisa diatur, rekaman teks lama dienkripsi otomatis. Diuji: berkas tanpa teks polos, dekripsi di penampil, hapus file 40 hari, migrasi `.log` → `.gslog`. Rotasi per ukuran belum diuji E2E |
 
 ## Fitur baru (RANCANGAN §8)
 

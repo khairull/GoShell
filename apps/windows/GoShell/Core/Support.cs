@@ -101,6 +101,9 @@ internal static class Settings
     public static bool Bool(string key, bool fallback) =>
         All.TryGetValue(key, out var v) && (v.ValueKind == JsonValueKind.True || v.ValueKind == JsonValueKind.False) ? v.GetBoolean() : fallback;
 
+    public static int Int(string key, int fallback) =>
+        All.TryGetValue(key, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out var n) ? n : fallback;
+
     public static string? Str(string key) => All.TryGetValue(key, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
 
     public static void Set(string key, object? value)
@@ -122,6 +125,10 @@ internal static class Settings
     public const string LogAll = "terminal.logAll";                      // rekam semua sesi otomatis (default mati)
     public const string LogDir = "terminal.logDir";                      // folder log sesi (kosong = Dokumen\GoShell Logs)
     public const string LogRaw = "terminal.logRaw";                      // simpan mentah dengan escape ANSI (default: teks bersih)
+    public const string LogRetentionDays = "logs.retentionDays";         // hapus rekaman lebih tua dari N hari (0 = tidak pernah; default 30)
+    public const string LogMaxFileMb = "logs.maxFileMb";                 // rotasi: ukuran maks satu file rekaman (default 10 MB)
+    public const string LogMaxTotalMb = "logs.maxTotalMb";               // total maks folder rekaman, hapus terlama (0 = tanpa batas; default 500)
+    public const string AuditRetentionMonths = "audit.retentionMonths";  // simpan audit log N bulan (0 = selamanya; default 12)
     public const string TrackCwd = "terminal.trackCwd";                  // lacak folder kerja (OSC 7) agar SFTP ikut terminal
     public const string X11Display = "x11.display";                      // DISPLAY untuk X11 forwarding (bawaan localhost:0.0)
     public const string History = "terminal.history";       // simpan riwayat perintah (default aktif)

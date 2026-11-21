@@ -24,6 +24,8 @@ internal sealed class SshCommand
     public List<string> Args { get; } = [];
     public Dictionary<string, string> Env { get; } = new(StringComparer.OrdinalIgnoreCase);
     public List<string> TempFiles { get; } = [];
+    /// <summary>Token broker askpass sesi ini (dicabut di <see cref="Cleanup"/>).</summary>
+    private string? _askpassToken;
 
     public static string SshExe
     {
@@ -54,8 +56,7 @@ internal sealed class SshCommand
         if (host.X11Forwarding) Args.AddRange(["-Y", "-o", "ForwardX11Trusted=yes"]);
         // Jump host: ProxyCommand eksplisit (bukan -J) agar kebijakan host key GoShell juga berlaku untuk
         // jump host, dan jump host bisa memakai key-nya sendiri. Data sudah divalidasi (ValidateHost).
-        string? jumpKeyFile = null;
-        SshKey? jumpKey = null;
+        var grant = new AskpassBroker.Grant { TargetHost = host.Hostname.Trim() };
         if (jump != null)
         {
             var jargs = new List<string> { "-o", "StrictHostKeyChecking=ask", "-o", "ServerAliveInterval=30" };
@@ -64,15 +65,20 @@ internal sealed class SshCommand
 #endif
             if (!string.IsNullOrEmpty(jump.Username)) jargs.AddRange(["-l", jump.Username]);
             jargs.AddRange(["-p", jump.Port.ToString()]);
-            if (jump.Auth == AuthMethod.Key && App.Model.KeyById(jump.KeyId) is { } jk && WriteKey(jk) is { } jf)
+            grant.JumpHost = jump.Hostname.Trim();
+            if (jump.Auth == AuthMethod.Key && App.Model.KeyById(jump.KeyId) is { } jk)
             {
+                var (jf, jpass) = WriteKey(jk);
                 TempFiles.Add(jf);
-                jumpKeyFile = jf;
-                jumpKey = jk;
+                grant.JumpKeyFile = jf;
+                grant.JumpKeyPass = jpass;
                 jargs.AddRange(["-i", jf, "-o", "IdentitiesOnly=yes"]);
             }
             else if (jump.Auth == AuthMethod.Password)
+            {
+                grant.JumpPassword = jump.Password;
                 jargs.AddRange(["-o", "PreferredAuthentications=password,keyboard-interactive,publickey"]);
+            }
             jargs.AddRange(["-W", "%h:%p", "--", jump.Hostname.Trim()]);
             Args.AddRange(["-o", "ProxyCommand=" + Quote(SshExe) + " " + string.Join(" ", jargs.Select(Quote))]);
         }
@@ -86,25 +92,24 @@ internal sealed class SshCommand
             proxyEnv["GOSHELL_PROXY_HOST"] = p.Host.Trim();
             proxyEnv["GOSHELL_PROXY_PORT"] = p.Port.ToString();
             if (!string.IsNullOrEmpty(p.Username)) proxyEnv["GOSHELL_PROXY_USER"] = p.Username;
-            if (!string.IsNullOrEmpty(p.Password)) proxyEnv["GOSHELL_PROXY_PASS"] = p.Password;
+            if (!string.IsNullOrEmpty(p.Password))
+            {
+                grant.ProxyPassword = p.Password;
+                proxyEnv["GOSHELL_PROXY_HAS_PASS"] = "1";
+            }
         }
-        string? keyFile = null;
-
-        string? secret = null;
         switch (host.Auth)
         {
             case AuthMethod.Password:
-                secret = host.Password;
+                grant.Password = host.Password;
                 Args.AddRange(["-o", "PreferredAuthentications=password,keyboard-interactive,publickey"]);
                 break;
-            case AuthMethod.Key:
-                if (key != null && WriteKey(key) is { } file)
-                {
-                    TempFiles.Add(file);
-                    keyFile = file;
-                    Args.AddRange(["-i", file, "-o", "IdentitiesOnly=yes"]);
-                    secret = key.Passphrase;
-                }
+            case AuthMethod.Key when key != null:
+                var (file, pass) = WriteKey(key);
+                TempFiles.Add(file);
+                grant.KeyFile = file;
+                grant.KeyPass = pass;
+                Args.AddRange(["-i", file, "-o", "IdentitiesOnly=yes"]);
                 break;
         }
         foreach (var e in host.Env.Where(e => !string.IsNullOrEmpty(e.Name)))
@@ -121,25 +126,23 @@ internal sealed class SshCommand
         if (host.X11Forwarding) Env["DISPLAY"] = X11.Display;
         // Askpass dipakai bila ada rahasia tersimpan atau tidak ada terminal. Tanpa keduanya, ssh bertanya
         // langsung di tab terminal (termasuk konfirmasi fingerprint host baru).
-        // Rahasia jump host (password, atau passphrase key-nya) hanya untuk prompt jump host itu sendiri
-        var jumpSecret = jump?.Auth switch { AuthMethod.Password => jump.Password, AuthMethod.Key => jumpKey?.Passphrase, _ => null };
-        if ((!string.IsNullOrEmpty(secret) || !string.IsNullOrEmpty(jumpSecret) || noTty) && Environment.ProcessPath is { } exe)
+        // Rahasia TIDAK masuk environment: hanya nama pipe + token broker (lihat AskpassBroker).
+        if (!grant.Empty || noTty)
+        {
+            _askpassToken = AskpassBroker.Register(grant);
+            Env[AskpassBroker.PipeEnv] = AskpassBroker.PipeName;
+            Env[AskpassBroker.TokenEnv] = _askpassToken;
+        }
+        if ((!grant.Empty || noTty) && Environment.ProcessPath is { } exe)
         {
             Env["SSH_ASKPASS"] = exe;
             Env["SSH_ASKPASS_REQUIRE"] = "force";
             // DISPLAY wajib ada agar ssh memakai askpass; jangan timpa DISPLAY X11
             if (!Env.TryGetValue("DISPLAY", out var disp) || string.IsNullOrEmpty(disp)) Env["DISPLAY"] = ":0";
             Env["GOSHELL_ASKPASS"] = "1";
-            Env["GOSHELL_TARGET_HOST"] = host.Hostname.Trim();
-            if (keyFile != null) Env["GOSHELL_KEYFILE"] = keyFile;
-            if (!string.IsNullOrEmpty(secret)) Env["GOSHELL_SECRET"] = secret;
-            if (!string.IsNullOrEmpty(jumpSecret))
-            {
-                Env["GOSHELL_JUMP_HOST"] = jump!.Hostname.Trim();
-                Env["GOSHELL_JUMP_SECRET"] = jumpSecret;
-                if (jumpKeyFile != null) Env["GOSHELL_JUMP_KEYFILE"] = jumpKeyFile;
-            }
         }
+        // Jangan wariskan rahasia lama dari environment GoShell sendiri (versi sebelumnya)
+        foreach (var k in new[] { "GOSHELL_SECRET", "GOSHELL_JUMP_SECRET", "GOSHELL_PROXY_PASS" }) Env.Remove(k);
     }
 
     /// <summary>Baris perintah lengkap (dengan kutip ala Windows).</summary>
@@ -147,6 +150,8 @@ internal sealed class SshCommand
 
     public void Cleanup()
     {
+        AskpassBroker.Revoke(_askpassToken);
+        _askpassToken = null;
         foreach (var f in TempFiles) try { File.Delete(f); } catch { }
         TempFiles.Clear();
     }
@@ -167,15 +172,20 @@ internal sealed class SshCommand
         return sb.ToString();
     }
 
-    /// <summary>Tulis private key ke file sementara yang hanya bisa dibaca user ini (syarat OpenSSH Windows).</summary>
-    private static string? WriteKey(SshKey key)
+    /// <summary>
+    /// Tulis private key ke file sementara untuk ssh.exe. Isinya TIDAK mentah: dienkripsi ulang (format OpenSSH,
+    /// bcrypt-pbkdf + AES) dengan passphrase acak sekali pakai yang hanya diberikan broker askpass untuk prompt
+    /// file ini. File juga hanya bisa dibuka user ini (syarat OpenSSH Windows) dan dihapus saat sesi selesai.
+    /// </summary>
+    private static (string Path, string Passphrase) WriteKey(SshKey key)
     {
-        try
+        var oneTime = Convert.ToBase64String(System.Security.Cryptography.RandomNumberGenerator.GetBytes(24));
+        var pem = GoshellCoreMethods.SessionKeyPem(key.PrivateKey, key.Passphrase, oneTime);
+        var dir = Path.Combine(Config.LocalDir, "session-keys");
+        Directory.CreateDirectory(dir);
+        var path = Path.Combine(dir, Guid.NewGuid().ToString("N"));
         {
-            var dir = Path.Combine(Config.LocalDir, "session-keys");
-            Directory.CreateDirectory(dir);
-            var path = Path.Combine(dir, Guid.NewGuid().ToString("N"));
-            var pem = key.PrivateKey.EndsWith('\n') ? key.PrivateKey : key.PrivateKey + "\n";
+            if (!pem.EndsWith('\n')) pem += "\n";
             // File dibuat langsung dengan izin khusus user ini (tanpa warisan), syarat OpenSSH Windows
             var sec = new FileSecurity();
             sec.SetAccessRuleProtection(true, false);
@@ -186,9 +196,8 @@ internal sealed class SshCommand
                 var bytes = new UTF8Encoding(false).GetBytes(pem.Replace("\r\n", "\n"));
                 fs.Write(bytes, 0, bytes.Length);
             }
-            return path;
+            return (path, oneTime);
         }
-        catch { return null; }
     }
 
     /// <summary>Bersihkan sisa key sementara dari sesi sebelumnya (mis. app ditutup paksa).</summary>

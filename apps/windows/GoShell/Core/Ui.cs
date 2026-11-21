@@ -344,9 +344,31 @@ internal static class Ui
         try { return await c.GetTextAsync(); } catch { return null; }
     }
 
+    /// <summary>
+    /// Buka tautan web di browser. Hanya http/https: skema lain (file:, ms-*, search-ms:, UNC \\host\share, dll.)
+    /// bisa menjalankan program atau membuka berkas jaringan, jadi ditolak — sumbernya bisa saja output server.
+    /// </summary>
     public static void Open(string url)
     {
-        try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true }); } catch { }
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var u) || (u.Scheme != Uri.UriSchemeHttps && u.Scheme != Uri.UriSchemeHttp) ||
+            u.IsUnc || string.IsNullOrEmpty(u.Host))
+        {
+            App.Model?.Flash("Tautan diblokir (hanya http/https yang dibuka): " + (url.Length > 80 ? url[..80] + "…" : url));
+            return;
+        }
+        try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(u.AbsoluteUri) { UseShellExecute = true }); } catch { }
+    }
+
+    /// <summary>Buka folder lokal di File Explorer (hanya folder yang ada, bukan berkas/URL).</summary>
+    public static void OpenFolder(string dir)
+    {
+        try
+        {
+            var full = System.IO.Path.GetFullPath(dir);
+            if (full.StartsWith(@"\\") || !System.IO.Directory.Exists(full)) return;
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe") { ArgumentList = { full }, UseShellExecute = false });
+        }
+        catch { }
     }
 
     // MARK: Animasi

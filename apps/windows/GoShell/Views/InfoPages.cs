@@ -223,7 +223,7 @@ internal sealed class AccountPage : PageBase
         logAll.Toggled += (_, _) => { Settings.Set(Settings.LogAll, logAll.IsOn); M.Audit("settings.log", "", logAll.IsOn ? "rekam semua sesi: aktif" : "rekam semua sesi: mati"); };
         var logRow = Ui.Columns("Auto,*,Auto", 12, Ui.Icon(G.Save, 18, Theme.AccentBrush),
             Ui.Col(1, Ui.Text("Rekam semua sesi ke file", 13, FontWeights.Medium),
-                Ui.Secondary($"Folder: {SessionRecorder.Dir}. Rekaman berisi semua yang tampil di layar dan bisa memuat data sensitif — simpan di lokasi aman. Per sesi: klik kanan tab → Rekam sesi.", 11.5, true)),
+                Ui.Secondary($"Folder: {SessionRecorder.Dir}. Rekaman DIENKRIPSI (AES-256-GCM, kunci dari vault) — hanya bisa dibaca lewat GoShell: Akun → Penyimpanan log → Lihat rekaman. Per sesi: klik kanan tab → Rekam sesi.", 11.5, true)),
             logAll);
         var logRaw = new CheckBox { Content = "Simpan mentah (dengan kode warna ANSI)", IsChecked = Settings.Bool(Settings.LogRaw, false), MinWidth = 0 };
         logRaw.Checked += (_, _) => Settings.Set(Settings.LogRaw, true);
@@ -236,8 +236,54 @@ internal sealed class AccountPage : PageBase
             var f = await picker.PickSingleFolderAsync();
             if (f != null) { Settings.Set(Settings.LogDir, f.Path); Render(); }
         });
-        var openDir = Ui.Secondary("Buka folder", null, () => { System.IO.Directory.CreateDirectory(SessionRecorder.Dir); Ui.Open(SessionRecorder.Dir); });
+        var openDir = Ui.Secondary("Buka folder", null, () => { System.IO.Directory.CreateDirectory(SessionRecorder.Dir); Ui.OpenFolder(SessionRecorder.Dir); });
         _body.Children.Add(Ui.Card(Ui.Col(12, Ui.Text("Terminal", 15, FontWeights.SemiBold), puttyRow, Ui.Divider(), multiRow, Ui.Divider(), cwdRow, Ui.Divider(), logRow, Ui.Row(10, logRaw, pickDir, openDir)), 18, 14));
+
+        // Penyimpanan log: rotasi & penghapusan otomatis
+        ComboBox Choice(string key, int fallback, (int Value, string Label)[] options, Action? changed = null)
+        {
+            var cur = Settings.Int(key, fallback);
+            var cb = new ComboBox { MinWidth = 150 };
+            foreach (var o in options) cb.Items.Add(o.Label);
+            var idx = Array.FindIndex(options, o => o.Value == cur);
+            cb.SelectedIndex = idx >= 0 ? idx : Array.FindIndex(options, o => o.Value == fallback);
+            cb.SelectionChanged += (_, _) =>
+            {
+                if (cb.SelectedIndex < 0) return;
+                Settings.Set(key, options[cb.SelectedIndex].Value);
+                M.Audit("settings.logs", key, options[cb.SelectedIndex].Label);
+                changed?.Invoke();
+            };
+            return cb;
+        }
+        UIElement Row(string glyph, string title, string sub, UIElement control) =>
+            Ui.Columns("Auto,*,Auto", 12, Ui.Icon(glyph, 18, Theme.AccentBrush),
+                Ui.Col(1, Ui.Text(title, 13, FontWeights.Medium), Ui.Secondary(sub, 11.5, true)), control);
+        var retention = Choice(Settings.LogRetentionDays, 30,
+            [(7, "7 hari"), (14, "14 hari"), (30, "30 hari"), (90, "90 hari"), (180, "180 hari"), (365, "1 tahun"), (0, "Tidak pernah")],
+            () => _ = System.Threading.Tasks.Task.Run(LogMaintenance.Run));
+        var maxFile = Choice(Settings.LogMaxFileMb, 10, [(1, "1 MB"), (5, "5 MB"), (10, "10 MB"), (50, "50 MB"), (100, "100 MB")]);
+        var maxTotal = Choice(Settings.LogMaxTotalMb, 500,
+            [(100, "100 MB"), (500, "500 MB"), (1024, "1 GB"), (5120, "5 GB"), (0, "Tanpa batas")],
+            () => _ = System.Threading.Tasks.Task.Run(LogMaintenance.Run));
+        var auditKeep = Choice(Settings.AuditRetentionMonths, (int)Config.AuditRetentionMonths,
+            [(3, "3 bulan"), (6, "6 bulan"), (12, "12 bulan"), (24, "24 bulan"), (60, "5 tahun"), (0, "Selamanya")],
+            () => M.ApplyAuditRetention());
+        var legacy = LogMaintenance.LegacyCount();
+        var logCard = Ui.Col(12, Ui.Text("Penyimpanan log", 15, FontWeights.SemiBold),
+            Row(G.Delete, "Hapus rekaman sesi otomatis", "Rekaman lebih tua dari ini dihapus. Diperiksa saat vault dibuka, setiap jam, dan setiap rekaman selesai.", retention),
+            Ui.Divider(),
+            Row(G.Save, "Rotasi: ukuran maks per file", "Rekaman panjang dilanjutkan ke file baru (…-part2, -part3) setelah ukuran ini.", maxFile),
+            Ui.Divider(),
+            Row(G.Folder, "Batas total folder rekaman", "Bila terlampaui, rekaman terlama dihapus lebih dulu.", maxTotal),
+            Ui.Divider(),
+            Row(G.Lock, "Simpan audit log", "Audit log terenkripsi per bulan; bulan yang lebih tua dihapus.", auditKeep),
+            Ui.Row(10,
+                Ui.Secondary("Lihat rekaman…", G.Save, () => _ = RecordingsDialog.Show()),
+                Ui.Secondary("Bersihkan sekarang", null, () => _ = System.Threading.Tasks.Task.Run(() => { LogMaintenance.Run(); App.Window?.DispatcherQueue.TryEnqueue(() => { M.Flash("Pemeliharaan log selesai"); Render(); }); }))));
+        if (legacy > 0)
+            logCard.Children.Insert(1, Ui.Text($"⚠ {legacy} rekaman lama masih berupa teks biasa — akan dienkripsi otomatis (klik \"Bersihkan sekarang\" untuk segera).", 11.5, fg: Theme.Brush(Theme.Orange), wrap: true));
+        _body.Children.Add(Ui.Card(logCard, 18, 14));
 
         // Keamanan
         var hello = new ToggleSwitch { IsOn = HelloUnlock.HasStoredKey, OnContent = "", OffContent = "", MinWidth = 0, IsEnabled = false };

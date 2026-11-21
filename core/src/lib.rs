@@ -27,6 +27,7 @@ pub use audit::{AuditEntry, AuditReport};
 pub use error::CoreError;
 pub use db::{DbFilter, DbSession, DbTable, QueryResult};
 pub use model::{AuthMethod, DbConnection, DbEngine, EnvVar, ForwardKind, Host, HostProxy, PortForward, ProxyKind, SessionLog, Snippet, SshKey, SyncOutcome};
+pub use keys::session_key_pem;
 pub use proxy::proxy_stdio;
 pub use release::verify_release_signature;
 pub use server_info::{DiskInfo, ServerInfo, ServerMonitor, ServerSample};

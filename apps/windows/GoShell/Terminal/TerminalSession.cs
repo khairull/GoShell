@@ -224,7 +224,7 @@ internal sealed class TerminalSession
         var rec = new MenuFlyoutItem { Text = Recording ? "Hentikan rekam sesi" : "Rekam sesi ke file…", Icon = new FontIcon { Glyph = Recording ? G.Stop : G.Save } };
         rec.Click += (_, _) => { if (Recording) StopRecording(); else StartRecording(); };
         var folder = new MenuFlyoutItem { Text = "Buka folder log" };
-        folder.Click += (_, _) => { System.IO.Directory.CreateDirectory(SessionRecorder.Dir); Ui.Open(SessionRecorder.Dir); };
+        folder.Click += (_, _) => { System.IO.Directory.CreateDirectory(SessionRecorder.Dir); Ui.OpenFolder(SessionRecorder.Dir); };
         f.Items.Add(new MenuFlyoutSeparator()); f.Items.Add(rec); f.Items.Add(folder);
         if (!IsLocal)
         {
@@ -255,7 +255,9 @@ internal sealed class TerminalSession
         if (_recorder != null) return;
         try
         {
-            _recorder = SessionRecorder.Start(Title, RecordTarget);
+            var key = _model.RecordingKey ?? throw new InvalidOperationException("Vault terkunci");
+            try { _recorder = SessionRecorder.Start(Title, RecordTarget, key); }
+            finally { System.Security.Cryptography.CryptographicOperations.ZeroMemory(key); }
             _model.Audit("session.log.start", RecordTarget, _recorder.FilePath);
             _model.Flash($"Merekam sesi ke {System.IO.Path.GetFileName(_recorder.FilePath)}");
         }
@@ -274,7 +276,7 @@ internal sealed class TerminalSession
         _recorder = null;
         r.Dispose();
         _model.Audit("session.log.stop", RecordTarget, r.FilePath);
-        _model.Flash($"Rekaman disimpan: {System.IO.Path.GetFileName(r.FilePath)}");
+        _model.Flash($"Rekaman terenkripsi disimpan: {System.IO.Path.GetFileName(r.FilePath)}");
         Changed?.Invoke();
         _model.SessionStatusChanged();
     }

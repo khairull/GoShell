@@ -57,7 +57,9 @@ dipercaya di terminal juga dikenali SFTP/DB dan sebaliknya.
 | `%LOCALAPPDATA%\GoShell\command-history.json` | Riwayat perintah untuk autocomplete (sudah difilter, §8.5) | Tidak | Tidak | Tidak |
 | `%LOCALAPPDATA%\GoShell\audit\audit-YYYY-MM.log` | Audit log per bulan | **Ya** (per baris, berantai) | Tidak | Tidak |
 | `%LOCALAPPDATA%\GoShell\pending-audit.jsonl` | Antrean kejadian dari proses askpass (host, fingerprint, keputusan — tanpa rahasia), dipindah ke audit log saat app memakai vault | Tidak (sementara) | Tidak | Tidak |
-| `%LOCALAPPDATA%\GoShell\session-keys\<uuid>` | Private key sementara untuk `ssh.exe -i` | Tidak, tetapi ACL hanya user ini; dihapus saat sesi selesai & saat app start | Tidak | Ya |
+| `%LOCALAPPDATA%\GoShell\session-keys\<uuid>` | Private key sementara untuk `ssh.exe -i` — **dienkripsi ulang** (OpenSSH bcrypt-pbkdf + AES) dengan passphrase acak sekali pakai yang hanya diberikan broker askpass | Ya; ACL hanya user ini; dihapus saat sesi selesai & saat app start | Tidak | Ya |
+| `Dokumen\GoShell Logs\*.gslog` (folder bisa diganti) | Rekaman sesi terminal — AES-256-GCM per potongan, kunci per file = HMAC(kunci rekaman dari vault, fileId); rotasi per ukuran (`-partN`), hapus otomatis per umur & total ukuran (Akun → Penyimpanan log) | Ya | Tidak | Ya |
+| Named pipe `goshell-askpass-<pid>-<acak>` | Broker askpass: ssh.exe/askpass meminta password/passphrase/password proxy dengan token per sesi; rahasia tidak pernah ada di environment proses ssh | — (hanya user ini, `CurrentUserOnly`) | Tidak | Tidak |
 | `%LOCALAPPDATA%\GoShell\WebView2\` | Profil WebView2 terminal | — | Tidak | Tidak |
 | `%LOCALAPPDATA%\GoShell\error.log` | Crash log (tanpa rahasia) | Tidak | Tidak | Tidak |
 | `%USERPROFILE%\.ssh\known_hosts` | Kunci host tepercaya (format OpenSSH, dipakai bersama `ssh.exe`) | Tidak (publik) | Tidak | Tidak |
@@ -283,7 +285,7 @@ berfungsi penuh secara lokal.
 | 0.1 | Rebrand, perbaikan keamanan #1–#10, 4 fitur baru, Windows x64/ARM64 |
 | 0.2 | Impor vault Djie Shell, kebijakan organisasi (mis. paksa `tls_verify`), kunci otomatis saat idle |
 | 0.3 | Aplikasi macOS (SwiftUI) memakai core yang sama |
-| later | Dukungan `@cert-authority` penuh, FIDO2/`sk-` key, rekaman sesi terminal opsional |
+| later | Dukungan `@cert-authority` penuh, FIDO2/`sk-` key |
 
 ## 12. Status Implementasi
 

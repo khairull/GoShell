@@ -60,6 +60,16 @@ internal static class Nextcloud
         return $"{u.Scheme}://{u.Authority}{path}";
     }
 
+    /// <summary><paramref name="url"/> berada di bawah <paramref name="server"/> (asal & path dasar sama persis).</summary>
+    internal static bool SameServer(string url, string server)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var u) || !Uri.TryCreate(server, UriKind.Absolute, out var s)) return false;
+        if (!string.IsNullOrEmpty(u.UserInfo)) return false;
+        if (Uri.Compare(u, s, UriComponents.SchemeAndServer, UriFormat.SafeUnescaped, StringComparison.OrdinalIgnoreCase) != 0) return false;
+        var basePath = s.AbsolutePath.TrimEnd('/') + "/";
+        return u.AbsolutePath.StartsWith(basePath, StringComparison.OrdinalIgnoreCase);
+    }
+
     /// <summary>Login Flow v2: buka browser, tunggu pengguna login (maks. 20 menit), simpan app password.</summary>
     public static async Task<Account> SignIn(string serverInput, CancellationToken ct)
     {
@@ -72,8 +82,9 @@ internal static class Nextcloud
         var loginUrl = doc.RootElement.GetProperty("login").GetString()!;
         var token = doc.RootElement.GetProperty("poll").GetProperty("token").GetString()!;
         var endpoint = doc.RootElement.GetProperty("poll").GetProperty("endpoint").GetString()!;
-        // Halaman login harus di server yang sama (cegah redirect ke situs lain)
-        if (!loginUrl.StartsWith(server, StringComparison.OrdinalIgnoreCase) || !endpoint.StartsWith(server, StringComparison.OrdinalIgnoreCase))
+        // Halaman login & polling harus di server yang sama persis (skema + host + port + path dasar).
+        // Bukan sekadar StartsWith: "https://cloud.x" juga cocok dengan "https://cloud.x.evil.com".
+        if (!SameServer(loginUrl, server) || !SameServer(endpoint, server))
             throw new Exception("Respons login tidak berasal dari server yang sama");
         Ui.Open(loginUrl);
 
@@ -90,8 +101,12 @@ internal static class Nextcloud
             if (pr.StatusCode == HttpStatusCode.NotFound) continue; // belum login
             if (!pr.IsSuccessStatusCode) throw new Exception($"Login Nextcloud gagal (HTTP {(int)pr.StatusCode})");
             using var r = JsonDocument.Parse(await pr.Content.ReadAsStringAsync(ct));
+            // App password hanya dipakai untuk server yang dipilih pengguna, bukan alamat lain dari respons
+            var returned = NormalizeServer(r.RootElement.GetProperty("server").GetString() ?? server);
+            if (!string.Equals(returned, server, StringComparison.OrdinalIgnoreCase))
+                throw new Exception($"Server mengembalikan alamat lain ({returned}); login dibatalkan");
             var acc = new Account(
-                NormalizeServer(r.RootElement.GetProperty("server").GetString() ?? server),
+                server,
                 r.RootElement.GetProperty("loginName").GetString() ?? throw new Exception("loginName kosong"),
                 r.RootElement.GetProperty("appPassword").GetString() ?? throw new Exception("appPassword kosong"));
             CredentialStore.Save(Target, JsonSerializer.SerializeToUtf8Bytes(acc));
