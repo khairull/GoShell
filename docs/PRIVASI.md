@@ -10,6 +10,10 @@
     `openid`, `email`, dan `profile`.
   Admin server/penyedia hanya melihat data terenkripsi.
 - Audit log disimpan terenkripsi hanya di perangkat Anda (`%LOCALAPPDATA%\GoShell\audit`) dan tidak disinkron.
+  Masa simpannya bisa diatur (bawaan 12 bulan) di Akun → Penyimpanan log.
+- Rekaman sesi terminal (bila diaktifkan) disimpan **terenkripsi** (`.gslog`) hanya di perangkat Anda dan dihapus
+  otomatis sesuai pengaturan (bawaan: lebih tua dari 30 hari, atau bila total melebihi 500 MB). Ekspor ke teks biasa
+  hanya terjadi atas permintaan Anda.
 - Koneksi keluar yang dibuat GoShell sendiri: server yang Anda hubungkan, Nextcloud/Google (bila sync aktif), dan
   GitHub API untuk memeriksa pembaruan (hanya bila build resmi mengaktifkan updater).
 
