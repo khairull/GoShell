@@ -223,6 +223,7 @@ internal sealed class AppModel
                 var savedJ = v.UpsertHost(oldJ == null ? jh : jh with { Id = oldJ.Id });
                 h = h with { JumpHostId = savedJ.Id };
             }
+            if (Environment.GetEnvironmentVariable("GOSHELL_TEST_X11") == "1") h = h with { X11Forwarding = true };
             var old = v.Hosts().FirstOrDefault(x => x.Label == "server-tes");
             v.UpsertHost(old == null ? h : h with { Id = old.Id });
         }

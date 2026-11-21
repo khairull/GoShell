@@ -39,6 +39,7 @@ internal sealed class TerminalSession
     private SshCommand? _cmd;
     private string? _logId;
     private SessionRecorder? _recorder;
+    private bool _x11Missing;
 
     /// <summary>Folder kerja shell di server (dari OSC 7), bila diketahui.</summary>
     public string? Cwd { get; private set; }
@@ -320,6 +321,8 @@ internal sealed class TerminalSession
             State = Status.Disconnected; Changed?.Invoke();
             return;
         }
+        // Peringatan X11 ditampilkan setelah data pertama (lihat Flush)
+        _x11Missing = Host.X11Forwarding && !X11.ServerRunning();
         State = Status.Connecting;
         ExitCode = null;
         Changed?.Invoke();
@@ -365,6 +368,9 @@ internal sealed class TerminalSession
         if (!_gotData)
         {
             _gotData = true;
+            // Notifikasi app (teks yang disisipkan ke layar ConPTY akan tertimpa saat ConPTY menggambar ulang)
+            if (_x11Missing)
+                _model.Flash($"X11: X server tidak terdeteksi di {X11.Display} — jalankan VcXsrv, X410, atau Xming");
             State = Status.Connected;
             Changed?.Invoke();
             _model.SessionStatusChanged();

@@ -74,7 +74,8 @@ Diperbarui: 2026-11-21. Legenda: ✅ selesai & teruji · 🟡 terkompilasi, **be
 | Split pane (2–4 panel; berdampingan/atas-bawah; panel aktif lewat klik; menu tab) | ✅ 2 panel diuji (split, pindah fokus, ubah susunan); 🟡 grid 3–4 panel belum diuji |
 | Broadcast / multi-exec (panel split atau semua sesi tersambung; konfirmasi + penanda oranye; audit) | ✅ diuji: ketikan masuk ke kedua panel saat aktif, hanya panel aktif saat mati |
 | SFTP ikut folder terminal (OSC 7; menu tab "Buka SFTP di <folder>") | ✅ diuji: `cd` di terminal → panel server SFTP pindah folder; 🟡 baris pengaturan OSC 7 untuk bash/zsh (opsi "Lacak folder terminal", bawaan mati) belum diuji di shell Linux sungguhan |
-| X11, Telnet/serial, Zmodem | ⬜ tahap 6–8 |
+| X11 forwarding per host (`ssh -Y`, DISPLAY bawaan localhost:0.0, deteksi X server + notifikasi) | ✅ diuji: `-Y` terkirim, ssh mengaktifkan forwarding, notifikasi saat X server tidak ada; 🟡 menampilkan aplikasi grafis belum diuji (butuh X server + server Linux) |
+| Telnet/serial, Zmodem | ⬜ tahap 7–8 |
 
 ## Langkah berikutnya
 

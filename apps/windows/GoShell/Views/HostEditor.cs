@@ -31,7 +31,7 @@ internal sealed class HostEditor : Grid
         _original = original;
         _h = original;
         _tags = string.Join(", ", original.Tags);
-        _showAdvanced = original.AgentForwarding || original.JumpHostId != null || original.Proxy != null || !string.IsNullOrEmpty(original.StartupSnippet) || original.Env.Length > 0;
+        _showAdvanced = original.AgentForwarding || original.X11Forwarding || original.JumpHostId != null || original.Proxy != null || !string.IsNullOrEmpty(original.StartupSnippet) || original.Env.Length > 0;
 
         var header = Ui.Columns("*,Auto", 8,
             Ui.Col(2, Ui.Text(IsNew ? "Host Baru" : "Edit Host", 17, FontWeights.Bold),
@@ -272,6 +272,12 @@ internal sealed class HostEditor : Grid
         var fwd = new ToggleSwitch { IsOn = _h.AgentForwarding, OnContent = "", OffContent = "", MinWidth = 0 };
         fwd.Toggled += (_, _) => _h = _h with { AgentForwarding = fwd.IsOn };
         var fwdRow = Ui.Columns("Auto,*,Auto", 10, Ui.Icon(G.Forward, 13, Theme.Text3), Ui.Text("Agent Forwarding", 13), fwd);
+        var x11 = new ToggleSwitch { IsOn = _h.X11Forwarding, OnContent = "", OffContent = "", MinWidth = 0 };
+        x11.Toggled += (_, _) => _h = _h with { X11Forwarding = x11.IsOn };
+        var x11Row = Ui.Columns("Auto,*,Auto", 10, Ui.Icon(G.Apps, 13, Theme.Text3),
+            Ui.Col(1, Ui.Text("X11 Forwarding", 13),
+                Ui.Secondary($"Aplikasi grafis Linux tampil di Windows. Butuh X server (VcXsrv/X410/Xming) di {X11.Display}. Mode trusted: server ini bisa mengakses tampilan X lokalmu — aktifkan hanya untuk server tepercaya.", 11, true)),
+            x11);
 
         var startup = Ui.Field("Startup snippet (dijalankan setelah login)", _h.StartupSnippet ?? "", mono: true);
         startup.TextChanged += (_, _) => _h = _h with { StartupSnippet = startup.Text.Length == 0 ? null : startup.Text };
@@ -305,7 +311,7 @@ internal sealed class HostEditor : Grid
             () => { _h = _h with { Env = [.. _h.Env, new EnvVar("", "")] }; RenderAdvanced(); });
         addEnv.HorizontalAlignment = HorizontalAlignment.Left;
 
-        _advancedCard.Child = EditorCard(null, head, fwdRow, FieldRow(G.Terminal, startup), pickers, env, addEnv);
+        _advancedCard.Child = EditorCard(null, head, fwdRow, x11Row, FieldRow(G.Terminal, startup), pickers, env, addEnv);
     }
 
     /// <summary>Proxy SOCKS5 / HTTP untuk mencapai server (mis. jaringan kantor).</summary>

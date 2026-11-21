@@ -45,6 +45,9 @@ pub struct Host {
     // Lanjutan
     #[serde(default)]
     pub agent_forwarding: bool,
+    /// Teruskan X11 (`ssh -Y`) ke X server lokal (VcXsrv/X410/Xming).
+    #[serde(default)]
+    pub x11_forwarding: bool,
     #[serde(default)]
     pub startup_snippet: Option<String>,
     /// Host lain yang dipakai sebagai jump host (ProxyJump).

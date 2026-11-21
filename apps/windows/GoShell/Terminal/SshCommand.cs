@@ -50,6 +50,8 @@ internal sealed class SshCommand
 #endif
         if (!string.IsNullOrEmpty(host.Username)) Args.AddRange(["-l", host.Username]);
         if (host.AgentForwarding) Args.Add("-A");
+        // X11: trusted (-Y) karena OpenSSH Windows tidak punya xauth untuk forwarding untrusted (-X)
+        if (host.X11Forwarding) Args.AddRange(["-Y", "-o", "ForwardX11Trusted=yes"]);
         // Jump host: ProxyCommand eksplisit (bukan -J) agar kebijakan host key GoShell juga berlaku untuk
         // jump host, dan jump host bisa memakai key-nya sendiri. Data sudah divalidasi (ValidateHost).
         string? jumpKeyFile = null;
@@ -116,6 +118,7 @@ internal sealed class SshCommand
         Env["COLORTERM"] = "truecolor";
         Env["LANG"] = host.Charset.Equals("UTF-8", StringComparison.OrdinalIgnoreCase) ? "en_US.UTF-8" : "C";
         foreach (var (k, v) in proxyEnv) Env[k] = v;
+        if (host.X11Forwarding) Env["DISPLAY"] = X11.Display;
         // Askpass dipakai bila ada rahasia tersimpan atau tidak ada terminal. Tanpa keduanya, ssh bertanya
         // langsung di tab terminal (termasuk konfirmasi fingerprint host baru).
         // Rahasia jump host (password, atau passphrase key-nya) hanya untuk prompt jump host itu sendiri
@@ -124,7 +127,8 @@ internal sealed class SshCommand
         {
             Env["SSH_ASKPASS"] = exe;
             Env["SSH_ASKPASS_REQUIRE"] = "force";
-            Env["DISPLAY"] = ":0";
+            // DISPLAY wajib ada agar ssh memakai askpass; jangan timpa DISPLAY X11
+            if (!Env.TryGetValue("DISPLAY", out var disp) || string.IsNullOrEmpty(disp)) Env["DISPLAY"] = ":0";
             Env["GOSHELL_ASKPASS"] = "1";
             Env["GOSHELL_TARGET_HOST"] = host.Hostname.Trim();
             if (keyFile != null) Env["GOSHELL_KEYFILE"] = keyFile;

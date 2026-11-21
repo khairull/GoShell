@@ -535,6 +535,7 @@ mod tests {
             password: Some("s3cret".into()),
             key_id: None,
             agent_forwarding: false,
+            x11_forwarding: false,
             startup_snippet: None,
             jump_host_id: None,
             proxy: None,

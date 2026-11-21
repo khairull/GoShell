@@ -104,6 +104,7 @@ internal static class Settings
     public const string LogDir = "terminal.logDir";                      // folder log sesi (kosong = Dokumen\GoShell Logs)
     public const string LogRaw = "terminal.logRaw";                      // simpan mentah dengan escape ANSI (default: teks bersih)
     public const string TrackCwd = "terminal.trackCwd";                  // lacak folder kerja (OSC 7) agar SFTP ikut terminal
+    public const string X11Display = "x11.display";                      // DISPLAY untuk X11 forwarding (bawaan localhost:0.0)
     public const string History = "terminal.history";       // simpan riwayat perintah (default aktif)
     public const string LocalShell = "terminal.localShell";   // shell bawaan tab terminal lokal        // daftar database & tabel di kiri
 }
@@ -312,7 +313,7 @@ internal static class HostExt
     public static Host Blank() => new(
         Id: "", Hostname: "", Label: "", Group: null, Tags: [], Color: Theme.HostColors[0],
         Port: 22, Username: "root", Auth: AuthMethod.Password, Password: null, KeyId: null,
-        AgentForwarding: false, StartupSnippet: null, JumpHostId: null, Proxy: null, Env: [],
+        AgentForwarding: false, X11Forwarding: false, StartupSnippet: null, JumpHostId: null, Proxy: null, Env: [],
         Charset: "UTF-8", TerminalTheme: null, UpdatedAt: 0, Deleted: false);
 
     public static string Title(this Host h) => string.IsNullOrEmpty(h.Label) ? h.Hostname : h.Label;
