@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Latar ikon: ungu gelap dengan cahaya lembut di tengah (selaras logo neon #) -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <gradient
+        android:type="radial"
+        android:gradientRadius="80%p"
+        android:centerX="0.5"
+        android:centerY="0.45"
+        android:startColor="#2A1748"
+        android:centerColor="#1A0F2E"
+        android:endColor="#0C0716" />
+</shape>

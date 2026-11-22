@@ -37,11 +37,16 @@ $buildExit = $LASTEXITCODE
 Pop-Location
 if ($buildExit -ne 0) { throw "cargo ndk build gagal" }
 
-# Binding Kotlin dari salah satu .so (metadata UniFFI sama untuk semua ABI)
-$so = Join-Path $jni ($Abi[0] + "\libgoshell_core.so")
+# Binding Kotlin. Build rilis di-strip (profil release `strip = true`) sehingga metadata UniFFI hilang dari .so;
+# binding dibuat dari library host debug yang tidak di-strip — API-nya identik untuk semua target.
 $gen = Join-Path $app "src\main\java"
 Push-Location $core
-& $cargo run --quiet --features bindgen --bin uniffi-bindgen -- generate --library $so --language kotlin --out-dir $gen --no-format
+& $cargo build --quiet --lib
+$targetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $core "target" }
+$hostLib = @("goshell_core.dll", "libgoshell_core.so", "libgoshell_core.dylib") |
+    ForEach-Object { Join-Path $targetDir "debug\$_" } | Where-Object { Test-Path $_ } | Select-Object -First 1
+if (-not $hostLib) { $hostLib = Join-Path $jni ($Abi[0] + "\libgoshell_core.so") }
+& $cargo run --quiet --features bindgen --bin uniffi-bindgen -- generate --library $hostLib --language kotlin --out-dir $gen --no-format
 $bindgenExit = $LASTEXITCODE
 Pop-Location
 if ($bindgenExit -ne 0) { throw "uniffi-bindgen (kotlin) gagal" }

@@ -14,4 +14,8 @@ Pemberitahuan hak cipta dan izin asli dipertahankan di berkas `LICENSE`.
 ## Komponen pihak ketiga
 
 - xterm.js & addon-fit (MIT) — `apps/windows/GoShell/Assets/terminal/LICENSE-xterm.txt`
+- Termux `terminal-emulator` 0.118.0 (Apache License 2.0, dipakai apa adanya) dan `terminal-view` 0.118.0
+  (Apache License 2.0, **disalin dan diubah** di `apps/android/app/src/main/java/id/my/elkhair/goshell/termview/`:
+  paket diganti, `TerminalSession` diganti `TermSession` untuk sesi SSH, keyboard tanpa pembelajaran) —
+  <https://github.com/termux/termux-app>, teks lisensi: `apps/android/LICENSE-termux-Apache-2.0.txt`.
 - Crate Rust dan paket NuGet sesuai lisensi masing-masing (lihat `core/Cargo.lock`, `GoShell.csproj`).

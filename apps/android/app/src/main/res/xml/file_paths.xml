@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Hanya folder ekspor sementara yang bisa dibagikan (ekspor audit CSV atas tindakan pengguna) -->
+<paths>
+    <cache-path name="export" path="export/" />
+</paths>

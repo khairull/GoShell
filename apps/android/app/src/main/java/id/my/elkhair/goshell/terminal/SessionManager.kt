@@ -1,0 +1,57 @@
+package id.my.elkhair.goshell.terminal
+
+import android.content.Context
+import android.content.Intent
+import androidx.core.content.ContextCompat
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import uniffi.goshell_core.SshTarget
+import java.util.UUID
+
+/** Daftar tab terminal yang terbuka; hidup selama proses (tidak ikut terkunci bersama vault). */
+class SessionManager(private val context: Context) {
+    private val _sessions = MutableStateFlow<List<SshTermSession>>(emptyList())
+    val sessions: StateFlow<List<SshTermSession>> = _sessions
+
+    private val _active = MutableStateFlow<String?>(null)
+    val active: StateFlow<String?> = _active
+
+    /** Jumlah port forwarding aktif (diisi ForwardManager) — ikut menjaga foreground service. */
+    var forwardCount: () -> Int = { 0 }
+
+    /** Koneksi lain yang sedang dipakai layar (SFTP, info server, DB) — ikut menjaga foreground service. */
+    private var held = 0
+
+    fun hold() { held++; refreshService() }
+    fun unhold() { held = (held - 1).coerceAtLeast(0); refreshService() }
+
+    fun open(label: String, target: SshTarget): SshTermSession {
+        val s = SshTermSession(context, UUID.randomUUID().toString(), label, target)
+        _sessions.value = _sessions.value + s
+        _active.value = s.id
+        refreshService()
+        return s
+    }
+
+    fun select(id: String?) {
+        _active.value = id
+    }
+
+    fun close(id: String) {
+        val s = _sessions.value.firstOrNull { it.id == id } ?: return
+        s.disconnect()
+        _sessions.value = _sessions.value - s
+        if (_active.value == id) _active.value = _sessions.value.lastOrNull()?.id
+        refreshService()
+    }
+
+    fun get(id: String?) = _sessions.value.firstOrNull { it.id == id }
+
+    fun refreshService() = startService(context, _sessions.value.size + forwardCount() + held)
+}
+
+/** Mulai/hentikan foreground service sesuai jumlah sesi + forwarding. */
+internal fun startService(context: Context, count: Int) {
+    val i = Intent(context, SessionService::class.java).putExtra(SessionService.EXTRA_COUNT, count)
+    if (count > 0) ContextCompat.startForegroundService(context, i) else context.stopService(i)
+}

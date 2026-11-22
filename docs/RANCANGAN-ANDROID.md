@@ -257,6 +257,58 @@ unggah (`If-Match`; 412 → tarik, merge, ulangi). Offline: pakai salinan lokal,
 **Selesai bila:** semua uji E2E Windows di STATUS.md lulus ulang memakai core baru.
 
 ### Fase 2 — MVP Android v0.1 (± 6–8 minggu)
+
+Iterasi 1 (2026-11-21) — status: 🟢 teruji di emulator · 🟡 terkompilasi, belum teruji · ⬜ belum.
+- 🟢 Buat/buka vault dengan master password; `enable_known_hosts` + audit aktif saat dibuka; `FLAG_SECURE`.
+- 🟡 Buka dengan biometrik (`core/BiometricUnlock.kt`: AES-256-GCM di Keystore, StrongBox bila ada,
+  `BIOMETRIC_STRONG`, tidak berlaku bila biometrik baru didaftarkan) — emulator belum punya sidik jari terdaftar.
+- 🟡 Kunci otomatis (60 dtk di latar, 5 mnt idle) — kode ada, belum diuji waktu nyata.
+- 🟢 Daftar host dari vault (grup, warna, cari); 🟢 buka terminal ke host (password; key & jump host via
+  `core/HostTargets.kt` 🟡).
+- 🟢 Terminal: `TerminalView` Termux disalin ke `termview/` (TerminalSession lokal diganti `TermSession` → `SshTermSession`
+  di atas `ShellSession` core); dialog fingerprint (host baru → percayai → tersimpan di vault, sambung berikutnya tanpa
+  dialog); `exit`/Ctrl+D → "Sesi selesai (exit 0)"; sambung ulang; tab sesi. OSC 52 (server menulis clipboard) diabaikan;
+  paste lewat bracketed paste; keyboard sistem tanpa pembelajaran (`IME_FLAG_NO_PERSONALIZED_LEARNING`, input berbasis karakter).
+- 🟢 Keyboard fisik: deteksi (`qwerty` + tidak tersembunyi) → baris ekstra & keyboard layar disembunyikan; Ctrl+D lewat
+  keyboard fisik sampai ke server; Ctrl+Shift+V = tempel. 🟡 Baris tombol ekstra (ESC/CTRL/ALT/TAB/panah/HOME/END/PGUP/PGDN,
+  modifier sekali-tekan & kunci dengan tekan lama) — emulator melaporkan keyboard fisik sehingga baris tidak tampil.
+- 🟡 Foreground service `specialUse` selama ada sesi (notifikasi tanpa nama host).
+- ⬜ GoKeyboard (keyboard di dalam app, K4) · ⬜ Sync GoCloud/Google (login Custom Tab, simpan token di Keystore,
+  pulihkan vault di perangkat baru) · ⬜ halaman Known Hosts (termasuk konflik) · ⬜ halaman Audit · ⬜ edit host & snippet ·
+  ⬜ opsi "baris ekstra: otomatis/selalu/sembunyi" · ⬜ izin notifikasi Android 13+.
+
+Iterasi 2 (2026-11-22):
+- 🟢 Sync GoCloud: Login Flow v2 (browser), app password di `core/SecureStore.kt` (AES-GCM, kunci Keystore),
+  sync saat vault dibuka + tiap 5 menit + setelah mempercayai host; diuji terhadap server tiruan
+  (`adb reverse tcp:8090` → `http://127.0.0.1:8090`): login → unggah salinan pertama (`GOSH`) → data app dihapus →
+  "Pulihkan dari GoCloud" → master password → host **dan known_hosts** kembali; sambung ke host tanpa dialog fingerprint.
+  🟡 Ganti master password di perangkat lain (`NeedsPassword` → `adopt_remote`) — kode ada, belum diuji di app.
+  ⬜ Google Drive (butuh OAuth Client ID Android).
+- 🟢 Halaman Pengaturan, Known Hosts (daftar, konflik, hapus), Audit (status integritas OK, 30 hari).
+  🟡 Ekspor CSV lewat share sheet (FileProvider `cache/export` saja).
+- 🟢 Kunci otomatis setelah 60 dtk di latar (diuji 68 dtk → layar "Vault terkunci").
+- 🟢 Baris tombol ekstra (mode Otomatis/Selalu/Sembunyi): CTRL sekali-tekan + `d` → Ctrl+D sampai ke server.
+- 🟡 GoKeyboard (keyboard di dalam app, bawaan): huruf/angka/simbol 3 lapis, shift & caps lock, CTRL, ⌫/spasi berulang;
+  keyboard sistem diputus dari terminal (`onCheckIsTextEditor` = false) saat GoKeyboard aktif. Emulator selalu
+  melaporkan keyboard fisik sehingga GoKeyboard belum tampil saat diuji — perlu HP sungguhan.
+- Uji build debug saja: `am start ... --es goshell.server <url>` mengisi alamat server GoCloud bawaan (diabaikan di rilis).
+- Catatan: satu permintaan *mulai login* (tanpa kredensial) sempat terkirim ke gocloud.gorontaloprov.go.id saat uji;
+  menutup dialog login kini otomatis menghentikan polling (coroutine terikat dialog).
+
+Iterasi 3 (2026-11-22) — penyelesaian Fase 2:
+- 🟢 Tambah/ubah/hapus host (key hanya dipilih dari Keychain tersinkron, jump host, proxy, grup, tag, warna) —
+  host baru → dialog fingerprint server kedua (kunci berbeda) muncul dengan benar.
+- 🟡 Snippet: kelola (tab Snippet) + tombol ⚡ di terminal menempel perintah (bracketed paste, tidak langsung dieksekusi).
+- 🟡 Google Drive lewat Google Identity Services (Authorization API, scope `drive.appdata`, token berumur pendek,
+  tanpa client secret/refresh token di app): hubungkan, sync, "Pulihkan dari Google Drive". **Butuh OAuth Client ID
+  tipe Android** (package + SHA-1) di Google Cloud Console sebelum bisa dipakai — belum diuji.
+- 🟢 Izin notifikasi Android 13+ diminta saat sesi pertama dibuka.
+- 🟢 Tata letak edge-to-edge (Android 15+): bar tab terminal tidak lagi tertutup status bar (bug ditemukan saat uji).
+- 🟢 Pesan error core dipetakan ke bahasa Indonesia tanpa `msg=` mentah.
+- 🟢 Kunci otomatis tidak memotong alur yang dibuka app sendiri (pemilih file, biometrik, login): batas latar memakai
+  batas idle (5 mnt), bukan 60 dtk (bug ditemukan saat uji — hasil pemilih file hilang karena vault terkunci).
+
+Daftar asli:
 - [ ] Onboarding, unlock master password + biometrik, kunci otomatis, kontrol §6.2.
 - [ ] Sync GoCloud + Google, merge, offline.
 - [ ] Daftar host (grup, tag, warna, cari), edit host & snippet.
@@ -268,14 +320,42 @@ unggah (`If-Match`; 412 → tarik, merge, ulangi). Offline: pakai salinan lokal,
 **Selesai bila:** host & key yang dibuat di Windows terpakai di Android setelah sync; host yang dipercaya di Windows
 tidak memunculkan dialog di Android; vim/htop/tmux tampil benar; uji keamanan §10 lulus.
 
-### Fase 3 — v0.2 Android (± 4 minggu)
-- [ ] SFTP (satu panel, Storage Access Framework, perlindungan path traversal yang sama).
-- [ ] Port forwarding L/R/D (`forward.rs`) di foreground service.
-- [ ] Info server, alat jaringan bawaan, integrasi Termux.
-- [ ] Layout tablet.
+Iterasi 4 (2026-11-22) — identitas & tampilan:
+- Package/application ID: **`id.my.elkhair.goshell`** (T2). Paket lama `id.go.gorontaloprov.goshell` harus dihapus manual
+  dari perangkat uji (data tidak berpindah — vault dipulihkan lewat GoCloud/Google atau dibuat ulang).
+- Ikon adaptif dari logo neon "#" (latar ungu gelap, zona aman), ikon bertema/monokrom Android 13+, ikon notifikasi siluet,
+  splash screen Android 12+, logo di layar buka vault & Pengaturan.
+- Tema Material 3 merek (ungu → magenta → oranye di latar ungu sangat gelap), sudut membulat, kartu host dengan avatar ikon OS,
+  tag berwarna, navigasi bawah berikon, FAB "+ Host", bottom sheet aksi host, ikon status sync, Pengaturan berbentuk kartu,
+  keadaan kosong berikon, ikon di SFTP/Forward/DB/Alat/terminal.
+- APK rilis 3 ABI (`arm64-v8a`, `armeabi-v7a` untuk HP 32-bit seperti Galaxy A10s, `x86_64` emulator): ±71 MB.
+  Terpasang di Galaxy A33 5G (Android 16) & Galaxy A10s (Android 11). Masih ditandatangani **kunci debug** (uji).
+- Build debug saja: `am start ... --ez goshell.screenshots true` mematikan FLAG_SECURE untuk meninjau desain.
 
-### Fase 4 — v0.3 Android
-- [ ] Klien database (antarmuka query sederhana), dimuat sebagai feature flag Cargo agar ukuran APK terkendali.
+### Fase 3 — v0.2 Android (± 4 minggu) — dikerjakan 2026-11-22
+- 🟢 SFTP satu panel (`ui/SftpScreen.kt`): daftar folder, masuk/keluar folder, buat folder, ganti nama, hapus;
+  **unduh** ke lokasi pilihan pengguna (SAF `CreateDocument`) dan **unggah** banyak file (SAF `OpenMultipleDocuments`),
+  lewat folder sementara privat `cache/sftp` yang dibersihkan; file kosong dihapus bila unduhan gagal; sambung ulang
+  otomatis sekali bila sesi putus. Diuji: unduh `catatan.txt` (isi benar), unggah ke `/dokumen`, buat folder.
+- 🟢 Port forwarding L/R/D — core `forward.rs` (`Forwarder`): Local `direct-tcpip`, Remote `tcpip-forward` +
+  kanal `forwarded-tcpip` (rute per port di handler klien), Dynamic = SOCKS5 (tanpa auth, CONNECT, IPv4/IPv6/domain).
+  Bind non-loopback wajib izin eksplisit (`allow_non_loopback`) + peringatan di UI. Tes core `tests/forward_tools.rs`
+  (L, D, R lewat server uji yang kini mendukung `tcpip-forward`; bind 0.0.0.0 tanpa izin ditolak; SOCKS dengan auth ditolak).
+  App: tab Forward (kelola, start/stop, jumlah koneksi); diuji `-L 127.0.0.1:8080 → 127.0.0.1:80` dari emulator.
+- 🟢 Foreground service menjaga terminal, forwarding, **dan** layar SFTP/Info/DB yang terbuka (bug ditemukan saat uji:
+  sesi SFTP putus ketika pemilih file membuat app ke latar).
+- 🟢 Alat jaringan (core `tools.rs`, tab Alat): Ping TCP (4×, ms), DNS, cek sertifikat TLS (subjek, penerbit, masa berlaku,
+  SAN, protokol, panjang rantai, SHA-256, tepercaya/tidak + alasan) — diuji di emulator & tes core (CA kustom vs tak dikenal).
+  ICMP ping/traceroute tidak tersedia (butuh root). Tombol "Buka Termux" bila Termux terpasang (tanpa berbagi data).
+- 🟡 Info server (`ServerMonitor`): spesifikasi + pemakaian live tiap 3 dtk — server uji tidak mendukung `exec`, jadi
+  hanya jalur error yang teruji; perlu server Linux sungguhan.
+- 🟢 Layout tablet/layar lebar (≥ 840 dp): daftar di kiri, terminal di kanan (diuji dengan `wm size 1600x2560`).
+
+### Fase 4 — v0.3 Android — dikerjakan 2026-11-22
+- 🟢 Klien database (tab DB): koneksi dari vault (tambah/ubah/hapus, TLS terverifikasi bawaan + peringatan, CA kustom,
+  lewat tunnel SSH), editor query, hasil berbentuk tabel, daftar tabel (ketuk = pratinjau 100 baris). Diuji dengan SQLite
+  lokal (create/insert/select). 🟡 PostgreSQL/MySQL/SQL Server/Redis/MongoDB/ClickHouse belum diuji (tanpa server DB/Docker).
+- ⬜ Feature flag Cargo untuk driver DB (ukuran APK): belum — lihat ukuran APK rilis di bawah.
 
 ## 10. Pengujian
 
@@ -313,6 +393,6 @@ tidak memunculkan dialog di Android; vim/htop/tmux tampil benar; uji keamanan §
 | # | Pertanyaan | Usulan |
 |---|---|---|
 | T1 | Distribusi: Play Store, APK internal (MDM/unduhan Pemprov), atau keduanya? | Mulai APK internal; Play Store menyusul |
-| T2 | Package name / application ID | `id.go.gorontaloprov.goshell` |
+| T2 | Package name / application ID | ✅ Diputuskan 2026-11-22: `id.my.elkhair.goshell` |
 | T3 | Waktu kunci otomatis bawaan | 60 dtk background, 5 mnt idle |
 | T4 | Perangkat dinas yang akan dipakai uji | Perlu daftar merek/versi Android |

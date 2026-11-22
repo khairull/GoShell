@@ -1,0 +1,68 @@
+name: Android
+
+# Build APK Android (core Rust via cargo-ndk + app Kotlin/Compose). Push tag `android-v*` untuk APK rilis
+# bertanda tangan + SHA256SUMS.txt. Semua action di-pin ke commit SHA (sama dengan release.yml).
+# Kunci rilis (secret): GOSHELL_ANDROID_KEYSTORE_B64, GOSHELL_KEYSTORE_PASSWORD, GOSHELL_KEY_ALIAS, GOSHELL_KEY_PASSWORD.
+on:
+  push:
+    tags: ["android-v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          targets: aarch64-linux-android,x86_64-linux-android
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: core -> target
+
+      - name: Tes core
+        working-directory: core
+        shell: pwsh
+        env:
+          AWS_LC_SYS_PREBUILT_NASM: "1"
+        run: cargo test --lib --tests
+
+      - name: Build core Android (rilis)
+        shell: pwsh
+        run: |
+          cargo install cargo-ndk --locked --version 4.1.2
+          $env:ANDROID_NDK_HOME = $env:ANDROID_NDK_LATEST_HOME
+          ./scripts/build-core-android.ps1 -Release
+
+      - name: Build APK rilis
+        working-directory: apps/android
+        shell: pwsh
+        env:
+          GOSHELL_KEYSTORE_PASSWORD: ${{ secrets.GOSHELL_KEYSTORE_PASSWORD }}
+          GOSHELL_KEY_ALIAS: ${{ secrets.GOSHELL_KEY_ALIAS }}
+          GOSHELL_KEY_PASSWORD: ${{ secrets.GOSHELL_KEY_PASSWORD }}
+          KEYSTORE_B64: ${{ secrets.GOSHELL_ANDROID_KEYSTORE_B64 }}
+        run: |
+          $env:JAVA_HOME = $env:JAVA_HOME_17_X64
+          if ($env:KEYSTORE_B64) {
+            $ks = Join-Path $env:RUNNER_TEMP "goshell-release.jks"
+            [IO.File]::WriteAllBytes($ks, [Convert]::FromBase64String($env:KEYSTORE_B64))
+            $env:GOSHELL_KEYSTORE = $ks
+          }
+          ./gradlew.bat assembleRelease --no-daemon
+          $apk = Get-ChildItem app/build/outputs/apk/release/*.apk | Select-Object -First 1
+          New-Item -ItemType Directory -Force ../../dist | Out-Null
+          Copy-Item $apk.FullName ../../dist/GoShell-Android.apk
+          (Get-FileHash ../../dist/GoShell-Android.apk -Algorithm SHA256).Hash.ToLower() + "  GoShell-Android.apk" | Out-File -Encoding ascii ../../dist/SHA256SUMS-android.txt
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: goshell-android
+          path: dist/*

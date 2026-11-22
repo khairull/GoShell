@@ -1,0 +1,39 @@
+package id.my.elkhair.goshell.core
+
+import android.content.Context
+
+/** Preferensi UI (bukan rahasia) — SharedPreferences privat, dikecualikan dari backup. */
+object Prefs {
+    enum class KeyboardMode(val label: String) {
+        /** Keyboard terminal di dalam app (K4): ketikan tidak melewati keyboard pihak ketiga. */
+        GOSHELL("Keyboard GoShell (bawaan, paling aman)"),
+        SYSTEM("Keyboard sistem + baris ekstra (swipe/dikte)"),
+    }
+
+    enum class ExtraKeysMode(val label: String) {
+        AUTO("Otomatis (sembunyi bila ada keyboard fisik)"),
+        ALWAYS("Selalu tampil"),
+        HIDDEN("Sembunyikan"),
+    }
+
+    private fun sp(ctx: Context) = ctx.getSharedPreferences("ui", Context.MODE_PRIVATE)
+
+    fun keyboardMode(ctx: Context) =
+        runCatching { KeyboardMode.valueOf(sp(ctx).getString("keyboard", null) ?: "") }.getOrDefault(KeyboardMode.GOSHELL)
+
+    fun setKeyboardMode(ctx: Context, m: KeyboardMode) = sp(ctx).edit().putString("keyboard", m.name).apply()
+
+    fun extraKeysMode(ctx: Context) =
+        runCatching { ExtraKeysMode.valueOf(sp(ctx).getString("extraKeys", null) ?: "") }.getOrDefault(ExtraKeysMode.AUTO)
+
+    fun setExtraKeysMode(ctx: Context, m: ExtraKeysMode) = sp(ctx).edit().putString("extraKeys", m.name).apply()
+
+    private fun debuggable(ctx: Context) = (ctx.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
+
+    /** Hanya build debug: server GoCloud bawaan untuk uji (diisi lewat `am start --es goshell.server <url>`). */
+    fun debugServer(ctx: Context): String? = if (debuggable(ctx)) sp(ctx).getString("debugServer", null) else null
+
+    fun setDebugServer(ctx: Context, url: String?) {
+        if (debuggable(ctx)) sp(ctx).edit().putString("debugServer", url).apply()
+    }
+}

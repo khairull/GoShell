@@ -1,194 +1,190 @@
-package id.go.gorontaloprov.goshell
+package id.my.elkhair.goshell
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
-import android.system.Os
 import android.view.WindowManager
-import androidx.activity.ComponentActivity
-import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.*
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.*
+import androidx.compose.material.icons.rounded.Lan
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import uniffi.goshell_core.*
-import java.io.File
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.core.content.ContextCompat
+import androidx.fragment.app.FragmentActivity
+import id.my.elkhair.goshell.core.HostTargets
+import id.my.elkhair.goshell.core.Prefs
+import id.my.elkhair.goshell.terminal.TerminalScreen
+import id.my.elkhair.goshell.ui.*
+import uniffi.goshell_core.DbConnection
+import uniffi.goshell_core.Host
 
-/**
- * Bukti konsep Fase 0 (docs/RANCANGAN-ANDROID.md §9):
- * core Rust termuat, vault (termasuk salinan dari Windows) bisa dibuka, dan koneksi SSH/SFTP
- * lewat russh berjalan dengan alur verifikasi fingerprint host.
- */
-class MainActivity : ComponentActivity() {
+/** FragmentActivity: dibutuhkan BiometricPrompt & Google Authorization. */
+class MainActivity : FragmentActivity() {
+    private val app get() = application as GoShellApp
+
+    private val notifPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    private val localNetPermission = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        localNetworkGranted.value = id.my.elkhair.goshell.core.LocalNetwork.granted(this)
+    }
+    val localNetworkGranted = mutableStateOf(true)
+
+    /** Android 16+: minta izin akses jaringan lokal (server/GoCloud di IP privat kantor). */
+    fun requestLocalNetwork() {
+        val p = id.my.elkhair.goshell.core.LocalNetwork.permissions()
+        if (p.isNotEmpty()) { app.vaults.launchingExternal(); localNetPermission.launch(p) }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        localNetworkGranted.value = id.my.elkhair.goshell.core.LocalNetwork.granted(this)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // Blokir screenshot / rekam layar / pratinjau recents
-        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        // Fase 0: known_hosts di folder privat app (Fase 1 pindah ke vault, K6)
-        Os.setenv("GOSHELL_KNOWN_HOSTS", File(filesDir, "known_hosts").absolutePath, true)
-        setContent { MaterialTheme(colorScheme = darkColorScheme()) { Surface { PocScreen(filesDir) } } }
+        // Blokir screenshot / rekam layar / pratinjau recents (RANCANGAN-ANDROID §6.2)
+        // (Build debug saja: `--ez goshell.screenshots true` untuk meninjau desain; rilis selalu FLAG_SECURE)
+        val debuggable = (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        if (!(debuggable && intent.getBooleanExtra("goshell.screenshots", false))) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        // Uji (build debug saja): server GoCloud tiruan
+        intent.getStringExtra("goshell.server")?.let { Prefs.setDebugServer(this, it) }
+        app.google.attach(this)
+        setContent {
+            GoShellTheme {
+                Surface(color = MaterialTheme.colorScheme.background) { Root(app, requestNotifications = ::requestNotifications) }
+            }
+        }
+    }
+
+    /** Android 13+: notifikasi foreground service (sesi tetap hidup di latar). Diminta saat sesi pertama dibuka. */
+    private fun requestNotifications() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
+
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        app.vaults.touch()
     }
 }
 
-private data class PendingTrust(val err: CoreException.UnknownHostKey)
-
-/** Pesan error yang bisa dibaca; varian tanpa field (mis. WrongPassword) tidak punya `message`. */
-private fun CoreException.describe(): String = when (this) {
-    is CoreException.WrongPassword -> "Master password salah"
-    is CoreException.WeakPassword -> "Master password minimal 10 karakter"
-    is CoreException.AuthFailed -> "Login ditolak server — periksa username, password, atau key"
-    is CoreException.HostKeyChanged -> "Kunci server $host:$port BERUBAH ($fingerprint). Koneksi ditolak."
-    else -> message?.takeIf { it.isNotBlank() } ?: javaClass.simpleName
+private sealed interface Page {
+    data object Main : Page
+    data object Terminal : Page
+    data object Settings : Page
+    data object KnownHosts : Page
+    data object Audit : Page
+    data class EditHost(val host: Host) : Page
+    data class Sftp(val host: Host) : Page
+    data class Info(val host: Host) : Page
+    data class EditDb(val conn: DbConnection) : Page
+    data class Db(val conn: DbConnection) : Page
 }
 
 @Composable
-private fun PocScreen(dir: File) {
-    val scope = rememberCoroutineScope()
-    val ctx = androidx.compose.ui.platform.LocalContext.current
-    val vaultFile = File(dir, "vault.goshell")
+private fun Root(app: GoShellApp, requestNotifications: () -> Unit) {
+    val vault by app.vaults.vault.collectAsState()
+    var page by remember { mutableStateOf<Page>(Page.Main) }
+    var tab by remember { mutableStateOf(MainTab.HOSTS) }
+    val sessions by app.sessions.sessions.collectAsState()
+    val v = vault
+    if (v == null) {
+        // Halaman berisi data vault tidak dipulihkan setelah terkunci (terminal yang berjalan tetap)
+        if (page != Page.Terminal) page = Page.Main
+        UnlockScreen(app)
+        return
+    }
+    val wide = LocalConfiguration.current.screenWidthDp >= 840
+    LocalNetworkPrompt()
+    val back = { page = Page.Main }
+    val trusted = { app.sync.syncNow() }
 
-    var vault by remember { mutableStateOf<Vault?>(null) }
-    var exists by remember { mutableStateOf(vaultExists(vaultFile.absolutePath)) }
-    var master by remember { mutableStateOf("") }
-    var status by remember { mutableStateOf("") }
-
-    var host by remember { mutableStateOf("10.0.2.2") }
-    var port by remember { mutableStateOf("2222") }
-    var user by remember { mutableStateOf("uji") }
-    var pass by remember { mutableStateOf("") }
-    var keyPem by remember { mutableStateOf<String?>(null) }
-    var result by remember { mutableStateOf("") }
-    var pending by remember { mutableStateOf<PendingTrust?>(null) }
-    var busy by remember { mutableStateOf(false) }
-
-    val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        runCatching {
-            ctx.contentResolver.openInputStream(uri)!!.use { input ->
-                val tmp = File(dir, "vault.goshell.tmp")
-                tmp.outputStream().use { input.copyTo(it) }
-                tmp.renameTo(vaultFile)
+    fun openHost(a: HostAction) {
+        when (a) {
+            is HostAction.Terminal -> {
+                app.sessions.open(a.host.label.ifBlank { a.host.hostname }, HostTargets.target(v, a.host))
+                v.audit("ssh.open.android", "${a.host.username}@${a.host.hostname}:${a.host.port}", a.host.label, true)
+                requestNotifications()
+                if (!wide) page = Page.Terminal
             }
-        }.onSuccess {
-            vault = null; exists = vaultExists(vaultFile.absolutePath)
-            status = "Vault diimpor. Masukkan master password."
-        }.onFailure { status = "Impor gagal: ${it.message}" }
+            is HostAction.Sftp -> page = Page.Sftp(a.host)
+            is HostAction.Info -> page = Page.Info(a.host)
+            is HostAction.Edit -> page = Page.EditHost(a.host)
+        }
     }
 
-    fun target() = SshTarget(
-        hostname = host.trim(), port = (port.toIntOrNull() ?: 22).toUShort(), username = user.trim(),
-        password = pass.ifEmpty { null }, privateKey = keyPem, passphrase = null,
-        useAgent = false, proxy = null, jump = null,
+    when (val p = page) {
+        Page.Terminal -> {
+            BackHandler(onBack = back)
+            TerminalScreen(app.sessions, v, onBack = back, onTrusted = trusted)
+        }
+        Page.Settings -> SettingsScreen(app, v, onOpen = { page = if (it == "audit") Page.Audit else Page.KnownHosts }, onBack = back)
+        Page.KnownHosts -> KnownHostsScreen(v, onChanged = trusted, onBack = { page = Page.Settings })
+        Page.Audit -> AuditScreen(v, onBack = { page = Page.Settings })
+        is Page.EditHost -> HostEditor(v, p.host, onSaved = { trusted(); back() }, onBack = back)
+        is Page.Sftp -> SftpScreen(p.host.label.ifBlank { p.host.hostname }, HostTargets.target(v, p.host), onTrusted = trusted, onBack = back)
+        is Page.Info -> ServerInfoScreen(p.host.label.ifBlank { p.host.hostname }, HostTargets.target(v, p.host), onTrusted = trusted, onBack = back)
+        is Page.EditDb -> DbEditor(v, p.conn, onDone = { trusted(); back() })
+        is Page.Db -> DbClientScreen(v, p.conn, onTrusted = trusted, onBack = back)
+        Page.Main -> {
+            val main = @Composable { mod: Modifier ->
+                androidx.compose.foundation.layout.Box(mod) {
+                    MainScreen(
+                        app, v, tab, onTab = { tab = it }, onHost = ::openHost,
+                        onDb = { c, edit -> page = if (edit) Page.EditDb(c) else Page.Db(c) },
+                        onOpenTerminal = if (wide) null else ({ page = Page.Terminal }),
+                        onSettings = { page = Page.Settings },
+                    )
+                }
+            }
+            // Tablet / layar lebar: daftar di kiri, terminal di kanan
+            if (wide && sessions.isNotEmpty()) Row(Modifier.fillMaxSize()) {
+                main(Modifier.weight(0.38f))
+                VerticalDivider()
+                androidx.compose.foundation.layout.Box(Modifier.weight(0.62f)) {
+                    TerminalScreen(app.sessions, v, onBack = {}, onTrusted = trusted)
+                }
+            } else main(Modifier.fillMaxSize())
+        }
+    }
+}
+
+/** Sekali setelah vault dibuka (Android 16+): jelaskan lalu minta izin akses jaringan lokal. */
+@Composable
+private fun LocalNetworkPrompt() {
+    val activity = androidx.compose.ui.platform.LocalContext.current as MainActivity
+    val granted by activity.localNetworkGranted
+    val sp = remember { activity.getSharedPreferences("ui", android.content.Context.MODE_PRIVATE) }
+    var show by remember { mutableStateOf(id.my.elkhair.goshell.core.LocalNetwork.needed() && !sp.getBoolean("localNetAsked", false)) }
+    if (!show || granted && id.my.elkhair.goshell.core.LocalNetwork.granted(activity)) return
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = { show = false; sp.edit().putBoolean("localNetAsked", true).apply() },
+        icon = { androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Rounded.Lan, null) },
+        title = { androidx.compose.material3.Text("Akses jaringan lokal") },
+        text = {
+            androidx.compose.material3.Text(
+                "Android 16+ memblokir aplikasi menjangkau alamat jaringan lokal/kantor (10.x, 172.16.x, 192.168.x) " +
+                    "tanpa izin. GoShell membutuhkannya untuk server SSH di LAN dan GoCloud yang diakses lewat jaringan internal. " +
+                    "Izin ini tidak dipakai untuk lokasi."
+            )
+        },
+        confirmButton = {
+            androidx.compose.material3.Button(onClick = {
+                show = false; sp.edit().putBoolean("localNetAsked", true).apply(); activity.requestLocalNetwork()
+            }) { androidx.compose.material3.Text("Izinkan") }
+        },
+        dismissButton = {
+            androidx.compose.material3.TextButton(onClick = { show = false; sp.edit().putBoolean("localNetAsked", true).apply() }) {
+                androidx.compose.material3.Text("Nanti")
+            }
+        },
     )
-
-    fun testSftp() {
-        busy = true; result = "Menyambung…"
-        scope.launch {
-            result = try {
-                val c = SftpClient.connect(target())
-                val home = c.home()
-                val items = c.list(home)
-                c.disconnect()
-                c.close() // lepas handle Rust
-                vault?.audit("ssh.connect", "${user}@${host}:${port}", "PoC Android SFTP", true)
-                "✓ Login berhasil. $home (${items.size} entri)\n" +
-                    items.take(20).joinToString("\n") { (if (it.isDir) "d " else "- ") + it.name }
-            } catch (e: CoreException.UnknownHostKey) {
-                pending = PendingTrust(e); "Server belum dikenal — verifikasi fingerprint."
-            } catch (e: CoreException) {
-                "✗ ${e.describe()}"
-            } finally { busy = false }
-        }
-    }
-
-    Column(Modifier.fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("GoShell Android — PoC Fase 0", style = MaterialTheme.typography.titleLarge)
-        Text("goshell-core ${coreVersion()}", style = MaterialTheme.typography.bodySmall)
-
-        HorizontalDivider()
-        Text("Vault", style = MaterialTheme.typography.titleMedium)
-        if (vault == null) {
-            Text(if (exists) "Vault ditemukan di perangkat." else "Belum ada vault. Buat baru atau impor vault.goshell dari Windows.")
-            OutlinedTextField(master, { master = it }, label = { Text("Master password") }, singleLine = true,
-                visualTransformation = PasswordVisualTransformation(),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
-                modifier = Modifier.fillMaxWidth())
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(enabled = master.isNotEmpty(), onClick = {
-                    scope.launch {
-                        status = try {
-                            val v = withContext(Dispatchers.Default) {
-                                if (exists) Vault.unlock(vaultFile.absolutePath, master) else Vault.create(vaultFile.absolutePath, master)
-                            }
-                            v.enableAudit(File(dir, "audit").absolutePath, 12u)
-                            v.audit("vault.unlock", "android", "PoC", true)
-                            vault = v; exists = true; master = ""
-                            "✓ Vault terbuka: ${v.hosts().size} host, ${v.keys().size} key"
-                        } catch (e: CoreException) { "✗ ${e.describe()}" }
-                    }
-                }) { Text(if (exists) "Buka" else "Buat") }
-                OutlinedButton(onClick = { importer.launch(arrayOf("*/*")) }) { Text("Impor dari file") }
-            }
-        } else {
-            val v = vault!!
-            Text("Host di vault (ketuk untuk memakai):")
-            v.hosts().forEach { h ->
-                TextButton(onClick = {
-                    host = h.hostname; port = h.port.toString(); user = h.username; pass = h.password ?: ""
-                    keyPem = h.keyId?.let { id -> v.keys().firstOrNull { it.id == id }?.privateKey }
-                }) { Text("${h.label}  ·  ${h.username}@${h.hostname}:${h.port}") }
-            }
-            OutlinedButton(onClick = { vault = null; keyPem = null; pass = "" }) { Text("Kunci vault") }
-        }
-        if (status.isNotEmpty()) Text(status)
-
-        HorizontalDivider()
-        Text("Tes SSH / SFTP (russh)", style = MaterialTheme.typography.titleMedium)
-        OutlinedTextField(host, { host = it }, label = { Text("Host") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(port, { port = it }, label = { Text("Port") }, singleLine = true, modifier = Modifier.width(100.dp))
-            OutlinedTextField(user, { user = it }, label = { Text("User") }, singleLine = true, modifier = Modifier.weight(1f))
-        }
-        OutlinedTextField(pass, { pass = it }, label = { Text("Password") }, singleLine = true,
-            visualTransformation = PasswordVisualTransformation(),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
-            modifier = Modifier.fillMaxWidth())
-        if (keyPem != null) Text("Memakai SSH key dari vault", style = MaterialTheme.typography.bodySmall)
-        Button(enabled = !busy, onClick = { testSftp() }) { Text("Sambung & daftar folder home") }
-        if (result.isNotEmpty()) Text(result, fontFamily = FontFamily.Monospace)
-    }
-
-    pending?.let { p ->
-        AlertDialog(
-            onDismissRequest = { pending = null },
-            title = { Text("Server belum dikenal") },
-            text = {
-                Text("${p.err.host}:${p.err.port}\n${p.err.algorithm}\n\nSHA256 fingerprint:\n${p.err.fingerprint}\n\n" +
-                    "Cocokkan dengan fingerprint dari admin server sebelum melanjutkan.", fontFamily = FontFamily.Monospace)
-            },
-            confirmButton = {
-                Button(onClick = {
-                    knownHostsTrust(p.err.host, p.err.port, p.err.pubkey)
-                    vault?.audit("hostkey.trusted", "${p.err.host}:${p.err.port}", p.err.fingerprint, true)
-                    pending = null; testSftp()
-                }) { Text("Percayai & lanjutkan") }
-            },
-            dismissButton = {
-                TextButton(onClick = {
-                    vault?.audit("hostkey.rejected", "${p.err.host}:${p.err.port}", p.err.fingerprint, true)
-                    pending = null; result = "Dibatalkan."
-                }) { Text("Batal") }
-            },
-        )
-    }
 }

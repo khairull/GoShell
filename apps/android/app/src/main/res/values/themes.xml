@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Tema jendela (sebelum Compose tampil): gelap, tanpa kilatan putih -->
+    <style name="Theme.GoShell" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/goshell_bg</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+
+    <color name="goshell_bg">#0C0716</color>
+</resources>
