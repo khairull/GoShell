@@ -91,6 +91,17 @@ impl Vault {
     /// Ganti master password: verifikasi password lama, buat salt & kunci baru, simpan ulang.
     /// Setelah ini app harus memperbarui kunci Windows Hello dan mengunggah vault ke Drive.
     pub fn change_password(&self, old_password: String, new_password: String) -> Result<(), CoreError> {
+        self.change_password_keep_old(old_password, new_password).map(|_| ())
+    }
+}
+
+/// Kunci lama yang ditahan sementara selama ganti master password tersinkron (di-zeroize saat dilepas), agar
+/// salinan cloud yang masih berkunci lama tetap bisa dibuka & digabung.
+pub(crate) struct OldSecrets(Secrets);
+
+impl Vault {
+    /// Seperti [`Vault::change_password`] tetapi mengembalikan kunci lama.
+    pub(crate) fn change_password_keep_old(&self, old_password: String, new_password: String) -> Result<OldSecrets, CoreError> {
         check_new_password(&new_password)?;
         let data = self.data.lock().unwrap();
         let mut sec = self.secrets.lock().unwrap();
@@ -108,8 +119,24 @@ impl Vault {
             return Err(e);
         }
         audit::record("vault.password_changed", "", "", true);
-        Ok(())
+        Ok(OldSecrets(old))
     }
+
+    /// Gabungkan salinan cloud yang masih memakai KUNCI LAMA (perubahan perangkat lain yang masuk saat master
+    /// password sedang diganti). Hasil gabungan disimpan dengan kunci baru.
+    pub(crate) fn merge_remote_old_key(&self, old: &OldSecrets, blob: Vec<u8>) -> Result<SyncOutcome, CoreError> {
+        let header = crypto::read_header(&blob)?;
+        if header != old.0.header {
+            return Err(CoreError::KeyMismatch);
+        }
+        let plain = crypto::open(&old.0.key, &blob).map_err(|_| CoreError::KeyMismatch)?;
+        let remote: VaultData = serde_json::from_slice(&Zeroizing::new(plain))?;
+        self.merge_data(remote)
+    }
+}
+
+#[uniffi::export]
+impl Vault {
 
     /// Semua host aktif, urut berdasarkan label.
     pub fn hosts(&self) -> Vec<Host> {

@@ -1085,6 +1085,7 @@ dependencies = [
  "const-oid 0.9.6",
  "der_derive",
  "flagset",
+ "pem-rfc7468 0.7.0",
  "zeroize",
 ]
 
@@ -1746,6 +1747,7 @@ dependencies = [
  "uniffi",
  "uuid",
  "webpki-roots",
+ "x509-cert",
  "zeroize",
 ]
 

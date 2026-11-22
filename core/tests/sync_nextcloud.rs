@@ -113,10 +113,36 @@ async fn sync_gocloud_end_to_end() {
     assert!(b.clone().sync(vec![gocloud.clone()]).await.unwrap().local_changed);
     assert_eq!(b.hosts().len(), 3);
 
-    // 6. App password dicabut → CloudAuth
+    // 6. Ganti master password di A sementara B menambah host DI SELA sync dan unggah → tidak boleh hilang
+    let b2 = b.clone();
+    let gc2 = gocloud.clone();
+    let between = async move {
+        b2.upsert_host(host("dari-B-saat-ganti-password")).unwrap();
+        let r = b2.sync(vec![gc2]).await.unwrap();
+        assert_eq!(r.pushed.len(), 1, "B berhasil mengunggah di sela proses ganti password A");
+    };
+    let new_pw = "password-baru-sekali-2".to_string();
+    let r = a.clone().change_password_synced_with(pw.clone(), new_pw.clone(), vec![gocloud.clone()], between).await.unwrap();
+    assert_eq!(r.pushed, vec!["GoCloud".to_string()]);
+    assert!(r.local_changed, "perubahan B harus tergabung ke A");
+    assert!(a.hosts().iter().any(|h| h.label == "dari-B-saat-ganti-password"), "host B tidak boleh tertimpa");
+    // Salinan di server kini berkunci baru dan berisi host B
+    let blob = goshell_core::cloud_fetch_vault(gocloud.clone()).await.unwrap().unwrap();
+    let pc = dir.join("c.goshell");
+    std::fs::write(&pc, blob).unwrap();
+    assert!(Vault::unlock(pc.to_string_lossy().into_owned(), pw.clone()).is_err(), "password lama tidak berlaku lagi");
+    let c = Vault::unlock(pc.to_string_lossy().into_owned(), new_pw.clone()).unwrap();
+    assert!(c.hosts().iter().any(|h| h.label == "dari-B-saat-ganti-password"));
+    // B (masih kunci lama) → KeyMismatch → adopt_remote dengan password baru
+    assert!(matches!(b.clone().sync(vec![gocloud.clone()]).await, Err(CoreError::KeyMismatch)));
+    let blob = goshell_core::cloud_fetch_vault(gocloud.clone()).await.unwrap().unwrap();
+    b.adopt_remote(blob, new_pw).unwrap();
+    assert_eq!(b.hosts().len(), a.hosts().len());
+
+    // 7. App password dicabut → CloudAuth
     goshell_core::nextcloud_revoke(account).await.unwrap();
     assert!(matches!(a.clone().sync(vec![gocloud]).await, Err(CoreError::CloudAuth { .. })));
 
-    drop((a, b));
+    drop((a, b, c));
     std::fs::remove_dir_all(dir).ok();
 }

@@ -70,7 +70,12 @@ pub struct Client {
     pub(crate) verdict: Arc<std::sync::Mutex<Option<CoreError>>>,
     /// Koneksi jump host yang membawa sesi ini; disimpan agar tetap hidup selama sesi tujuan.
     _jump: Option<Arc<Handle<Client>>>,
+    /// Remote forward (-R): port di server → tujuan lokal. Kanal dari server untuk port lain ditolak.
+    routes: RemoteRoutes,
 }
+
+/// Tabel remote forward: port yang dibuka server → (host, port) tujuan di sisi klien.
+pub(crate) type RemoteRoutes = Arc<std::sync::Mutex<std::collections::HashMap<u32, (String, u16)>>>;
 
 impl client::Handler for Client {
     type Error = russh::Error;
@@ -95,6 +100,35 @@ impl client::Handler for Client {
         crate::audit::record(kind, &format!("{}:{}", self.host, self.port), &reject.to_string(), false);
         *self.verdict.lock().unwrap() = Some(reject);
         Ok(false)
+    }
+
+    /// Server meneruskan koneksi dari port remote forward (-R) ke klien.
+    async fn server_channel_open_forwarded_tcpip(
+        &mut self,
+        channel: russh::Channel<client::Msg>,
+        _connected_address: &str,
+        connected_port: u32,
+        _originator_address: &str,
+        _originator_port: u32,
+        reply: client::ChannelOpenHandle,
+        _session: &mut client::Session,
+    ) -> Result<(), Self::Error> {
+        let dest = self.routes.lock().unwrap().get(&connected_port).cloned();
+        let Some((host, port)) = dest else {
+            reply.reject(russh::ChannelOpenFailure::AdministrativelyProhibited).await;
+            return Ok(());
+        };
+        match tokio::net::TcpStream::connect((host.as_str(), port)).await {
+            Ok(mut tcp) => {
+                reply.accept().await;
+                tokio::spawn(async move {
+                    let mut stream = channel.into_stream();
+                    let _ = tokio::io::copy_bidirectional(&mut stream, &mut tcp).await;
+                });
+            }
+            Err(_) => reply.reject(russh::ChannelOpenFailure::ConnectFailed).await,
+        }
+        Ok(())
     }
 }
 
@@ -221,7 +255,12 @@ where
 }
 
 pub async fn connect(t: &SshTarget) -> Result<Handle<Client>, CoreError> {
-    let res = connect_inner(t).await;
+    connect_with_routes(t, RemoteRoutes::default()).await
+}
+
+/// Seperti [`connect`], dengan tabel remote forward yang bisa diisi setelah `tcpip_forward`.
+pub(crate) async fn connect_with_routes(t: &SshTarget, routes: RemoteRoutes) -> Result<Handle<Client>, CoreError> {
+    let res = connect_inner(t, routes).await;
     let target = format!("{}@{}:{}", t.username, t.hostname, t.port);
     match &res {
         Ok(_) => crate::audit::record("ssh.connect", &target, "", true),
@@ -232,7 +271,7 @@ pub async fn connect(t: &SshTarget) -> Result<Handle<Client>, CoreError> {
     res
 }
 
-async fn connect_inner(t: &SshTarget) -> Result<Handle<Client>, CoreError> {
+async fn connect_inner(t: &SshTarget, routes: RemoteRoutes) -> Result<Handle<Client>, CoreError> {
     let config = Arc::new(client::Config {
         inactivity_timeout: None,
         keepalive_interval: Some(Duration::from_secs(30)),
@@ -241,7 +280,7 @@ async fn connect_inner(t: &SshTarget) -> Result<Handle<Client>, CoreError> {
     });
     crate::validate::check_hostname("hostname", &t.hostname)?;
     let verdict = Arc::new(std::sync::Mutex::new(None));
-    let mut handler = Client { host: t.hostname.clone(), port: t.port, verdict: verdict.clone(), _jump: None };
+    let mut handler = Client { host: t.hostname.clone(), port: t.port, verdict: verdict.clone(), _jump: None, routes };
 
     let connecting = async {
         if let Some(j) = &t.jump {

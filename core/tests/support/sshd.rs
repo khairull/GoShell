@@ -120,6 +120,28 @@ impl russh::server::Handler for Conn {
         Ok(())
     }
 
+    /// Remote forward (-R): buka port di 127.0.0.1, teruskan setiap koneksi ke klien sebagai kanal forwarded-tcpip.
+    async fn tcpip_forward(&mut self, address: &str, port: &mut u32, session: &mut Session) -> Result<bool, Self::Error> {
+        let Ok(listener) = tokio::net::TcpListener::bind(("127.0.0.1", *port as u16)).await else { return Ok(false) };
+        let bound = listener.local_addr().unwrap().port() as u32;
+        *port = bound;
+        let handle = session.handle();
+        let address = address.to_string();
+        tokio::spawn(async move {
+            while let Ok((mut tcp, peer)) = listener.accept().await {
+                let h = handle.clone();
+                let a = address.clone();
+                tokio::spawn(async move {
+                    if let Ok(ch) = h.channel_open_forwarded_tcpip(a, bound, peer.ip().to_string(), peer.port() as u32).await {
+                        let mut stream = ch.into_stream();
+                        let _ = tokio::io::copy_bidirectional(&mut stream, &mut tcp).await;
+                    }
+                });
+            }
+        });
+        Ok(true)
+    }
+
     async fn channel_open_direct_tcpip(
         &mut self,
         channel: Channel<Msg>,
