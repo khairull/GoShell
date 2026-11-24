@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net9.0-windows10.0.22621.0</TargetFramework>
+    <TargetFramework>net10.0-windows10.0.22621.0</TargetFramework>
     <TargetPlatformMinVersion>10.0.19041.0</TargetPlatformMinVersion>
     <RootNamespace>GoShell</RootNamespace>
     <AssemblyName>GoShell</AssemblyName>
@@ -19,7 +19,7 @@
     <LangVersion>latest</LangVersion>
     <ApplicationIcon>Assets\goshell.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <Version>0.2.2</Version>
+    <Version>0.3.0</Version>
     <Product>GoShell</Product>
     <Company>GoShell</Company>
     <!-- Kode binding hasil generate tidak perlu memicu warning -->
@@ -40,7 +40,7 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.7.*" />
     <!-- Terminal serial (COM) -->
-    <PackageReference Include="System.IO.Ports" Version="9.0.*" />
+    <PackageReference Include="System.IO.Ports" Version="10.0.*" />
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.26100.*" />
   </ItemGroup>
 

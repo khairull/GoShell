@@ -55,6 +55,16 @@ pub struct DbTable {
     pub size_bytes: Option<u64>,
 }
 
+/// Relasi Foreign Key antar tabel (dipakai untuk diagram ERD / UML / alur data).
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct DbRelation {
+    pub from_table: String,
+    pub from_column: String,
+    pub to_table: String,
+    pub to_column: String,
+    pub constraint_name: String,
+}
+
 fn db_err(e: impl std::fmt::Display) -> CoreError {
     CoreError::Db { msg: e.to_string() }
 }
@@ -498,6 +508,147 @@ impl DbSession {
                 }
             })
             .collect())
+    }
+}
+
+#[uniffi::export(async_runtime = "tokio")]
+impl DbSession {
+    /// Daftar relasi Foreign Key pada database aktif (untuk ERD / UML / diagram relasi).
+    pub async fn foreign_keys(&self, database: String) -> Result<Vec<DbRelation>, CoreError> {
+        let mut out = Vec::new();
+        let db_lit = format!("'{}'", database.replace('\'', "''"));
+        match self.engine {
+            DbEngine::Postgres => {
+                let sql = "SELECT tc.table_name, kcu.column_name, ccu.table_name, ccu.column_name, tc.constraint_name \
+                    FROM information_schema.table_constraints tc \
+                    JOIN information_schema.key_column_usage kcu ON tc.constraint_name = kcu.constraint_name AND tc.table_schema = kcu.table_schema \
+                    JOIN information_schema.constraint_column_usage ccu ON ccu.constraint_name = tc.constraint_name AND ccu.table_schema = tc.table_schema \
+                    WHERE tc.constraint_type = 'FOREIGN KEY' AND tc.table_schema NOT IN ('pg_catalog','information_schema') \
+                    ORDER BY tc.table_name, kcu.ordinal_position";
+                if let Ok(r) = self.run(sql.into()).await {
+                    for row in r.rows {
+                        if let (Some(ft), Some(fc), Some(tt), Some(tc)) = (
+                            row.first().and_then(|x| x.clone()),
+                            row.get(1).and_then(|x| x.clone()),
+                            row.get(2).and_then(|x| x.clone()),
+                            row.get(3).and_then(|x| x.clone()),
+                        ) {
+                            let cn = row.get(4).and_then(|x| x.clone()).unwrap_or_default();
+                            out.push(DbRelation { from_table: ft, from_column: fc, to_table: tt, to_column: tc, constraint_name: cn });
+                        }
+                    }
+                }
+            }
+            DbEngine::Mysql | DbEngine::Mariadb => {
+                let sql = format!(
+                    "SELECT TABLE_NAME, COLUMN_NAME, REFERENCED_TABLE_NAME, REFERENCED_COLUMN_NAME, CONSTRAINT_NAME \
+                     FROM information_schema.KEY_COLUMN_USAGE \
+                     WHERE TABLE_SCHEMA = {db_lit} AND REFERENCED_TABLE_NAME IS NOT NULL \
+                     ORDER BY TABLE_NAME, ORDINAL_POSITION"
+                );
+                if let Ok(r) = self.run(sql).await {
+                    for row in r.rows {
+                        if let (Some(ft), Some(fc), Some(tt), Some(tc)) = (
+                            row.first().and_then(|x| x.clone()),
+                            row.get(1).and_then(|x| x.clone()),
+                            row.get(2).and_then(|x| x.clone()),
+                            row.get(3).and_then(|x| x.clone()),
+                        ) {
+                            let cn = row.get(4).and_then(|x| x.clone()).unwrap_or_default();
+                            out.push(DbRelation { from_table: ft, from_column: fc, to_table: tt, to_column: tc, constraint_name: cn });
+                        }
+                    }
+                }
+            }
+            DbEngine::Sqlserver => {
+                let sql = "SELECT tp.name, cp.name, tr.name, cr.name, fk.name \
+                    FROM sys.foreign_keys fk \
+                    JOIN sys.foreign_key_columns fkc ON fk.object_id = fkc.constraint_object_id \
+                    JOIN sys.tables tp ON fkc.parent_object_id = tp.object_id \
+                    JOIN sys.columns cp ON fkc.parent_object_id = cp.object_id AND fkc.parent_column_id = cp.column_id \
+                    JOIN sys.tables tr ON fkc.referenced_object_id = tr.object_id \
+                    JOIN sys.columns cr ON fkc.referenced_object_id = cr.object_id AND fkc.referenced_column_id = cr.column_id";
+                if let Ok(r) = self.run(sql.into()).await {
+                    for row in r.rows {
+                        if let (Some(ft), Some(fc), Some(tt), Some(tc)) = (
+                            row.first().and_then(|x| x.clone()),
+                            row.get(1).and_then(|x| x.clone()),
+                            row.get(2).and_then(|x| x.clone()),
+                            row.get(3).and_then(|x| x.clone()),
+                        ) {
+                            let cn = row.get(4).and_then(|x| x.clone()).unwrap_or_default();
+                            out.push(DbRelation { from_table: ft, from_column: fc, to_table: tt, to_column: tc, constraint_name: cn });
+                        }
+                    }
+                }
+            }
+            DbEngine::Sqlite => {
+                if let Ok(tbls) = self.run("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'".into()).await {
+                    for trow in tbls.rows {
+                        let Some(tname) = trow.first().and_then(|x| x.clone()) else { continue };
+                        let q = format!("PRAGMA foreign_key_list(\"{}\")", tname.replace('"', "\"\""));
+                        if let Ok(fkr) = self.run(q).await {
+                            for row in fkr.rows {
+                                // PRAGMA foreign_key_list: id, seq, table, from, to, on_update, on_delete, match
+                                if let (Some(tt), Some(fc), Some(tc)) = (
+                                    row.get(2).and_then(|x| x.clone()),
+                                    row.get(3).and_then(|x| x.clone()),
+                                    row.get(4).and_then(|x| x.clone()),
+                                ) {
+                                    out.push(DbRelation {
+                                        from_table: tname.clone(),
+                                        from_column: fc,
+                                        to_table: tt,
+                                        to_column: tc,
+                                        constraint_name: format!("fk_{tname}"),
+                                    });
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        Ok(out)
+    }
+
+    /// Ambil atau sintesis DDL (`CREATE TABLE ...`) untuk satu tabel (fitur ala Navicat/TablePlus).
+    pub async fn table_ddl(&self, schema: String, table: String) -> Result<String, CoreError> {
+        match self.engine {
+            DbEngine::Sqlite => {
+                let r = self.run(format!("SELECT sql FROM sqlite_master WHERE name = '{}'", table.replace('\'', "''"))).await?;
+                if let Some(sql) = r.rows.first().and_then(|row| row.first()).and_then(|x| x.clone()) {
+                    return Ok(sql + ";");
+                }
+            }
+            DbEngine::Mysql | DbEngine::Mariadb => {
+                let q = format!("SHOW CREATE TABLE `{}`.`{}`", schema.replace('`', "``"), table.replace('`', "``"));
+                if let Ok(r) = self.run(q).await {
+                    if let Some(sql) = r.rows.first().and_then(|row| row.get(1)).and_then(|x| x.clone()) {
+                        return Ok(sql + ";");
+                    }
+                }
+            }
+            _ => {}
+        }
+        // Fallback sintesis dari columns() untuk Postgres / SQL Server / lainnya
+        let cols = self.columns(schema.clone(), table.clone()).await?;
+        let mut lines = Vec::new();
+        for row in cols.rows {
+            let name = row.first().and_then(|x| x.as_deref()).unwrap_or("");
+            let typ = row.get(1).and_then(|x| x.as_deref()).unwrap_or("TEXT");
+            let nullable = row.get(2).and_then(|x| x.as_deref()).unwrap_or("YES");
+            let key = row.get(3).and_then(|x| x.as_deref()).unwrap_or("");
+            let def = row.get(4).and_then(|x| x.as_deref()).unwrap_or("");
+            let mut line = format!("  \"{name}\" {typ}");
+            if nullable.eq_ignore_ascii_case("NO") { line.push_str(" NOT NULL"); }
+            if !def.is_empty() { line.push_str(&format!(" DEFAULT {def}")); }
+            if key.contains("PRI") || key.contains("PK") { line.push_str(" PRIMARY KEY"); }
+            lines.push(line);
+        }
+        let prefix = if schema.is_empty() || schema == "main" { String::new() } else { format!("\"{schema}\".") };
+        Ok(format!("CREATE TABLE {prefix}\"{table}\" (\n{}\n);", lines.join(",\n")))
     }
 }
 

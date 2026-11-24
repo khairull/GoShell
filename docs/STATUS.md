@@ -1,6 +1,20 @@
-# Status Implementasi — GoShell v0.2.2
+# Status Implementasi — GoShell v0.3.0
 
 Diperbarui: 2026-11-24. Legenda: ✅ selesai & teruji · 🟡 terkompilasi, **belum diuji end-to-end** · ⬜ belum dikerjakan
+
+### Pembaruan v0.3.0
+| Item | Status | Catatan |
+|---|---|---|
+| Upgrade .NET 10 LTS (`net10.0-windows10.0.22621.0`, `global.json`, `release.yml`) | ✅ terkompilasi | Migrasi dari .NET 9 (EOL) ke .NET 10 LTS (dukungan s.d. Nov 2028) |
+| Perbaikan bug broadcast (filter balasan otomatis terminal + SGR mouse + pengecualian F3) | ✅ selesai | Di `term.js` & `TerminalSession.cs` |
+| Default `https://` pada dialog login Nextcloud/GoCloud | ✅ selesai | Pengguna langsung melengkapi domain lengkapnya |
+| Cek update paket seluruh server + badge penanda di kartu host (`check_server_updates`) | 🟡 terkompilasi | Mendukung `apt`, `dnf`, `yum`, `apk`, `zypper`, `pacman` + deteksi `/var/run/reboot-required` |
+| Editor SFTP bawaan (`Edit di GoShell…`) + `Buka dengan…` / app bawaan (auto-upload saat simpan) | 🟡 terkompilasi | Dilengkapi strip pantau file aktif di halaman SFTP |
+| Visualisasi Database: ERD (Crow's Foot), UML Class, Alur/BPMN, Ringkas + Ekspor PNG/SVG/PDF & Mermaid | 🟡 terkompilasi | Introspeksi Foreign Key (`foreign_keys()`) untuk Postgres, MySQL/MariaDB, SQL Server, SQLite |
+| Fitur Database ala Navicat/TablePlus: Ekspor JSON/SQL INSERT, lihat DDL, Tambah Baris + pratinjau SQL, Impor `.sql`, Format SQL | 🟡 terkompilasi | Di `DatabasePage.cs` & `DbWorkspace.cs` |
+| Menu baru **API Client** ala Postman (koleksi, environment `{{var}}`, Auth Bearer/Basic/API Key, Body JSON/Raw/Form, Pretty/Raw/Headers, impor & salin cURL) | 🟡 terkompilasi | Tersimpan terenkripsi di Vault & ikut tersinkron |
+
+---
 
 ### Pembaruan v0.2.2 (Team & Google OAuth loopback)
 | Item | Status | Catatan |

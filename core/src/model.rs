@@ -286,6 +286,11 @@ pub struct VaultData {
     /// Daftar keanggotaan team (sebagai master atau member).
     #[serde(default)]
     pub teams: Vec<crate::team::TeamMembership>,
+    /// Koleksi & environment API Client (ala Postman), tersimpan terenkripsi di vault & ikut sync.
+    #[serde(default)]
+    pub api_store_json: Option<String>,
+    #[serde(default)]
+    pub api_store_updated_at: i64,
     /// Tingkat skema data. Versi app yang mengenal skema lebih rendah menolak membuka/menggabungkan
     /// vault ini agar tidak membuang data yang tidak dikenalnya. 0/kosong = skema 0.1.
     #[serde(default)]

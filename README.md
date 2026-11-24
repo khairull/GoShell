@@ -5,7 +5,7 @@ SSH key, port forwarding, dan proxy dalam satu aplikasi. Data terenkripsi di per
 lewat GoCloud (Nextcloud) dan/atau Google Drive milik sendiri, dan audit log terenkripsi untuk kebutuhan investigasi.
 
 > Lisensi MIT — lihat [LICENSE](LICENSE) dan [NOTICE.md](NOTICE.md).
-> Status: **v0.2.2** — lihat [docs/STATUS.md](docs/STATUS.md).
+> Status: **v0.3.0** — lihat [docs/STATUS.md](docs/STATUS.md).
 
 ## Fitur
 

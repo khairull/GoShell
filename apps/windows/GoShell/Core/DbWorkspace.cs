@@ -88,10 +88,10 @@ internal static class DbExt
 internal sealed class DbWorkspace
 {
     public enum Status { Connecting, Ready, Failed }
-    public enum Tab { Overview, Browse, Structure, Search, Sql }
+    public enum Tab { Overview, Browse, Structure, Search, Sql, Diagram }
 
-    public static string TabTitle(Tab t) => t switch { Tab.Overview => "Ringkasan", Tab.Browse => "Telusuri", Tab.Structure => "Struktur", Tab.Search => "Cari", _ => "SQL" };
-    public static string TabGlyph(Tab t) => t switch { Tab.Overview => G.Apps, Tab.Browse => G.Table, Tab.Structure => G.Structure, Tab.Search => G.Search, _ => G.Code };
+    public static string TabTitle(Tab t) => t switch { Tab.Overview => "Ringkasan", Tab.Browse => "Telusuri", Tab.Structure => "Struktur", Tab.Search => "Cari", Tab.Diagram => "Diagram (ERD/UML)", _ => "SQL" };
+    public static string TabGlyph(Tab t) => t switch { Tab.Overview => G.Apps, Tab.Browse => G.Table, Tab.Structure => G.Structure, Tab.Search => G.Search, Tab.Diagram => G.Grid, _ => G.Code };
 
     /// <summary>Satu baris form "Cari" (kueri dengan contoh, ala phpMyAdmin).</summary>
     public sealed class SearchField
@@ -169,8 +169,95 @@ internal sealed class DbWorkspace
     public List<string> SystemDbs => Databases.Where(d => Conn.Engine.SystemDatabases().Contains(d)).ToList();
 
     public Tab[] AvailableTabs => SelectedTable != null
-        ? (Conn.Engine.SupportsStructure() ? [Tab.Browse, Tab.Structure, Tab.Search, Tab.Sql] : [Tab.Browse, Tab.Sql])
-        : [Tab.Overview, Tab.Sql];
+        ? (Conn.Engine.SupportsStructure() ? [Tab.Browse, Tab.Structure, Tab.Search, Tab.Sql, Tab.Diagram] : [Tab.Browse, Tab.Sql])
+        : (SelectedDb != null && Conn.Engine.IsSql() ? [Tab.Overview, Tab.Diagram, Tab.Sql] : [Tab.Overview, Tab.Sql]);
+
+    public List<Views.DbDiagramView.TableSchema>? DiagramTables { get; private set; }
+    public List<Views.DbDiagramView.Relation>? DiagramRelations { get; private set; }
+    public string? DiagramDb { get; private set; }
+    public bool DiagramLoading { get; private set; }
+
+    public async Task LoadDiagramAsync(bool force = false)
+    {
+        if (_session == null || SelectedDb is not { } db || !Conn.Engine.IsSql()) return;
+        if (!force && DiagramDb == db && DiagramTables != null) return;
+        DiagramLoading = true; Error = null; Raise();
+        try
+        {
+            if (!DbTables.TryGetValue(db, out var tbls)) { await LoadTables(db); DbTables.TryGetValue(db, out tbls); }
+            tbls ??= [];
+            var fks = await _session.ForeignKeys(db);
+            var fkCols = fks.Select(r => (r.FromTable.ToLowerInvariant(), r.FromColumn.ToLowerInvariant())).ToHashSet();
+            var list = new List<Views.DbDiagramView.TableSchema>();
+            foreach (var t in tbls.Take(80))
+            {
+                var cols = new List<Views.DbDiagramView.ColumnSchema>();
+                try
+                {
+                    var cr = await _session.Columns(t.Schema, t.Name);
+                    foreach (var row in cr.Rows)
+                    {
+                        var cname = row.Length > 0 ? row[0] ?? "" : "";
+                        var ctype = row.Length > 1 ? row[1] ?? "" : "";
+                        var cnull = row.Length > 2 ? (row[2] ?? "YES").Equals("YES", StringComparison.OrdinalIgnoreCase) : true;
+                        var ckey = row.Length > 3 ? row[3] ?? "" : "";
+                        var isPk = ckey.Contains("PRI", StringComparison.OrdinalIgnoreCase) || ckey.Contains("PK", StringComparison.OrdinalIgnoreCase);
+                        var isFk = fkCols.Contains((t.Name.ToLowerInvariant(), cname.ToLowerInvariant()));
+                        if (cname.Length > 0) cols.Add(new Views.DbDiagramView.ColumnSchema(cname, ctype, isPk, isFk, cnull));
+                    }
+                }
+                catch { }
+                list.Add(new Views.DbDiagramView.TableSchema(t.Name, t.IsView, cols));
+            }
+            DiagramTables = list;
+            DiagramRelations = fks.Select(r => new Views.DbDiagramView.Relation(r.FromTable, r.FromColumn, r.ToTable, r.ToColumn, r.ConstraintName)).ToList();
+            DiagramDb = db;
+        }
+        catch (Exception e) { Error = Errors.Text(e); }
+        DiagramLoading = false;
+        Raise();
+    }
+
+    public async Task<string> TableDdlAsync(DbTable t) =>
+        _session == null ? "" : await _session.TableDdl(t.Schema, t.Name);
+
+    public async Task<QueryResult> ExecuteSqlDirectAsync(string sql)
+    {
+        if (_session == null) throw new InvalidOperationException("Belum tersambung");
+        var r = await _session.Run(sql);
+        if (!History.Contains(sql)) { History.Insert(0, sql); if (History.Count > 30) History.RemoveAt(History.Count - 1); }
+        return r;
+    }
+
+    public static string ToJson(QueryResult r)
+    {
+        var list = r.Rows.Select(row =>
+        {
+            var dict = new Dictionary<string, string?>();
+            for (int i = 0; i < r.Columns.Length; i++)
+                dict[r.Columns[i]] = i < row.Length ? row[i] : null;
+            return dict;
+        }).ToList();
+        return System.Text.Json.JsonSerializer.Serialize(list, new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
+    }
+
+    public static string ToSqlInserts(QueryResult r, string tableName)
+    {
+        var sb = new System.Text.StringBuilder();
+        var cols = string.Join(", ", r.Columns.Select(c => $"\"{c.Replace("\"", "\"\"")}\""));
+        var tbl = $"\"{tableName.Replace("\"", "\"\"")}\"";
+        foreach (var row in r.Rows)
+        {
+            var vals = new List<string>();
+            for (int i = 0; i < r.Columns.Length; i++)
+            {
+                var v = i < row.Length ? row[i] : null;
+                vals.Add(v == null ? "NULL" : $"'{v.Replace("'", "''")}'");
+            }
+            sb.AppendLine($"INSERT INTO {tbl} ({cols}) VALUES ({string.Join(", ", vals)});");
+        }
+        return sb.ToString();
+    }
 
     public async Task Connect(SshTarget? ssh)
     {
@@ -321,6 +408,7 @@ internal sealed class DbWorkspace
 
     public async Task LoadTab()
     {
+        if (CurrentTab == Tab.Diagram) { await LoadDiagramAsync(); return; }
         if (SelectedTable is not { } t) return;
         if (CurrentTab == Tab.Browse && Page == null) await LoadPage(t);
         else if (CurrentTab == Tab.Structure && Structure == null) await LoadStructure(t);

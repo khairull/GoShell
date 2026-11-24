@@ -75,6 +75,10 @@ internal sealed class SftpModel
     public List<Transfer> Transfers { get; } = [];
     public string? Error { get; private set; }
 
+    public sealed record WatchedFile(string LocalPath, string RemoteDir, string RemotePath, string FileName);
+    private readonly List<(WatchedFile Info, FileSystemWatcher Watcher, System.Threading.CancellationTokenSource? Debounce)> _watches = [];
+    public IReadOnlyList<WatchedFile> ActiveWatches => _watches.Select(w => w.Info).ToList();
+
     public SftpModel(AppModel model)
     {
         _model = model;
@@ -116,6 +120,7 @@ internal sealed class SftpModel
 
     public async Task Disconnect()
     {
+        StopAllWatches();
         foreach (var b in _bridges.Values) b.Cancel();
         if (_client is { } c) { try { await c.Close(); } catch { } }
         _client = null;
@@ -291,6 +296,108 @@ internal sealed class SftpModel
     {
         Transfers.RemoveAll(t => t.Status != Transfer.State.Running);
         RaiseTransfers();
+    }
+
+    // MARK: Editor bawaan & "Buka dengan…" (auto-upload saat simpan)
+
+    private sealed class NullProgress : TransferProgress
+    {
+        public bool IsCancelled() => false;
+        public void OnProgress(ulong done, ulong total, string currentFile) { }
+    }
+
+    private static string RemoteParentDir(string remotePath)
+    {
+        var i = remotePath.TrimEnd('/').LastIndexOf('/');
+        return i <= 0 ? "/" : remotePath[..i];
+    }
+
+    /// <summary>Unduh satu file remote ke folder sementara khusus edit; kembalikan path file lokalnya.</summary>
+    public async Task<string> DownloadForEditAsync(FileItem item)
+    {
+        if (_client == null) throw new InvalidOperationException("SFTP belum tersambung");
+        var tempDir = System.IO.Path.Combine(Config.LocalDir, "sftp-edit", Guid.NewGuid().ToString("N")[..10]);
+        Directory.CreateDirectory(tempDir);
+        await _client.Download(item.Path, tempDir, new NullProgress());
+        var localFile = System.IO.Path.Combine(tempDir, item.Name);
+        if (!File.Exists(localFile)) throw new FileNotFoundException("File gagal diunduh untuk diedit", localFile);
+        return localFile;
+    }
+
+    /// <summary>Unggah ulang satu file lokal ke folder remote asalnya (menggantikan file di server).</summary>
+    public async Task UploadEditedFileAsync(string localPath, string remoteDir)
+    {
+        if (_client == null) throw new InvalidOperationException("SFTP belum tersambung");
+        await _client.Upload(localPath, remoteDir, new NullProgress());
+        if (RemotePath == remoteDir) await RefreshRemote();
+    }
+
+    /// <summary>Unduh file remote, buka dengan aplikasi eksternal (atau dialog "Open With"), lalu pantau perubahan untuk auto-upload.</summary>
+    public async Task OpenExternalWithAutoUploadAsync(FileItem item, bool openWithDialog)
+    {
+        var localFile = await DownloadForEditAsync(item);
+        var remoteDir = RemoteParentDir(item.Path);
+        var dir = System.IO.Path.GetDirectoryName(localFile)!;
+        var watcher = new FileSystemWatcher(dir, item.Name)
+        {
+            NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.Size | NotifyFilters.FileName,
+            EnableRaisingEvents = true,
+        };
+        var info = new WatchedFile(localFile, remoteDir, item.Path, item.Name);
+        System.Threading.CancellationTokenSource? debounce = null;
+        void OnChanged(object? _, FileSystemEventArgs __)
+        {
+            debounce?.Cancel();
+            var cts = debounce = new System.Threading.CancellationTokenSource();
+            _ = Task.Delay(600, cts.Token).ContinueWith(async t =>
+            {
+                if (t.IsCanceled || _client == null) return;
+                try
+                {
+                    await UploadEditedFileAsync(localFile, remoteDir);
+                    _dq.TryEnqueue(() => _model.Flash($"SFTP: “{item.Name}” otomatis diunggah ke server"));
+                }
+                catch (Exception ex)
+                {
+                    _dq.TryEnqueue(() => _model.Flash($"SFTP gagal auto-upload “{item.Name}”: {Errors.Text(ex)}"));
+                }
+            });
+        }
+        watcher.Changed += OnChanged;
+        watcher.Created += OnChanged;
+        watcher.Renamed += (s, e) => OnChanged(s, e);
+        _watches.Add((info, watcher, debounce));
+        Raise();
+
+        try
+        {
+            if (openWithDialog)
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("rundll32.exe", $"shell32.dll,OpenAs_RunDLL \"{localFile}\"") { UseShellExecute = true });
+            else
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(localFile) { UseShellExecute = true });
+            _model.Flash($"Membuka “{item.Name}” — perubahan akan otomatis diunggah saat disimpan");
+        }
+        catch (Exception ex)
+        {
+            StopWatch(localFile);
+            throw new Exception($"Gagal membuka aplikasi eksternal: {ex.Message}");
+        }
+    }
+
+    public void StopWatch(string localPath)
+    {
+        var idx = _watches.FindIndex(w => w.Info.LocalPath == localPath);
+        if (idx < 0) return;
+        var w = _watches[idx];
+        _watches.RemoveAt(idx);
+        try { w.Debounce?.Cancel(); w.Watcher.Dispose(); } catch { }
+        try { Directory.Delete(System.IO.Path.GetDirectoryName(localPath)!, true); } catch { }
+        Raise();
+    }
+
+    public void StopAllWatches()
+    {
+        foreach (var w in _watches.ToList()) StopWatch(w.Info.LocalPath);
     }
 
     private void Start(Transfer t, Func<ProgressBridge, Task> work, Func<Task> onDone)

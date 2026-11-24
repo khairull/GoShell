@@ -106,7 +106,21 @@ internal sealed class SftpPage : PageBase
             h != null ? Ui.Secondary("Terminal", G.Terminal, () => M.Connect([h.Id])) : null);
         var row = Ui.Columns("*,Auto", 12, title, actions);
         var err = S.Error is { } e ? new InfoBar { Severity = InfoBarSeverity.Warning, Message = e, IsOpen = true, IsClosable = false } : null;
-        _top.Child = Ui.Col(8, row, err);
+        UIElement? watchBar = null;
+        if (S.ActiveWatches.Count > 0)
+        {
+            var pills = Ui.Row(6, Ui.Icon(G.Sync, 12, Theme.AccentBrush), Ui.Text($"Auto-upload aktif ({S.ActiveWatches.Count}):", 12, FontWeights.SemiBold));
+            foreach (var w in S.ActiveWatches)
+            {
+                var lp = w.LocalPath;
+                var b = Ui.Secondary($"{w.FileName} ×", null, () => S.StopWatch(lp));
+                b.Padding = new Thickness(8, 2, 8, 3);
+                ToolTipService.SetToolTip(b, $"Memantau {w.RemotePath} — klik untuk hentikan pantau");
+                pills.Children.Add(b);
+            }
+            watchBar = new Border { Child = pills, Padding = new Thickness(10, 6, 10, 6), CornerRadius = new CornerRadius(8), Background = Theme.Brush(Theme.Accent, 0.1) };
+        }
+        _top.Child = Ui.Col(8, row, err, watchBar);
     }
 
     // MARK: Panel
@@ -212,7 +226,11 @@ internal sealed class SftpPage : PageBase
             f.Items.Add(i);
         }
         Item("Download", G.Download, sel => S.Download(sel));
-        Item("Buka", G.Folder, sel => { if (sel[0].IsDir) _ = S.OpenRemote(sel[0].Path); }, true);
+        Item("Edit di GoShell…", G.Edit, sel => { if (!sel[0].IsDir) _ = EditRemoteFile(sel[0]); }, true);
+        Item("Buka di app bawaan (auto-upload)", G.Document, sel => { if (!sel[0].IsDir) _ = OpenExternal(sel[0], false); }, true);
+        Item("Buka dengan… (auto-upload)", G.Apps, sel => { if (!sel[0].IsDir) _ = OpenExternal(sel[0], true); }, true);
+        f.Items.Add(new MenuFlyoutSeparator());
+        Item("Buka folder", G.Folder, sel => { if (sel[0].IsDir) _ = S.OpenRemote(sel[0].Path); }, true);
         Item("Ganti nama…", G.Rename, sel => _ = Rename(sel[0], true), true);
         Item("Izin (chmod)…", G.Permissions, sel => _ = Chmod(sel[0]), true);
         Item("Salin path", G.Copy, sel => Ui.CopyText(string.Join("\n", sel.Select(x => x.Path))));
@@ -256,6 +274,114 @@ internal sealed class SftpPage : PageBase
         name.Loaded += (_, _) => name.Focus(FocusState.Programmatic);
         if (await d.ShowAsync() != ContentDialogResult.Primary || name.Text.Trim().Length == 0) return;
         if (remote) await S.MkdirRemote(name.Text.Trim()); else S.MkdirLocal(name.Text.Trim());
+    }
+
+    private async Task OpenExternal(FileItem item, bool openWith)
+    {
+        try { await S.OpenExternalWithAutoUploadAsync(item, openWith); }
+        catch (Exception e) { M.Flash(Errors.Text(e)); }
+    }
+
+    /// <summary>Editor teks bawaan SFTP: unduh ke sementara, edit dengan pencarian & Ctrl+S, langsung unggah balik saat disimpan.</summary>
+    private async Task EditRemoteFile(FileItem item)
+    {
+        if (item.Size > 5 * 1024 * 1024)
+        {
+            M.Flash("File terlalu besar untuk editor bawaan (> 5 MB). Gunakan \"Buka dengan…\" atau Download.");
+            return;
+        }
+        string localFile;
+        try
+        {
+            M.Flash($"Membuka “{item.Name}”…");
+            localFile = await S.DownloadForEditAsync(item);
+        }
+        catch (Exception e) { M.Flash("Gagal membuka file: " + Errors.Text(e)); return; }
+
+        try
+        {
+            var origText = await System.IO.File.ReadAllTextAsync(localFile);
+            var usesCrlf = origText.Contains("\r\n");
+            var remoteDir = item.Path.TrimEnd('/').LastIndexOf('/') is var idx && idx > 0 ? item.Path[..idx] : "/";
+            var status = Ui.Secondary($"{item.Path}  ·  {origText.Length:N0} karakter", 11.5);
+            var findBox = Ui.Field("Cari teks…", width: 220);
+            var editor = new TextBox
+            {
+                Text = origText,
+                AcceptsReturn = true,
+                TextWrapping = TextWrapping.NoWrap,
+                FontFamily = Theme.MonoFont,
+                FontSize = 12.5,
+                Height = 460,
+            };
+            ScrollViewer.SetVerticalScrollBarVisibility(editor, ScrollBarVisibility.Auto);
+            ScrollViewer.SetHorizontalScrollBarVisibility(editor, ScrollBarVisibility.Auto);
+
+            void DoFind()
+            {
+                var q = findBox.Text;
+                if (string.IsNullOrEmpty(q)) return;
+                var start = Math.Min(editor.Text.Length, editor.SelectionStart + editor.SelectionLength);
+                var pos = editor.Text.IndexOf(q, start, StringComparison.OrdinalIgnoreCase);
+                if (pos < 0 && start > 0) pos = editor.Text.IndexOf(q, 0, StringComparison.OrdinalIgnoreCase);
+                if (pos >= 0) { editor.Focus(FocusState.Programmatic); editor.Select(pos, q.Length); }
+                else M.Flash($"“{q}” tidak ditemukan");
+            }
+            var findNext = Ui.Secondary("Cari", G.Search, DoFind);
+            findBox.KeyDown += (_, e) => { if (e.Key == Windows.System.VirtualKey.Enter) DoFind(); };
+
+            async Task<bool> SaveToServer()
+            {
+                try
+                {
+                    var text = editor.Text;
+                    if (!usesCrlf) text = text.Replace("\r\n", "\n").Replace("\r", "\n");
+                    await System.IO.File.WriteAllTextAsync(localFile, text);
+                    await S.UploadEditedFileAsync(localFile, remoteDir);
+                    status.Text = $"Tersimpan ke server ({DateTime.Now:HH:mm:ss}) · {text.Length:N0} karakter";
+                    M.Flash($"“{item.Name}” disimpan ke server");
+                    return true;
+                }
+                catch (Exception ex)
+                {
+                    status.Text = "Gagal menyimpan: " + Errors.Text(ex);
+                    M.Flash("Gagal menyimpan: " + Errors.Text(ex));
+                    return false;
+                }
+            }
+
+            var saveNowBtn = Ui.Secondary("Simpan (Ctrl+S)", G.Save, () => _ = SaveToServer());
+            var topBar = Ui.Columns("*,Auto,Auto,Auto", 8, status, findBox, findNext, saveNowBtn);
+            var content = Ui.Col(10, topBar, editor);
+            content.MinWidth = 760;
+
+            var d = new ContentDialog
+            {
+                Title = $"Edit — {item.Name}",
+                Content = content,
+                PrimaryButtonText = "Simpan & Tutup",
+                CloseButtonText = "Tutup",
+                DefaultButton = ContentDialogButton.None,
+                XamlRoot = App.Window?.Content?.XamlRoot,
+            };
+            d.Resources["ContentDialogMaxWidth"] = 900.0;
+            d.PrimaryButtonClick += async (_, a) =>
+            {
+                var def = a.GetDeferral();
+                if (!await SaveToServer()) a.Cancel = true;
+                def.Complete();
+            };
+            var ctrlS = new Microsoft.UI.Xaml.Input.KeyboardAccelerator { Key = Windows.System.VirtualKey.S, Modifiers = Windows.System.VirtualKeyModifiers.Control };
+            ctrlS.Invoked += (ks, e) => { _ = SaveToServer(); e.Handled = true; };
+            content.KeyboardAccelerators.Add(ctrlS);
+            content.KeyboardAcceleratorPlacementMode = Microsoft.UI.Xaml.Input.KeyboardAcceleratorPlacementMode.Hidden;
+
+            await d.ShowAsync();
+        }
+        finally
+        {
+            try { System.IO.Directory.Delete(System.IO.Path.GetDirectoryName(localFile)!, true); } catch { }
+        }
     }
 
     private async Task Rename(FileItem item, bool remote)

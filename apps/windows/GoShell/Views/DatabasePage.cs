@@ -389,10 +389,14 @@ internal sealed class DatabasePage : PageBase
         crumbs.Children.Insert(0, treeBtn);
         // Tombol tutup koneksi ada di kepala daftar tabel; saat daftar disembunyikan, tampilkan di sini
         if (!showTree) crumbs.Children.Insert(0, Ui.IconBtn(G.Back, "Tutup koneksi", M.CloseDatabase));
+        var exportBtn = ws.ShownResult is { Columns.Length: > 0 } ? ExportMenu(ws) : null;
+        var ddlBtn = ws.SelectedTable is { IsView: false } && ws.Conn.Engine.IsSql()
+            ? Ui.Secondary("DDL", G.Code, () => _ = ShowDdl(ws)) : null;
         var actions = Ui.Row(6,
             ws.Running ? new ProgressRing { Width = 16, Height = 16, IsActive = true } : null,
             Ui.IconBtn(G.Refresh, "Muat ulang", () => _ = ws.Refresh()),
-            ws.ShownResult is { Columns.Length: > 0 } ? Ui.Secondary("Ekspor CSV", G.Export, () => _ = ExportCsv(ws)) : null);
+            ddlBtn,
+            exportBtn);
         var top = Ui.Columns("*,Auto", 8, crumbs, actions);
 
         // Tab
@@ -412,6 +416,7 @@ internal sealed class DatabasePage : PageBase
             DbWorkspace.Tab.Structure => ws.Structure is { } s ? new ResultGrid(s, 0, "Kunci") : Loading(ws),
             DbWorkspace.Tab.Search => SearchForm(ws),
             DbWorkspace.Tab.Sql => Sql(ws),
+            DbWorkspace.Tab.Diagram => Diagram(ws),
             _ => ws.SelectedDb == null ? ServerOverview(ws) : DbOverview(ws),
         };
         var error = ws.Error is { } e ? new InfoBar { Severity = InfoBarSeverity.Error, Message = e, IsOpen = true, IsClosable = true }.With(i => i.Closed += (_, _) => ws.Error = null) : null;
@@ -479,7 +484,9 @@ internal sealed class DatabasePage : PageBase
         }
         var perColumn = Ui.Plain(Ui.Row(6, Ui.Icon(G.Search, 12, Theme.Text2), Ui.Text("Cari per kolom", 12.5, fg: Theme.Text2)),
             () => _ = ws.SetTab(DbWorkspace.Tab.Search), new Thickness(6, 4, 6, 4));
-        return Ui.Columns("*,Auto", 10, left, perColumn);
+        var addRowBtn = ws.SelectedTable is { IsView: false }
+            ? Ui.Primary("Tambah Baris", G.Add, () => _ = InsertRowDialog(ws)) : null;
+        return Ui.Columns("*,Auto,Auto", 10, left, perColumn, addRowBtn);
     }
 
     /// <summary>Tab "Cari" ala phpMyAdmin: satu baris per kolom — operator & nilai — lalu Kirim.</summary>
@@ -558,6 +565,15 @@ internal sealed class DatabasePage : PageBase
             hf.Items.Add(i);
         }
         hist.Flyout = hf;
+        var fmtBtn = Ui.Secondary("Format", G.Sparkle, () => { var f = FormatSql(box.Text); ws.Query = f; box.Text = f; });
+        var importSqlBtn = Ui.Secondary("Impor .sql", G.Upload, async () =>
+        {
+            var picker = new Windows.Storage.Pickers.FileOpenPicker();
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, App.Window!.Hwnd);
+            picker.FileTypeFilter.Add(".sql"); picker.FileTypeFilter.Add(".txt");
+            var f = await picker.PickSingleFileAsync();
+            if (f != null) { var txt = await File.ReadAllTextAsync(f.Path); ws.Query = txt; box.Text = txt; M.Flash($"Dimuat: {f.Name}"); }
+        });
         var runBtn = Ui.Primary("Jalankan", G.Play, () => _ = ws.Run());
         ToolTipService.SetToolTip(runBtn, "Ctrl+Enter");
         runBtn.IsEnabled = !ws.Running;
@@ -565,7 +581,7 @@ internal sealed class DatabasePage : PageBase
             ? Ui.Row(6, Ui.Text(r.Columns.Length == 0 ? (r.Affected is { } a ? $"{a} baris terpengaruh" : "Selesai") : $"{r.Rows.Length:N0} baris" + (r.Truncated ? " (dipotong)" : ""), 12.5, FontWeights.Medium),
                 Ui.Text($"· {r.ElapsedMs} ms", 12, fg: Theme.Text2))
             : Ui.Text("Tulis query lalu tekan Jalankan", 12, fg: Theme.Text2);
-        var bar = Ui.Columns("*,Auto,Auto", 8, status, hist, runBtn);
+        var bar = Ui.Columns("*,Auto,Auto,Auto,Auto", 8, status, importSqlBtn, fmtBtn, hist, runBtn);
         UIElement result = ws.Result is { } res ? new ResultGrid(res) : new Border();
         return Ui.Rows("Auto,Auto,*", 10, box, bar, result);
     }
@@ -634,6 +650,118 @@ internal sealed class DatabasePage : PageBase
         RenderRows();
         var card = Ui.Card(Ui.Rows("Auto,*", 10, Ui.Columns("*,Auto", 8, Ui.Text(db, 15, FontWeights.SemiBold), filter), listHost), 12, 12);
         return Ui.Rows("Auto,*", 12, stats, card);
+    }
+
+    private UIElement Diagram(DbWorkspace ws)
+    {
+        if (ws.DiagramLoading || ws.DiagramTables == null || ws.DiagramDb != ws.SelectedDb)
+            return Ui.Col(10, new ProgressRing { IsActive = true, Width = 28, Height = 28 }, Ui.Secondary("Memuat skema & relasi tabel untuk diagram…"))
+                .With(c => { c.HorizontalAlignment = HorizontalAlignment.Center; c.VerticalAlignment = VerticalAlignment.Center; });
+        return new DbDiagramView(ws.DiagramDb ?? "database", ws.DiagramTables, ws.DiagramRelations ?? []);
+    }
+
+    private UIElement ExportMenu(DbWorkspace ws)
+    {
+        var b = new DropDownButton
+        {
+            Content = Ui.Row(6, Ui.Icon(G.Export, 13, Theme.Text), Ui.Text("Ekspor", 13, FontWeights.SemiBold)),
+            Background = Theme.Ink(0.07), BorderBrush = Theme.Ink(0.08), BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8), Padding = new Thickness(12, 6, 12, 7),
+        };
+        var f = new MenuFlyout();
+        void Add(string t, string g, Func<Task> act) { var i = new MenuFlyoutItem { Text = t, Icon = new FontIcon { Glyph = g } }; i.Click += (_, _) => _ = act(); f.Items.Add(i); }
+        Add("Ekspor CSV…", G.Table, () => ExportCsv(ws));
+        Add("Ekspor JSON…", G.Code, () => ExportFile(ws, ".json", "JSON", r => DbWorkspace.ToJson(r)));
+        Add("Ekspor SQL INSERT…", G.Database, () => ExportFile(ws, ".sql", "SQL", r => DbWorkspace.ToSqlInserts(r, ws.SelectedTable?.Name ?? "tabel")));
+        f.Items.Add(new MenuFlyoutSeparator());
+        Add("Salin sebagai JSON", G.Copy, () => { if (ws.ShownResult is { } r) { Ui.CopyText(DbWorkspace.ToJson(r)); M.Flash("JSON disalin"); } return Task.CompletedTask; });
+        Add("Salin sebagai SQL INSERT", G.Copy, () => { if (ws.ShownResult is { } r) { Ui.CopyText(DbWorkspace.ToSqlInserts(r, ws.SelectedTable?.Name ?? "tabel")); M.Flash("SQL INSERT disalin"); } return Task.CompletedTask; });
+        b.Flyout = f;
+        return b;
+    }
+
+    private async Task ExportFile(DbWorkspace ws, string ext, string label, Func<QueryResult, string> format)
+    {
+        if (ws.ShownResult is not { } r || r.Columns.Length == 0) return;
+        var picker = new Windows.Storage.Pickers.FileSavePicker { SuggestedFileName = ws.SelectedTable?.Name ?? "hasil" };
+        WinRT.Interop.InitializeWithWindow.Initialize(picker, App.Window!.Hwnd);
+        picker.FileTypeChoices.Add(label, [ext]);
+        var f = await picker.PickSaveFileAsync();
+        if (f == null) return;
+        await File.WriteAllTextAsync(f.Path, format(r), new System.Text.UTF8Encoding(false));
+        M.Flash($"Disimpan ke {f.Name}");
+    }
+
+    private async Task ShowDdl(DbWorkspace ws)
+    {
+        if (ws.SelectedTable is not { } t) return;
+        try
+        {
+            var ddl = await ws.TableDdlAsync(t);
+            var box = new TextBox { Text = ddl, IsReadOnly = true, AcceptsReturn = true, FontFamily = Theme.MonoFont, FontSize = 12, Height = 320, Width = 580 };
+            var d = Ui.Dialog($"DDL — {t.Name}", box, "Salin DDL", "Tutup");
+            if (await d.ShowAsync() == ContentDialogResult.Primary) { Ui.CopyText(ddl); M.Flash("DDL disalin"); }
+        }
+        catch (Exception e) { M.Flash(Errors.Text(e)); }
+    }
+
+    /// <summary>Tambah baris baru ala Navicat/TablePlus dengan pratinjau SQL sebelum eksekusi.</summary>
+    private async Task InsertRowDialog(DbWorkspace ws)
+    {
+        if (ws.SelectedTable is not { } t) return;
+        if (ws.Structure == null) await ws.LoadStructure(t);
+        if (ws.Structure is not { } st || st.Rows.Length == 0) { M.Flash("Struktur kolom tidak tersedia"); return; }
+
+        var inputs = new List<(string Col, TextBox Box)>();
+        var list = Ui.Col(8);
+        foreach (var row in st.Rows)
+        {
+            var col = row.Length > 0 ? row[0] ?? "" : "";
+            var typ = row.Length > 1 ? row[1] ?? "" : "";
+            if (col.Length == 0) continue;
+            var tb = Ui.Field($"{typ} (kosongkan = DEFAULT / NULL)", mono: true);
+            inputs.Add((col, tb));
+            list.Children.Add(Ui.Columns("160,*", 10, Ui.Text(col, 12.5, FontWeights.SemiBold), tb));
+        }
+        var preview = new TextBox { IsReadOnly = true, AcceptsReturn = true, FontFamily = Theme.MonoFont, FontSize = 11.5, Height = 70 };
+        string BuildInsert()
+        {
+            var cols = new List<string>();
+            var vals = new List<string>();
+            foreach (var (c, b) in inputs)
+            {
+                if (string.IsNullOrEmpty(b.Text)) continue;
+                cols.Add($"\"{c.Replace("\"", "\"\"")}\"");
+                vals.Add(b.Text.Equals("NULL", StringComparison.OrdinalIgnoreCase) ? "NULL" : $"'{b.Text.Replace("'", "''")}'");
+            }
+            var tbl = string.IsNullOrEmpty(t.Schema) || t.Schema == "main" ? $"\"{t.Name}\"" : $"\"{t.Schema}\".\"{t.Name}\"";
+            return cols.Count == 0 ? $"-- Isi minimal satu kolom untuk INSERT ke {tbl}" : $"INSERT INTO {tbl} ({string.Join(", ", cols)}) VALUES ({string.Join(", ", vals)});";
+        }
+        foreach (var (_, b) in inputs) b.TextChanged += (_, _) => preview.Text = BuildInsert();
+        preview.Text = BuildInsert();
+
+        var content = Ui.Col(10, new ScrollViewer { Content = list, MaxHeight = 320 }, Ui.Caps("Pratinjau SQL"), preview);
+        content.Width = 540;
+        var d = Ui.Dialog($"Tambah Baris — {t.Name}", content, "Eksekusi INSERT");
+        if (await d.ShowAsync() != ContentDialogResult.Primary) return;
+        var sql = BuildInsert();
+        if (sql.StartsWith("--")) return;
+        try
+        {
+            await ws.ExecuteSqlDirectAsync(sql);
+            M.Flash($"Baris berhasil ditambahkan ke {t.Name}");
+            await ws.LoadPage(t);
+        }
+        catch (Exception e) { M.Flash("INSERT gagal: " + Errors.Text(e)); }
+    }
+
+    private static string FormatSql(string sql)
+    {
+        if (string.IsNullOrWhiteSpace(sql)) return sql;
+        var s = System.Text.RegularExpressions.Regex.Replace(sql.Trim(), @"\s+", " ");
+        foreach (var kw in new[] { "SELECT", "FROM", "WHERE", "INNER JOIN", "LEFT JOIN", "RIGHT JOIN", "JOIN", "GROUP BY", "ORDER BY", "HAVING", "LIMIT", "OFFSET", "VALUES", "SET" })
+            s = System.Text.RegularExpressions.Regex.Replace(s, $@"\b{kw}\b", $"\n{kw}", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        return s.TrimStart();
     }
 
     private async Task ExportCsv(DbWorkspace ws)

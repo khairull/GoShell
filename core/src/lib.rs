@@ -29,12 +29,12 @@ mod vault;
 
 pub use audit::{AuditEntry, AuditReport};
 pub use error::CoreError;
-pub use db::{DbFilter, DbSession, DbTable, QueryResult};
+pub use db::{DbFilter, DbRelation, DbSession, DbTable, QueryResult};
 pub use model::{AuthMethod, DbConnection, DbEngine, EnvVar, ForwardKind, Host, HostProxy, KnownHost, PortForward, ProxyKind, SessionLog, Snippet, SshKey, SyncOutcome};
 pub use keys::session_key_pem;
 pub use proxy::proxy_stdio;
 pub use release::verify_release_signature;
-pub use server_info::{DiskInfo, ServerInfo, ServerMonitor, ServerSample};
+pub use server_info::{DiskInfo, ServerInfo, ServerMonitor, ServerSample, ServerUpdateInfo, check_server_updates};
 pub use shell::{ShellListener, ShellOptions, ShellSession};
 pub use sftp::{RemoteEntry, SftpClient, TransferProgress};
 pub use sync::{CloudProvider, cloud_fetch_vault, NextcloudAccount, NextcloudLoginStart, SyncReport, nextcloud_login_poll, nextcloud_login_start, nextcloud_normalize_server, nextcloud_revoke};

@@ -212,12 +212,17 @@
     refit();
   }
 
-  // Balasan otomatis terminal ke server (bukan ketikan pengguna): laporan posisi kursor (CPR), atribut perangkat (DA),
-  // laporan mode (DECRPM), fokus masuk/keluar, warna OSC, DCS, laporan ukuran jendela. Tetap dikirim ke server
-  // panel ini, tetapi TIDAK ikut broadcast — di panel lain balasan itu muncul sebagai teks aneh (mis. ";10R").
-  const AUTO_REPLY = /^(?:\x1b\[\d+;\d+R|\x1b\[[?>=]?[\d;]*c|\x1b\[[IO]|\x1b\[\??[\d;]*\$y|\x1b\[\d+(?:;\d+)*t|\x1b\][\d;]*[^\x07\x1b]*(?:\x07|\x1b\\)|\x1bP[^\x1b]*\x1b\\)+$/;
+  // Balasan otomatis terminal ke server (bukan ketikan pengguna): laporan posisi kursor (CPR/DECXCPR),
+  // atribut perangkat (DA1/DA2/DA3), laporan mode (DECRPM), fokus masuk/keluar, warna OSC, DCS/XTVERSION/DECRQSS,
+  // APC, query Kitty keyboard, laporan ukuran jendela, serta laporan mouse SGR. Tetap dikirim ke server panel ini,
+  // tetapi TIDAK ikut broadcast ke panel lain. Khusus Shift/Ctrl/Alt+F3 (yang juga mengirim ESC[1;xR), tetap dianggap
+  // ketikan pengguna bila tombol F3 baru saja ditekan.
+  let lastF3 = 0;
+  el.addEventListener('keydown', (e) => { if (e.key === 'F3') lastF3 = Date.now(); }, true);
+  const AUTO_REPLY = /^(?:\x1b\[\??\d+;\d+R|\x1b\[\??\d+n|\x1b\[[?>=]?[\d;]*c|\x1b\[[IO]|\x1b\[\??[\d;]*\$y|\x1b\[\d+(?:;\d+)*t|\x1b\[\?\d+u|\x1b\[<\d+;\d+;\d+[Mm]|\x1b\][\d;]*[^\x07\x1b]*(?:\x07|\x1b\\)|\x1bP[^\x1b]*\x1b\\|\x1b_[^\x1b]*\x1b\\)+$/;
   term.onData((d) => {
-    const auto = AUTO_REPLY.test(d);
+    const isF3Combo = (Date.now() - lastF3) < 80 && /^\x1b\[1;[2-8]R$/.test(d);
+    const auto = !isF3Combo && AUTO_REPLY.test(d);
     post({ t: 'in', d, auto });
     if (!auto) consume(d);
   });

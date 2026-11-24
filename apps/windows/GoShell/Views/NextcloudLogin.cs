@@ -13,10 +13,19 @@ internal static class NextcloudLogin
     /// <summary>Kembalikan true bila tersambung; <paramref name="needsRestore"/> = ada vault di server & belum ada vault lokal.</summary>
     public static async Task<(bool ok, bool needsRestore)> Run()
     {
-        var server = Ui.Field("https://nextcloud.contoh.go.id", Settings.Str("nextcloud.server") ?? Config.NextcloudServer, mono: true);
+        var initial = Settings.Str("nextcloud.server");
+        if (string.IsNullOrWhiteSpace(initial)) initial = Config.NextcloudServer;
+        var server = Ui.Field("https://nextcloud.contoh.go.id", initial, mono: true);
+        server.Loaded += (_, _) => { server.Focus(FocusState.Programmatic); server.SelectionStart = server.Text.Length; };
         var info = Ui.Secondary("Login dilakukan di browser (termasuk 2FA). GoShell hanya menerima app password khusus yang bisa dicabut dari Settings → Security di Nextcloud. Yang disimpan di Nextcloud hanya vault yang sudah terenkripsi di PC ini (folder GoShell).", 12, true);
-        var d = Ui.Dialog("Hubungkan GoCloud", Ui.Col(10, server, info).With(c => c.Width = 420), "Lanjut ke browser");
+        var d = Ui.Dialog("Hubungkan Nextcloud / GoCloud", Ui.Col(10, server, info).With(c => c.Width = 420), "Lanjut ke browser");
         if (await d.ShowAsync() != ContentDialogResult.Primary) return (false, false);
+        var url = server.Text.Trim();
+        if (url.Equals("https://", StringComparison.OrdinalIgnoreCase) || url.Length <= 8)
+        {
+            App.Model.Flash("Masukkan alamat lengkap server Nextcloud/GoCloud (mis. https://cloud.domain.go.id)");
+            return (false, false);
+        }
 
         using var cts = new CancellationTokenSource();
         var wait = Ui.Dialog("Menunggu login GoCloud",

@@ -308,6 +308,20 @@ impl Vault {
         data.account_email = email;
         self.persist(&data)
     }
+
+    /// Ambil data koleksi & environment API Client (JSON terenkripsi di vault).
+    pub fn api_store(&self) -> Option<String> {
+        self.data.lock().unwrap().api_store_json.clone()
+    }
+
+    /// Simpan data koleksi & environment API Client ke vault terenkripsi.
+    pub fn set_api_store(&self, json: String) -> Result<(), CoreError> {
+        self.mutate(|d| {
+            d.api_store_json = Some(json);
+            d.api_store_updated_at = now_ms();
+            Ok(())
+        })
+    }
 }
 
 /// Vault yang dipakai sebagai penyimpanan known_hosts (lihat [`Vault::enable_known_hosts`]).
@@ -818,10 +832,19 @@ impl Vault {
             merge_records(&mut data.known_hosts, remote.known_hosts),
             merge_records(&mut data.teams, remote.teams),
         ];
+        let mut api_changed = false;
+        let mut remote_api_outdated = false;
+        if remote.api_store_updated_at > data.api_store_updated_at {
+            data.api_store_json = remote.api_store_json;
+            data.api_store_updated_at = remote.api_store_updated_at;
+            api_changed = true;
+        } else if data.api_store_updated_at > remote.api_store_updated_at {
+            remote_api_outdated = true;
+        }
         let scrubbed = scrub_tombstones(&mut data);
         let outcome = SyncOutcome {
-            local_changed: results.iter().any(|r| r.0) || scrubbed || schema_changed || identity_changed,
-            remote_outdated: results.iter().any(|r| r.1) || remote_older_schema || remote_needs_identity,
+            local_changed: results.iter().any(|r| r.0) || scrubbed || schema_changed || identity_changed || api_changed,
+            remote_outdated: results.iter().any(|r| r.1) || remote_older_schema || remote_needs_identity || remote_api_outdated,
         };
         if outcome.local_changed {
             self.persist(&data)?;

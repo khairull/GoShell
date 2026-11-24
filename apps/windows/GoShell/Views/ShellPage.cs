@@ -605,6 +605,7 @@ internal sealed class ShellPage : Grid
             Section.Sftp => new SftpPage(),
             Section.Database => new DatabasePage(),
             Section.Snippets => new SnippetsPage(),
+            Section.ApiClient => new ApiClientPage(),
             Section.KnownHosts => new KnownHostsPage(),
             Section.Logs => new LogsPage(),
             Section.Audit => new AuditPage(),

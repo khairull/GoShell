@@ -34,10 +34,11 @@ internal sealed class HostsPage : PageBase
         Loaded += (_, _) =>
         {
             HostStatus.Changed += OnStatus;
+            HostUpdates.Changed += OnUpdateStatus;
             _statusTimer.Start();
             HostStatus.CheckAll(M.Hosts);
         };
-        Unloaded += (_, _) => { HostStatus.Changed -= OnStatus; _statusTimer.Stop(); };
+        Unloaded += (_, _) => { HostStatus.Changed -= OnStatus; HostUpdates.Changed -= OnUpdateStatus; _statusTimer.Stop(); };
         _statusTimer.Tick += (_, _) => HostStatus.CheckAll(M.Hosts);
         var scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         var body = Ui.Col(26);
@@ -70,10 +71,13 @@ internal sealed class HostsPage : PageBase
         var refresh = Ui.IconBtn(G.Refresh, "Periksa status online semua host", () => HostStatus.CheckAll(M.Hosts, force: true));
         refresh.Background = Theme.Ink(0.07);
         refresh.Visibility = HostStatus.Enabled ? Visibility.Visible : Visibility.Collapsed;
+        var checkUpd = Ui.Secondary(HostUpdates.IsChecking ? "Mengecek…" : "Cek Update", G.Download, () => { HostUpdates.CheckAll(M, M.Hosts); RerenderHeader(); });
+        checkUpd.IsEnabled = M.Hosts.Length > 0 && !HostUpdates.IsChecking;
+        ToolTipService.SetToolTip(checkUpd, "Periksa paket yang perlu diperbarui di seluruh server (baca-saja via SSH)");
         UIElement? scopeSeg = M.Teams.Length > 0
             ? Ui.Segmented(["Semua", "Pribadi", "Team"], _scopeFilter, i => { _scopeFilter = i; Render(); }).With(s => s.Width = 175)
             : null;
-        var right = Ui.Row(8, scopeSeg, grouping, layout, eye, refresh, search, add);
+        var right = Ui.Row(8, scopeSeg, grouping, layout, eye, refresh, checkUpd, search, add);
         return Ui.Columns("*,Auto", 12, left, right).With(g => g.Name = "header");
     }
 
@@ -210,6 +214,7 @@ internal sealed class HostsPage : PageBase
         {
             tags.Children.Add(Ui.Badge("Usulan Team", Theme.Orange));
         }
+        if (UpdateBadge(h.Id) is { } ub) tags.Children.Add(ub);
         foreach (var t in h.Tags.Take(grid ? 3 : 4))
             tags.Children.Add(new Border
             {
@@ -316,6 +321,46 @@ internal sealed class HostsPage : PageBase
         del.Click += async (_, _) => { if (await Ui.Confirm($"Hapus host “{h.Title()}”?", "Host akan dihapus dari vault di semua perangkat yang tersinkron.")) M.Delete(h); };
         f.Items.Add(del);
         return f;
+    }
+
+    private void OnUpdateStatus(string hostId) => DispatcherQueue.TryEnqueue(() =>
+    {
+        Render();
+        if (!HostUpdates.IsChecking) RerenderHeader();
+    });
+
+    private static UIElement? UpdateBadge(string hostId)
+    {
+        var r = HostUpdates.Get(hostId);
+        if (r == null) return null;
+        if (r.State == HostUpdates.State.Checking)
+            return Ui.Pill("Cek update…");
+        if (r.State == HostUpdates.State.Failed)
+        {
+            var b = Ui.Badge("Cek gagal", "#64748B");
+            ToolTipService.SetToolTip(b, r.Error ?? "Gagal memeriksa pembaruan");
+            return b;
+        }
+        if (r.Info is not { } info) return null;
+        if (info.Total == 0 && !info.RebootRequired)
+        {
+            if (string.IsNullOrEmpty(info.Manager)) return null;
+            var ok = Ui.Badge("✓ Terbaru", Theme.Green);
+            ToolTipService.SetToolTip(ok, $"Semua paket ({info.Manager}) sudah terbaru");
+            return ok;
+        }
+        var color = info.Security > 0 || info.RebootRequired ? "#E5484D" : Theme.Orange;
+        var text = info.Total > 0
+            ? (info.Security > 0 ? $"↑ {info.Total} ({info.Security} sec)" : $"↑ {info.Total} update")
+            : "↻ Perlu reboot";
+        if (info.Total > 0 && info.RebootRequired) text += " · ↻";
+        var badge = Ui.Badge(text, color);
+        var tip = $"{info.Total} paket perlu diperbarui ({info.Manager})"
+            + (info.Security > 0 ? $" — {info.Security} keamanan" : "")
+            + (info.RebootRequired ? "\n⚠ Server meminta reboot (/var/run/reboot-required)" : "")
+            + (info.Packages.Length > 0 ? "\n\n" + string.Join("\n", info.Packages.Take(20)) + (info.Total > 20 ? $"\n… dan {info.Total - 20} lainnya" : "") : "");
+        ToolTipService.SetToolTip(badge, tip);
+        return badge;
     }
 
     private void OnStatus(string hostId) => DispatcherQueue.TryEnqueue(() =>
