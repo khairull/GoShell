@@ -63,7 +63,7 @@ internal sealed class SshCommand
             if (!string.IsNullOrEmpty(jump.Username)) jargs.AddRange(["-l", jump.Username]);
             jargs.AddRange(["-p", jump.Port.ToString()]);
             grant.JumpHost = jump.Hostname.Trim();
-            if (jump.Auth == AuthMethod.Key && App.Model.KeyById(jump.KeyId) is { } jk)
+            if (jump.Auth == AuthMethod.Key && App.Model.KeyById(jump.KeyId) is { } jk && !string.IsNullOrWhiteSpace(jk.PrivateKey))
             {
                 var (jf, jpass) = WriteKey(jk);
                 TempFiles.Add(jf);
@@ -101,7 +101,7 @@ internal sealed class SshCommand
                 grant.Password = host.Password;
                 Args.AddRange(["-o", "PreferredAuthentications=password,keyboard-interactive,publickey"]);
                 break;
-            case AuthMethod.Key when key != null:
+            case AuthMethod.Key when key != null && !string.IsNullOrWhiteSpace(key.PrivateKey):
                 var (file, pass) = WriteKey(key);
                 TempFiles.Add(file);
                 grant.KeyFile = file;

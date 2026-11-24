@@ -6,7 +6,7 @@ fn conn(engine: DbEngine, port: u16, user: &str, pw: &str, db: &str) -> DbConnec
     DbConnection {
         id: String::new(), label: "tes".into(), engine, host: "127.0.0.1".into(), port,
         username: user.into(), password: Some(pw.into()), database: db.into(), file_path: String::new(),
-        tls: false, tls_verify: true, tls_ca_pem: None, ssh_host_id: None, color: String::new(), updated_at: 0, deleted: false,
+        tls: false, tls_verify: true, tls_ca_pem: None, ssh_host_id: None, color: String::new(), team_id: None, proposed_team_id: None, origin: None, strip_secrets: false, updated_at: 0, deleted: false,
     }
 }
 

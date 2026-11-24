@@ -73,7 +73,7 @@ fn http() -> Result<reqwest::Client, CoreError> {
 }
 
 /// Encode komponen path/form (RFC 3986 unreserved dibiarkan).
-fn enc(s: &str) -> String {
+pub(crate) fn enc(s: &str) -> String {
     let mut o = String::new();
     for b in s.bytes() {
         if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
@@ -206,7 +206,7 @@ fn nc_label(a: &NextcloudAccount) -> String {
     format!("{} @ {host}", a.login_name)
 }
 
-fn nc_req(a: &NextcloudAccount, m: Method, url: String) -> Result<reqwest::RequestBuilder, CoreError> {
+pub(crate) fn nc_req(a: &NextcloudAccount, m: Method, url: String) -> Result<reqwest::RequestBuilder, CoreError> {
     // Kredensial hanya dikirim ke server akun itu sendiri
     if !same_server(&url, &a.server) {
         return Err(cloud_err("alamat tujuan bukan server akun"));
@@ -219,6 +219,31 @@ fn nc_dir(a: &NextcloudAccount) -> String {
 }
 
 // ---------------------------------------------------------------- Penyedia umum
+
+/// Ringkas error Google API (`{"error":{"message":..,"errors":[{"reason":..}],"details":[{"reason":..}]}}`) jadi
+/// "alasan — pesan" pendek, plus petunjuk untuk penyebab yang paling sering.
+fn google_error_detail(body: &[u8]) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_slice(body).ok()?;
+    let e = &v["error"];
+    let reason = e["errors"][0]["reason"]
+        .as_str()
+        .or_else(|| e["details"].as_array()?.iter().find_map(|d| d["reason"].as_str()))
+        .or_else(|| e["status"].as_str());
+    let msg: String = e["message"].as_str().unwrap_or("").chars().take(200).collect();
+    let hint = match reason {
+        Some("accessNotConfigured" | "SERVICE_DISABLED") => " — aktifkan Google Drive API di project OAuth (Google Cloud Console)",
+        Some("insufficientPermissions" | "ACCESS_TOKEN_SCOPE_INSUFFICIENT") => {
+            " — izin Google Drive tidak diberikan saat login; putuskan lalu hubungkan lagi dan centang izin Drive"
+        }
+        _ => "",
+    };
+    match (reason, msg.is_empty()) {
+        (None, true) => None,
+        (Some(r), true) => Some(format!("{r}{hint}")),
+        (None, false) => Some(msg),
+        (Some(r), false) => Some(format!("{r}: {msg}{hint}")),
+    }
+}
 
 /// Penanda salinan di cloud: ETag (Nextcloud) atau id file (Drive).
 #[derive(Debug, Clone)]
@@ -242,14 +267,25 @@ impl CloudProvider {
         }
     }
 
-    fn check(&self, r: &reqwest::Response, what: &str) -> Result<(), CoreError> {
-        if r.status() == StatusCode::UNAUTHORIZED {
+    /// Periksa status respons. Saat gagal, badan respons dibaca supaya alasan dari Google Drive ikut di pesan
+    /// (mis. `accessNotConfigured` = Drive API belum diaktifkan di project OAuth, `insufficientPermissions` =
+    /// izin Drive tidak dicentang saat login). Mengembalikan respons utuh bila sukses.
+    async fn check(&self, r: reqwest::Response, what: &str) -> Result<reqwest::Response, CoreError> {
+        let status = r.status();
+        if status == StatusCode::UNAUTHORIZED {
             return Err(CoreError::CloudAuth { provider: self.name().into() });
         }
-        if !r.status().is_success() {
-            return Err(cloud_err(format!("{}: {what} gagal (HTTP {})", self.name(), r.status().as_u16())));
+        if status.is_success() {
+            return Ok(r);
         }
-        Ok(())
+        let detail = match self {
+            CloudProvider::GoogleDrive { .. } => r.bytes().await.ok().and_then(|b| google_error_detail(&b)),
+            CloudProvider::Nextcloud { .. } => None,
+        };
+        Err(cloud_err(match detail {
+            Some(d) => format!("{}: {what} gagal (HTTP {}: {d})", self.name(), status.as_u16()),
+            None => format!("{}: {what} gagal (HTTP {})", self.name(), status.as_u16()),
+        }))
     }
 
     async fn find(&self) -> Result<Option<Remote>, CoreError> {
@@ -259,7 +295,7 @@ impl CloudProvider {
                 if r.status() == StatusCode::NOT_FOUND {
                     return Ok(None);
                 }
-                self.check(&r, "cek vault")?;
+                let r = self.check(r, "cek vault").await?;
                 let etag = r.headers().get("etag").and_then(|v| v.to_str().ok()).map(str::to_string);
                 Ok(Some(Remote::Nextcloud { etag }))
             }
@@ -269,7 +305,7 @@ impl CloudProvider {
                     "https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&q={q}&fields=files(id,modifiedTime)&orderBy=modifiedTime%20desc"
                 );
                 let r = http()?.get(url).bearer_auth(access_token).send().await.map_err(cloud_err)?;
-                self.check(&r, "cek vault")?;
+                let r = self.check(r, "cek vault").await?;
                 let v: serde_json::Value = serde_json::from_slice(&r.bytes().await.map_err(cloud_err)?).map_err(cloud_err)?;
                 Ok(v["files"][0]["id"].as_str().map(|id| Remote::Drive { id: id.to_string() }))
             }
@@ -291,7 +327,7 @@ impl CloudProvider {
             _ => return Err(cloud_err("salinan vault tidak cocok dengan penyedia")),
         }
         .map_err(cloud_err)?;
-        self.check(&r, "unduh vault")?;
+        let r = self.check(r, "unduh vault").await?;
         Ok(r.bytes().await.map_err(cloud_err)?.to_vec())
     }
 
@@ -316,7 +352,7 @@ impl CloudProvider {
                 if r.status() == StatusCode::PRECONDITION_FAILED {
                     return Err(CoreError::SyncConflict);
                 }
-                self.check(&r, "unggah vault")
+                self.check(r, "unggah vault").await.map(|_| ())
             }
             CloudProvider::GoogleDrive { access_token } => {
                 let r = match replacing {
@@ -347,7 +383,7 @@ impl CloudProvider {
                     }
                 }
                 .map_err(cloud_err)?;
-                self.check(&r, "unggah vault")
+                self.check(r, "unggah vault").await.map(|_| ())
             }
         }
     }

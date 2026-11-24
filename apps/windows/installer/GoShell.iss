@@ -5,7 +5,7 @@
 ; Dipasang per user (tanpa admin) di %LOCALAPPDATA%\Programs\GoShell.
 
 #ifndef AppVersion
-  #define AppVersion "0.1.0"
+  #define AppVersion "0.2.2"
 #endif
 #ifndef Arch
   #define Arch "x64"
@@ -21,10 +21,6 @@
   #define ArchAllowed "x64compatible"
 #else
   #define ArchAllowed "arm64"
-#endif
-; Skema URL login Google (sama dengan GoogleAuth.Scheme di app)
-#ifndef OAuthScheme
-  #define OAuthScheme ""
 #endif
 
 [Setup]
@@ -74,13 +70,6 @@ Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs 
 Name: "{autoprograms}\GoShell"; Filename: "{app}\GoShell.exe"; WorkingDir: "{app}"
 Name: "{autodesktop}\GoShell"; Filename: "{app}\GoShell.exe"; WorkingDir: "{app}"; Tasks: desktopicon
 
-[Registry]
-#if OAuthScheme != ""
-; Supaya browser bisa kembali ke app setelah login Google
-Root: HKCU; Subkey: "Software\Classes\{#OAuthScheme}"; ValueType: string; ValueName: ""; ValueData: "URL:GoShell"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Classes\{#OAuthScheme}"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
-Root: HKCU; Subkey: "Software\Classes\{#OAuthScheme}\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\GoShell.exe"" ""%1"""
-#endif
 
 [Run]
 Filename: "{app}\GoShell.exe"; Description: "{cm:LaunchProgram,GoShell}"; Flags: nowait postinstall skipifsilent

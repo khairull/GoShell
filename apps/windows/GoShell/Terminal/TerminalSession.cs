@@ -115,8 +115,10 @@ internal sealed class TerminalSession
             case "in":
                 var input = m.GetProperty("d").GetString() ?? "";
                 _pty?.Write(input);
-                // Broadcast (multi-exec): ketikan di terminal aktif ikut dikirim ke target
-                if (_model.Broadcast && _model.ActiveSessionId == Id)
+                // Broadcast (multi-exec): ketikan di terminal aktif ikut dikirim ke target — kecuali balasan otomatis
+                // terminal (laporan kursor dsb.) yang hanya relevan untuk server panel ini
+                var auto = m.TryGetProperty("auto", out var au) && au.ValueKind == JsonValueKind.True;
+                if (!auto && _model.Broadcast && _model.ActiveSessionId == Id)
                     foreach (var target in _model.BroadcastTargets(this)) target.WriteInput(input);
                 break;
             case "resize":

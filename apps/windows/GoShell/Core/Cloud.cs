@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
-using System.IO.Pipes;
 using System.Linq;
 using System.Net.Http;
 using System.Net.Http.Headers;
@@ -19,106 +18,156 @@ internal sealed class AuthCancelledException() : Exception("Login dibatalkan");
 internal sealed class NotSignedInException() : Exception("Sesi sync berakhir. Masuk lagi untuk melanjutkan sync.");
 
 /// <summary>
-/// Login Google (OAuth 2.0 + PKCE). Memakai client ID yang sama dengan versi macOS;
-/// redirect lewat skema URL kustom yang didaftarkan ke GoShell, lalu diteruskan ke instance yang sedang jalan.
+/// Login Google (OAuth 2.0 + PKCE + state) dengan OAuth Client ID tipe **Desktop** dan redirect loopback
+/// (<c>http://127.0.0.1:&lt;port acak&gt;</c>, cara resmi Google untuk aplikasi desktop). Listener TCP hanya di 127.0.0.1,
+/// hanya menerima satu redirect yang <c>state</c>-nya cocok, lalu ditutup. Client secret tipe Desktop menurut Google
+/// tidak rahasia (bisa diekstrak dari app); keamanan login dijamin PKCE.
 /// </summary>
 internal static class GoogleAuth
 {
     public sealed record Result(string Email, string? Name, string? Picture);
 
-    public static string Scheme => string.Join(".", Enumerable.Reverse(Config.GoogleClientID.Split('.')));
-    private static string Redirect => Scheme + ":/oauth2redirect";
-    private static string PipeName => "goshell-oauth-" + Environment.UserName;
     private static CancellationTokenSource? _pending;
 
     public static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(60) };
 
-    /// <summary>Dipanggil saat Windows membuka GoShell.exe dengan URL redirect: kirim ke instance utama.</summary>
-    public static void ForwardToRunningInstance(string url)
+    public static void Cancel() => _pending?.Cancel();
+
+    /// <summary>
+    /// Hapus skema URL redirect OAuth lama (<c>com.googleusercontent.apps.*</c> di HKCU\Software\Classes) yang dulu
+    /// didaftarkan GoShell / installer versi sebelum login loopback. Hanya kunci bernilai "URL:GoShell" yang perintahnya
+    /// menjalankan GoShell.exe yang dihapus. Best-effort, dipanggil sekali saat start.
+    /// </summary>
+    public static void RemoveLegacyUrlScheme()
     {
         try
         {
-            using var c = new NamedPipeClientStream(".", PipeName, PipeDirection.Out);
-            c.Connect(3000);
-            var b = Encoding.UTF8.GetBytes(url);
-            c.Write(b, 0, b.Length);
+            using var classes = Registry.CurrentUser.OpenSubKey(@"Software\Classes", writable: true);
+            if (classes == null) return;
+            foreach (var name in classes.GetSubKeyNames())
+            {
+                if (!name.StartsWith("com.googleusercontent.apps.", StringComparison.OrdinalIgnoreCase)) continue;
+                using (var k = classes.OpenSubKey(name))
+                using (var cmd = k?.OpenSubKey(@"shell\open\command"))
+                {
+                    if (k?.GetValue("") as string != "URL:GoShell") continue;
+                    if (cmd?.GetValue("") is not string c || !c.Contains("GoShell.exe", StringComparison.OrdinalIgnoreCase)) continue;
+                }
+                classes.DeleteSubKeyTree(name, throwOnMissingSubKey: false);
+            }
         }
         catch { }
     }
 
-    /// <summary>Daftarkan skema URL di HKCU (tanpa admin) agar browser bisa kembali ke app.</summary>
-    private static void RegisterScheme()
-    {
-        var exe = Environment.ProcessPath ?? "";
-        using var k = Registry.CurrentUser.CreateSubKey($@"Software\Classes\{Scheme}");
-        k.SetValue("", "URL:GoShell");
-        k.SetValue("URL Protocol", "");
-        using var cmd = k.CreateSubKey(@"shell\open\command");
-        cmd.SetValue("", $"\"{exe}\" \"%1\"");
-    }
-
-    public static void Cancel() => _pending?.Cancel();
-
     public static async Task<Result> SignIn()
     {
-        if (!Config.GoogleConfigured) throw new Exception("Sync Google Drive belum dikonfigurasi: isi Config.GoogleClientID dengan OAuth Client ID milik GoShell");
-        RegisterScheme();
+        if (!Config.GoogleConfigured) throw new Exception("Sync Google Drive belum dikonfigurasi di build ini (OAuth Client ID & secret Desktop)");
         _pending?.Cancel();
         var cts = new CancellationTokenSource(TimeSpan.FromMinutes(5));
         _pending = cts;
 
-        var verifier = B64Url(RandomNumberGenerator.GetBytes(32));
-        var challenge = B64Url(SHA256.HashData(Encoding.ASCII.GetBytes(verifier)));
-        var state = B64Url(RandomNumberGenerator.GetBytes(16));
-        var q = new Dictionary<string, string>
+        var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
+        var redirect = $"http://127.0.0.1:{port}";
+        try
         {
-            ["client_id"] = Config.GoogleClientID, ["redirect_uri"] = Redirect, ["response_type"] = "code",
-            ["scope"] = "openid email profile https://www.googleapis.com/auth/drive.appdata",
-            ["code_challenge"] = challenge, ["code_challenge_method"] = "S256",
-            ["access_type"] = "offline", ["prompt"] = "consent", ["state"] = state,
-        };
-        var url = "https://accounts.google.com/o/oauth2/v2/auth?" + string.Join("&", q.Select(kv => $"{kv.Key}={Uri.EscapeDataString(kv.Value)}"));
+            var verifier = B64Url(RandomNumberGenerator.GetBytes(32));
+            var challenge = B64Url(SHA256.HashData(Encoding.ASCII.GetBytes(verifier)));
+            var state = B64Url(RandomNumberGenerator.GetBytes(16));
+            var q = new Dictionary<string, string>
+            {
+                ["client_id"] = Config.GoogleClientID, ["redirect_uri"] = redirect, ["response_type"] = "code",
+                ["scope"] = "openid email profile https://www.googleapis.com/auth/drive.appdata",
+                ["code_challenge"] = challenge, ["code_challenge_method"] = "S256",
+                ["access_type"] = "offline", ["prompt"] = "consent", ["state"] = state,
+            };
+            Ui.Open("https://accounts.google.com/o/oauth2/v2/auth?" + string.Join("&", q.Select(kv => $"{kv.Key}={Uri.EscapeDataString(kv.Value)}")));
 
-        // Tunggu redirect lewat named pipe
-        var wait = Task.Run(async () =>
+            Dictionary<string, string> query;
+            try { query = await WaitForRedirect(listener, state, cts.Token); }
+            catch (OperationCanceledException) { throw new AuthCancelledException(); }
+
+            if (query.TryGetValue("error", out var err)) throw err == "access_denied" ? new AuthCancelledException() : new Exception("Login gagal: " + err);
+            if (!query.TryGetValue("code", out var code)) throw new Exception("Kode otorisasi tidak diterima");
+
+            var form = new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["code"] = code, ["client_id"] = Config.GoogleClientID, ["client_secret"] = Config.GoogleClientSecret,
+                ["redirect_uri"] = redirect, ["grant_type"] = "authorization_code", ["code_verifier"] = verifier,
+            });
+            var resp = await Http.PostAsync("https://oauth2.googleapis.com/token", form);
+            using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+            var root = doc.RootElement;
+            if (!resp.IsSuccessStatusCode)
+                throw new Exception("Google menolak login: " + (root.TryGetProperty("error_description", out var d) ? d.GetString() : root.TryGetProperty("error", out var e) ? e.GetString() : resp.StatusCode.ToString()));
+            var idToken = root.TryGetProperty("id_token", out var it) ? it.GetString() : null;
+            var claims = idToken == null ? null : Claims(idToken);
+            if (claims == null || !claims.RootElement.TryGetProperty("email", out var email))
+                throw new Exception("Tidak bisa membaca email akun Google");
+            GoogleTokens.Store(
+                root.TryGetProperty("refresh_token", out var rt) ? rt.GetString() : null,
+                root.TryGetProperty("access_token", out var at) ? at.GetString() : null,
+                root.TryGetProperty("expires_in", out var ex) ? ex.GetDouble() : 3600);
+            App.Window?.BringToFront();
+            return new Result(email.GetString()!,
+                claims.RootElement.TryGetProperty("name", out var n) ? n.GetString() : null,
+                claims.RootElement.TryGetProperty("picture", out var p) ? p.GetString() : null);
+        }
+        finally
         {
-            using var server = new NamedPipeServerStream(PipeName, PipeDirection.In, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
-            await server.WaitForConnectionAsync(cts.Token);
-            using var r = new StreamReader(server, Encoding.UTF8);
-            return await r.ReadToEndAsync(cts.Token);
-        }, cts.Token);
-        Ui.Open(url);
+            listener.Stop();
+            if (_pending == cts) _pending = null;
+        }
+    }
 
-        string callback;
-        try { callback = await wait; }
-        catch (OperationCanceledException) { throw new AuthCancelledException(); }
-        finally { if (_pending == cts) _pending = null; }
-
-        var query = ParseQuery(callback);
-        if (query.GetValueOrDefault("state") != state) throw new Exception("Respons login tidak cocok, coba lagi");
-        if (query.TryGetValue("error", out var err)) throw err == "access_denied" ? new AuthCancelledException() : new Exception("Login gagal: " + err);
-        if (!query.TryGetValue("code", out var code)) throw new Exception("Kode otorisasi tidak diterima");
-
-        var form = new FormUrlEncodedContent(new Dictionary<string, string>
+    /// <summary>
+    /// Terima koneksi di listener loopback sampai datang redirect berisi <c>state</c> yang cocok (permintaan lain,
+    /// mis. favicon, dijawab 404). Balas halaman singkat lalu tutup.
+    /// </summary>
+    private static async Task<Dictionary<string, string>> WaitForRedirect(System.Net.Sockets.TcpListener listener, string state, CancellationToken ct)
+    {
+        while (true)
         {
-            ["code"] = code, ["client_id"] = Config.GoogleClientID, ["redirect_uri"] = Redirect,
-            ["grant_type"] = "authorization_code", ["code_verifier"] = verifier,
-        });
-        var resp = await Http.PostAsync("https://oauth2.googleapis.com/token", form);
-        using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
-        var root = doc.RootElement;
-        var idToken = root.TryGetProperty("id_token", out var it) ? it.GetString() : null;
-        var claims = idToken == null ? null : Claims(idToken);
-        if (claims == null || !claims.RootElement.TryGetProperty("email", out var email))
-            throw new Exception("Tidak bisa membaca email akun Google");
-        GoogleTokens.Store(
-            root.TryGetProperty("refresh_token", out var rt) ? rt.GetString() : null,
-            root.TryGetProperty("access_token", out var at) ? at.GetString() : null,
-            root.TryGetProperty("expires_in", out var ex) ? ex.GetDouble() : 3600);
-        App.Window?.BringToFront();
-        return new Result(email.GetString()!,
-            claims.RootElement.TryGetProperty("name", out var n) ? n.GetString() : null,
-            claims.RootElement.TryGetProperty("picture", out var p) ? p.GetString() : null);
+            using var client = await listener.AcceptTcpClientAsync(ct);
+            // Batas waktu per koneksi: klien lokal yang tersambung tanpa mengirim apa pun (atau berhenti di tengah) tidak
+            // boleh menahan loop â€” ReadTimeout tidak berlaku untuk ReadAsync. Koneksi bermasalah dilewati, listener tetap menunggu.
+            using var conn = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            conn.CancelAfter(TimeSpan.FromSeconds(5));
+            Dictionary<string, string>? result = null;
+            try
+            {
+                var stream = client.GetStream();
+                var buf = new byte[8192];
+                var n = 0;
+                // Baca sampai baris permintaan lengkap (atau buffer penuh / koneksi ditutup)
+                while (n < buf.Length)
+                {
+                    var r = await stream.ReadAsync(buf.AsMemory(n), conn.Token);
+                    if (r == 0) break;
+                    n += r;
+                    if (buf.AsSpan(0, n).IndexOf("\r\n"u8) >= 0) break;
+                }
+                var line = Encoding.ASCII.GetString(buf, 0, n).Split("\r\n", 2)[0];   // GET /?code=..&state=.. HTTP/1.1
+                var parts = line.Split(' ');
+                var query = parts.Length >= 2 && parts[0] == "GET" ? ParseQuery(parts[1]) : [];
+                var ok = query.GetValueOrDefault("state") == state && (query.ContainsKey("code") || query.ContainsKey("error"));
+                if (ok) result = query;   // tetap dipakai walau balasan ke browser gagal terkirim
+                var html = ok
+                    ? "<!doctype html><meta charset=utf-8><title>GoShell</title><body style=\"font-family:Segoe UI;background:#0f131a;color:#e6edf3;text-align:center;padding-top:15vh\"><h2>Login Google selesai</h2><p>Silakan kembali ke GoShell. Tab ini boleh ditutup.</p></body>"
+                    : "";
+                var body = Encoding.UTF8.GetBytes(html);
+                var resp = ok
+                    ? $"HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {body.Length}\r\nConnection: close\r\nCache-Control: no-store\r\n\r\n"
+                    : "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                await stream.WriteAsync(Encoding.ASCII.GetBytes(resp), conn.Token);
+                if (body.Length > 0) await stream.WriteAsync(body, conn.Token);
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
+            catch (IOException) { }
+            catch (System.Net.Sockets.SocketException) { }
+            if (result != null) return result;
+        }
     }
 
     private static Dictionary<string, string> ParseQuery(string url)
@@ -174,13 +223,19 @@ internal static class GoogleTokens
         var raw = CredentialStore.Read(Target) ?? throw new NotSignedInException();
         var form = new FormUrlEncodedContent(new Dictionary<string, string>
         {
-            ["client_id"] = Config.GoogleClientID, ["grant_type"] = "refresh_token", ["refresh_token"] = Encoding.UTF8.GetString(raw),
+            ["client_id"] = Config.GoogleClientID, ["client_secret"] = Config.GoogleClientSecret,
+            ["grant_type"] = "refresh_token", ["refresh_token"] = Encoding.UTF8.GetString(raw),
         });
         var resp = await GoogleAuth.Http.PostAsync("https://oauth2.googleapis.com/token", form);
         using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
         if (!doc.RootElement.TryGetProperty("access_token", out var at))
         {
-            if ((int)resp.StatusCode == 400) Forget();
+            // Token tidak lagi berlaku (dicabut/kedaluwarsa = invalid_grant) atau milik client OAuth lain — mis. refresh
+            // token dari client ID lama sebelum pindah ke client Desktop (invalid_client/unauthorized_client, bisa 401).
+            // Hapus supaya pengguna diminta login ulang, bukan terjebak di "sesi berakhir" terus-menerus.
+            var error = doc.RootElement.TryGetProperty("error", out var er) && er.ValueKind == JsonValueKind.String ? er.GetString() : null;
+            if ((int)resp.StatusCode is 400 or 401 || error is "invalid_grant" or "invalid_client" or "unauthorized_client")
+                Forget();
             throw new NotSignedInException();
         }
         Store(null, at.GetString(), doc.RootElement.TryGetProperty("expires_in", out var e) ? e.GetDouble() : 3600);

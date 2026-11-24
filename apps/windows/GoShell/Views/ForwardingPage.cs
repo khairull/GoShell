@@ -12,19 +12,23 @@ namespace GoShell.Views;
 internal sealed class ForwardingPage : PageBase
 {
     private readonly StackPanel _list = Ui.Col(10);
+    private readonly Border _headerHost = new();
+    private int _scopeFilter;
 
     public ForwardingPage() : base("data", "tunnels")
     {
-        var add = Ui.Primary("Aturan Baru", G.Add, () => _ = Editor(HostExt.BlankForward(M.Hosts.FirstOrDefault()?.Id ?? "")));
-        add.IsEnabled = M.Hosts.Length > 0;
-        var header = Ui.Header("Port Forwarding", "Teruskan port lewat SSH — buka database, dashboard, atau proxy SOCKS dengan aman.", add);
-        Children.Add(Ui.Scroll(Ui.Col(22, header, _list)));
+        Children.Add(Ui.Scroll(Ui.Col(22, _headerHost, _list)));
         Render();
     }
 
     protected override void Render()
     {
+        var add = Ui.Primary("Aturan Baru", G.Add, () => _ = Editor(HostExt.BlankForward(M.Hosts.FirstOrDefault()?.Id ?? "")));
+        add.IsEnabled = M.Hosts.Length > 0;
+        _headerHost.Child = Ui.Header("Port Forwarding", "Teruskan port lewat SSH — buka database, dashboard, atau proxy SOCKS dengan aman.",
+            TeamUi.ScopeFilter(_scopeFilter, i => { _scopeFilter = i; Render(); }), add);
         _list.Children.Clear();
+        var items = M.Forwards.Where(f => TeamUi.MatchScope(_scopeFilter, f.TeamId)).ToArray();
         if (M.Forwards.Length == 0)
         {
             _list.Children.Add(Ui.EmptyState(G.Forward, "Belum ada aturan",
@@ -32,9 +36,14 @@ internal sealed class ForwardingPage : PageBase
                 M.Hosts.Length == 0 ? null : Ui.Primary("Aturan Baru", G.Add, () => _ = Editor(HostExt.BlankForward(M.Hosts[0].Id)))));
             return;
         }
-        for (int i = 0; i < M.Forwards.Length; i++)
+        if (items.Length == 0)
         {
-            var row = Row(M.Forwards[i]);
+            _list.Children.Add(Ui.Secondary("Tidak ada aturan pada filter ini.").With(t => { t.HorizontalAlignment = HorizontalAlignment.Center; t.Margin = new Thickness(0, 60, 0, 0); }));
+            return;
+        }
+        for (int i = 0; i < items.Length; i++)
+        {
+            var row = Row(items[i]);
             _list.Children.Add(row);
             Ui.StaggerIn(row, i);
         }
@@ -57,12 +66,13 @@ internal sealed class ForwardingPage : PageBase
             TunnelManager.State.Failed => Ui.Row(6, Ui.Icon(G.Warning, 12, Theme.Brush(Theme.Orange)), Ui.Text(st.Message ?? "Gagal", 11.5, fg: Theme.Brush(Theme.Orange)).With(t => t.MaxWidth = 420)),
             _ => null,
         };
-        var info = Ui.Col(4, Ui.Row(8, Ui.Text(string.IsNullOrEmpty(f.Label) ? f.Kind.Short() : f.Label, 14, FontWeights.SemiBold), Ui.Badge(f.Kind.Short(), color)), summary, state);
+        var isMemberRo = M.IsMemberTeamRecord(f.TeamId);
+        var info = Ui.Col(4, Ui.Row(8, Ui.Text(string.IsNullOrEmpty(f.Label) ? f.Kind.Short() : f.Label, 14, FontWeights.SemiBold), TeamUi.Badge(f.TeamId, f.ProposedTeamId), Ui.Badge(f.Kind.Short(), color)), summary, state);
         var toggle = new ToggleSwitch { IsOn = running, OnContent = "", OffContent = "", MinWidth = 0 };
         toggle.Toggled += (_, _) => { if (toggle.IsOn != M.Tunnels.IsRunning(f.Id)) M.ToggleTunnel(f); };
         var copy = f.Kind == ForwardKind.Remote ? null : Ui.IconBtn(G.Copy, "Salin alamat lokal", () => { Ui.CopyText($"{f.BindAddress}:{f.BindPort}"); M.Flash("Alamat disalin"); });
-        var actions = Ui.Row(4, copy, Ui.IconBtn(G.Edit, "Edit", () => _ = Editor(f)),
-            Ui.IconBtn(G.Delete, "Hapus", async () => { if (await Ui.Confirm("Hapus aturan ini?", "Tunnel yang sedang berjalan akan dihentikan.")) M.Delete(f); }, Theme.Brush("#E5484D")),
+        var actions = Ui.Row(4, copy, Ui.IconBtn(G.Edit, isMemberRo ? "Lihat" : "Edit", () => _ = Editor(f)),
+            isMemberRo ? null : Ui.IconBtn(G.Delete, "Hapus", async () => { if (await Ui.Confirm("Hapus aturan ini?", "Tunnel yang sedang berjalan akan dihentikan.")) M.Delete(f); }, Theme.Brush("#E5484D")),
             toggle);
         return Ui.HoverCard(Ui.Columns("Auto,*,Auto", 14, icon, info, actions), 14);
     }
@@ -92,10 +102,14 @@ internal sealed class ForwardingPage : PageBase
             destRow.Visibility = destTitle.Visibility = f.Kind == ForwardKind.Dynamic ? Visibility.Collapsed : Visibility.Visible;
         }
         RenderKind();
-        var content = Ui.Col(10, label, host, kindBox, explain, bindTitle, Ui.Columns("*,Auto", 8, bindAddr, bindPort), destTitle, destRow);
+        string? tid = f.TeamId, pid = f.ProposedTeamId;
+        ContentDialog? d = null;
+        var (teamCard, isRo) = TeamUi.ScopePicker(TeamRecordKind.PortForward, f.Id, tid, pid, false, false,
+            (t, p, _) => { tid = t; pid = p; }, () => d?.Hide());
+        var content = Ui.Col(10, teamCard, label, host, kindBox, explain, bindTitle, Ui.Columns("*,Auto", 8, bindAddr, bindPort), destTitle, destRow);
         content.Width = 460;
-        var d = Ui.Dialog(string.IsNullOrEmpty(original.Id) ? "Aturan baru" : "Edit aturan", content, "Simpan");
-        if (await d.ShowAsync() != ContentDialogResult.Primary) return;
+        d = Ui.Dialog(string.IsNullOrEmpty(original.Id) ? "Aturan baru" : "Edit aturan", content, isRo ? null : "Simpan");
+        if (await d.ShowAsync() != ContentDialogResult.Primary || isRo) return;
         var saved = f with
         {
             Label = label.Text.Trim(), HostId = (host.SelectedItem as ComboBoxItem)?.Tag as string ?? f.HostId,
@@ -103,6 +117,7 @@ internal sealed class ForwardingPage : PageBase
             BindPort = (ushort)(double.IsNaN(bindPort.Value) ? 8080 : bindPort.Value),
             DestHost = destHost.Text.Trim().Length == 0 ? "localhost" : destHost.Text.Trim(),
             DestPort = (ushort)(double.IsNaN(destPort.Value) ? 80 : destPort.Value),
+            TeamId = tid, ProposedTeamId = pid,
         };
         var wasRunning = M.Tunnels.IsRunning(original.Id);
         if (wasRunning) M.Tunnels.Stop(original.Id);

@@ -1,6 +1,18 @@
-# Status Implementasi — GoShell v0.1.0
+# Status Implementasi — GoShell v0.2.2
 
-Diperbarui: 2026-11-21. Legenda: ✅ selesai & teruji · 🟡 terkompilasi, **belum diuji end-to-end** · ⬜ belum dikerjakan
+Diperbarui: 2026-11-24. Legenda: ✅ selesai & teruji · 🟡 terkompilasi, **belum diuji end-to-end** · ⬜ belum dikerjakan
+
+### Pembaruan v0.2.2 (Team & Google OAuth loopback)
+| Item | Status | Catatan |
+|---|---|---|
+| Login Google OAuth loopback (`http://127.0.0.1:<port>`) + PKCE + state + timeout per koneksi | ✅ diuji | Diuji langsung dengan akun Google Drive; hapus token usang & skema URL lama |
+| Core Team (`core/src/team.rs`, `VAULT_SCHEMA = 3`): Ed25519 + X25519 + kode undangan Argon2id + OCS Share API Nextcloud | ✅ diuji | Tes unit kripto + tes E2E `tests/team_nextcloud.rs` (create, invite, join, `strip_secrets`, tanpa `known_hosts`, usulan integrasi vs biarkan milik member, keluarkan member + rotasi kunci epoch 2) |
+| UI Windows: halaman Team, filter Pribadi/Team di Hosts, badge & opsi Team di HostEditor | 🟡 terkompilasi | Belum diuji manual terhadap server Nextcloud produksi (GoCloud) |
+| Team lewat Google Drive | ⬜ menyusul | Ditunda ke versi berikutnya (scope `drive.appdata` tidak dapat dibagikan) |
+
+---
+
+## Ringkasan v0.1.0 – v0.2.0
 
 > Build: core Rust lulus `cargo test` (23 tes unit + tes integrasi, termasuk **end-to-end `tests/ssh_server.rs`**
 > terhadap server SSH/SFTP uji berbasis russh — tanpa Docker).

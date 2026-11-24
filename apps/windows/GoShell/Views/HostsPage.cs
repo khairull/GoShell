@@ -17,6 +17,7 @@ namespace GoShell.Views;
 internal sealed class HostsPage : PageBase
 {
     private string _query = "";
+    private int _scopeFilter; // 0 = Semua, 1 = Pribadi, 2 = Team
     private readonly StackPanel _groups = new() { Spacing = 26 };
     private readonly Border _selectionBar = new() { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 24) };
     private TextBlock? _subtitle;
@@ -69,7 +70,10 @@ internal sealed class HostsPage : PageBase
         var refresh = Ui.IconBtn(G.Refresh, "Periksa status online semua host", () => HostStatus.CheckAll(M.Hosts, force: true));
         refresh.Background = Theme.Ink(0.07);
         refresh.Visibility = HostStatus.Enabled ? Visibility.Visible : Visibility.Collapsed;
-        var right = Ui.Row(8, grouping, layout, eye, refresh, search, add);
+        UIElement? scopeSeg = M.Teams.Length > 0
+            ? Ui.Segmented(["Semua", "Pribadi", "Team"], _scopeFilter, i => { _scopeFilter = i; Render(); }).With(s => s.Width = 175)
+            : null;
+        var right = Ui.Row(8, scopeSeg, grouping, layout, eye, refresh, search, add);
         return Ui.Columns("*,Auto", 12, left, right).With(g => g.Name = "header");
     }
 
@@ -84,9 +88,12 @@ internal sealed class HostsPage : PageBase
 
     private Host[] Filtered()
     {
+        IEnumerable<Host> list = M.Hosts;
+        if (_scopeFilter == 1) list = list.Where(h => string.IsNullOrEmpty(h.TeamId));
+        else if (_scopeFilter == 2) list = list.Where(h => !string.IsNullOrEmpty(h.TeamId));
         var q = _query.Trim().ToLowerInvariant();
-        if (q.Length == 0) return M.Hosts;
-        return M.Hosts.Where(h => new[] { h.Label, h.Hostname, h.Username, h.Group ?? "", h.Os ?? "" }.Concat(h.Tags).Any(s => s.ToLowerInvariant().Contains(q))).ToArray();
+        if (q.Length == 0) return list.ToArray();
+        return list.Where(h => new[] { h.Label, h.Hostname, h.Username, h.Group ?? "", h.Os ?? "" }.Concat(h.Tags).Any(s => s.ToLowerInvariant().Contains(q))).ToArray();
     }
 
     protected override void OnModelChanged(string what)
@@ -194,6 +201,15 @@ internal sealed class HostsPage : PageBase
         var edit = Ui.IconBtn(G.Edit, "Edit", () => M.Edit(h));
 
         var tags = Ui.Row(5);
+        if (!string.IsNullOrEmpty(h.TeamId))
+        {
+            var tname = M.TeamById(h.TeamId)?.Name ?? "Team";
+            tags.Children.Add(Ui.Badge(h.StripSecrets ? $"{tname} · isi kredensial" : tname, "#A855F7"));
+        }
+        else if (!string.IsNullOrEmpty(h.ProposedTeamId))
+        {
+            tags.Children.Add(Ui.Badge("Usulan Team", Theme.Orange));
+        }
         foreach (var t in h.Tags.Take(grid ? 3 : 4))
             tags.Children.Add(new Border
             {

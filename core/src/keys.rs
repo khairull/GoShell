@@ -84,6 +84,10 @@ fn to_record(label: &str, private: &PrivateKey, passphrase: Option<String>) -> R
         private_key: pem.to_string(),
         passphrase,
         fingerprint: public.fingerprint(HashAlg::Sha256).to_string(),
+        team_id: None,
+        proposed_team_id: None,
+        origin: None,
+        strip_secrets: false,
         updated_at: now_ms(),
         deleted: false,
     })

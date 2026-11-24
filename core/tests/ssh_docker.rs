@@ -44,7 +44,7 @@ fn pg(tls: bool, verify: bool, ca: Option<String>) -> DbConnection {
     DbConnection {
         id: String::new(), label: "pg".into(), engine: DbEngine::Postgres, host: "localhost".into(), port: 55432,
         username: "postgres".into(), password: Some("UjiPg123".into()), database: "postgres".into(), file_path: String::new(),
-        tls, tls_verify: verify, tls_ca_pem: ca, ssh_host_id: None, color: String::new(), updated_at: 0, deleted: false,
+        tls, tls_verify: verify, tls_ca_pem: ca, ssh_host_id: None, color: String::new(), team_id: None, proposed_team_id: None, origin: None, strip_secrets: false, updated_at: 0, deleted: false,
     }
 }
 

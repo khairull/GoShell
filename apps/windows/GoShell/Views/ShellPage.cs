@@ -256,7 +256,9 @@ internal sealed class ShellPage : Grid
     private int Badge(Section s) => s switch
     {
         Section.Hosts => M.Hosts.Length, Section.Keychain => M.Keys.Length, Section.Snippets => M.Snippets.Length,
-        Section.Forwarding => M.Forwards.Length, Section.Database => M.Databases.Length, _ => 0,
+        Section.Forwarding => M.Forwards.Length, Section.Database => M.Databases.Length,
+        Section.Team => M.Teams.Sum(t => (int)t.PendingProposals) is var p && p > 0 ? p : M.Teams.Length,
+        _ => 0,
     };
 
     private UIElement SidebarRow(Section s)
@@ -606,6 +608,7 @@ internal sealed class ShellPage : Grid
             Section.KnownHosts => new KnownHostsPage(),
             Section.Logs => new LogsPage(),
             Section.Audit => new AuditPage(),
+            Section.Team => new TeamPage(),
             Section.About => new AboutPage(),
             _ => new AccountPage(),
         };

@@ -14,7 +14,7 @@ async fn search_filters() {
     let conn = DbConnection {
         id: String::new(), label: String::new(), engine: DbEngine::Sqlite, host: String::new(), port: 0,
         username: String::new(), password: None, database: String::new(), file_path: path.to_string_lossy().into(),
-        tls: false, tls_verify: true, tls_ca_pem: None, ssh_host_id: None, color: "#000000".into(), updated_at: 0, deleted: false,
+        tls: false, tls_verify: true, tls_ca_pem: None, ssh_host_id: None, color: "#000000".into(), team_id: None, proposed_team_id: None, origin: None, strip_secrets: false, updated_at: 0, deleted: false,
     };
     let s = DbSession::connect(conn, None).await.unwrap();
     s.run("CREATE TABLE siswa (id integer, nama text, kota text)".into()).await.unwrap();

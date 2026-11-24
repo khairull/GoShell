@@ -19,6 +19,7 @@ internal sealed class DatabasePage : PageBase
     private readonly Action _wsChanged;
     private string _treeFilter = "";
     private string _overviewFilter = "";
+    private int _scopeFilter;
     private TextBox? _sqlBox;
 
     public DatabasePage() : base("data", "db", "nav")
@@ -51,18 +52,22 @@ internal sealed class DatabasePage : PageBase
     {
         Children.Clear();
         var header = Ui.Header("Database", "PostgreSQL, MySQL, SQL Server, SQLite, Redis, MongoDB, ClickHouse — langsung atau lewat tunnel SSH.",
+            TeamUi.ScopeFilter(_scopeFilter, i => { _scopeFilter = i; RenderList(); }),
             Ui.Primary("Koneksi Baru", G.Add, () => _ = PickEngine()));
         var col = Ui.Col(22, header);
+        var dbs = M.Databases.Where(c => TeamUi.MatchScope(_scopeFilter, c.TeamId)).ToArray();
         if (M.Databases.Length == 0)
             col.Children.Add(Ui.EmptyState(G.Database, "Belum ada koneksi database", "Simpan koneksi database (password ikut terenkripsi di vault), lalu jelajahi tabelnya seperti phpMyAdmin.",
                 Ui.Primary("Koneksi Baru", G.Add, () => _ = PickEngine())));
+        else if (dbs.Length == 0)
+            col.Children.Add(Ui.Secondary("Tidak ada koneksi database pada filter ini.").With(t => { t.HorizontalAlignment = HorizontalAlignment.Center; t.Margin = new Thickness(0, 60, 0, 0); }));
         else
         {
             var rep = new ItemsRepeater
             {
                 // Tinggi cukup untuk 3 baris meta (alamat, tunnel, database) + tombol, agar kartu tidak terpotong
                 Layout = new UniformGridLayout { MinItemWidth = 280, MinItemHeight = 204, MinColumnSpacing = 14, MinRowSpacing = 14, ItemsStretch = UniformGridLayoutItemsStretch.Fill },
-                ItemsSource = M.Databases.Select((c, i) => (object)Card(c, i)).ToList()
+                ItemsSource = dbs.Select((c, i) => (object)Card(c, i)).ToList()
             };
             col.Children.Add(rep);
         }
@@ -84,10 +89,13 @@ internal sealed class DatabasePage : PageBase
             return t;
         }
         static Grid Line(string glyph, TextBlock text) => Ui.Columns("Auto,*", 6, Ui.Icon(glyph, 11, Theme.Text3), Fit(text));
-        var info = Ui.Col(3, Fit(Ui.Text(c.Title(), 15, FontWeights.SemiBold)), Fit(Ui.Text(p.Name, 11.5, fg: Theme.Text2)));
+        var info = Ui.Col(3,
+            Ui.Row(6, Fit(Ui.Text(c.Title(), 15, FontWeights.SemiBold)), TeamUi.Badge(c.TeamId, c.ProposedTeamId, c.StripSecrets)),
+            Fit(Ui.Text(p.Name, 11.5, fg: Theme.Text2)));
+        var isMemberRo = M.IsMemberTeamRecord(c.TeamId);
         var top = Ui.Columns("Auto,*,Auto", 12, EngineBadge(p), info, Ui.Row(2,
-            Ui.IconBtn(G.Edit, "Edit", () => _ = Editor(c)),
-            Ui.IconBtn(G.Delete, "Hapus", async () => { if (await Ui.Confirm($"Hapus koneksi “{c.Title()}”?", "Koneksi dan password-nya dihapus dari vault.")) M.Delete(c); }, Theme.Brush("#E5484D"))));
+            Ui.IconBtn(G.Edit, isMemberRo ? "Lihat / kredensial" : "Edit", () => _ = Editor(c)),
+            isMemberRo ? null : Ui.IconBtn(G.Delete, "Hapus", async () => { if (await Ui.Confirm($"Hapus koneksi “{c.Title()}”?", "Koneksi dan password-nya dihapus dari vault.")) M.Delete(c); }, Theme.Brush("#E5484D"))));
         var meta = Ui.Col(4,
             Line(c.Engine == DbEngine.Sqlite ? G.Document : G.Globe, Ui.Text(where, 11.5, fg: Theme.Text2, mono: true)),
             tunnel != null ? Line(G.Forward, Ui.Text($"Tunnel SSH lewat {tunnel.Title()}", 11.5, fg: Theme.Text2)) : null,
@@ -187,6 +195,9 @@ internal sealed class DatabasePage : PageBase
         var result = new InfoBar { IsOpen = false, IsClosable = false };
         var testing = new ProgressRing { Width = 14, Height = 14, IsActive = false };
 
+        string? teamId = c.TeamId, proposedId = c.ProposedTeamId;
+        bool stripSecrets = c.StripSecrets;
+
         DbConnection Current() => c with
         {
             Label = label.Text.Trim(), FilePath = file.Text.Trim(), Host = host.Text.Trim(),
@@ -194,6 +205,7 @@ internal sealed class DatabasePage : PageBase
             Password = pass.Password.Length == 0 ? null : pass.Password, Database = db.Text.Trim(), Tls = tls.IsOn,
             TlsVerify = verify.IsOn, TlsCaPem = string.IsNullOrWhiteSpace(ca.Text) ? null : ca.Text.Trim(),
             SshHostId = (tunnel.SelectedItem as ComboBoxItem)?.Tag is string s && s.Length > 0 ? s : null,
+            TeamId = teamId, ProposedTeamId = proposedId, StripSecrets = stripSecrets,
         };
 
         var test = Ui.Secondary("Tes koneksi", G.Forward, async () =>
@@ -217,7 +229,10 @@ internal sealed class DatabasePage : PageBase
             testing.IsActive = false;
         });
 
-        var col = Ui.Col(10, Ui.Row(10, EngineBadge(p, 30), Ui.Text(p.Name, 14, FontWeights.SemiBold)), label);
+        ContentDialog? d = null;
+        var (teamCard, isReadOnly) = TeamUi.ScopePicker(TeamRecordKind.Database, c.Id, c.TeamId, c.ProposedTeamId, c.StripSecrets, true,
+            (tid, pid, st) => { teamId = tid; proposedId = pid; stripSecrets = st; }, () => d?.Hide());
+        var col = Ui.Col(10, Ui.Row(10, EngineBadge(p, 30), Ui.Text(p.Name, 14, FontWeights.SemiBold)), teamCard, label);
         if (c.Engine == DbEngine.Sqlite) col.Children.Add(Ui.Columns("*,Auto", 8, file, pickFile));
         else
         {
@@ -236,8 +251,8 @@ internal sealed class DatabasePage : PageBase
         col.Children.Add(result);
         col.Children.Add(Ui.Row(8, test, testing));
         col.Width = 480;
-        var d = Ui.Dialog(string.IsNullOrEmpty(original.Id) ? "Koneksi baru" : "Edit koneksi", new ScrollViewer { Content = col, MaxHeight = 560 }, "Simpan & Buka");
-        d.SecondaryButtonText = "Simpan";
+        d = Ui.Dialog(string.IsNullOrEmpty(original.Id) ? "Koneksi baru" : "Edit koneksi", new ScrollViewer { Content = col, MaxHeight = 560 }, isReadOnly ? null : "Simpan & Buka");
+        if (!isReadOnly) d.SecondaryButtonText = "Simpan";
         var r = await d.ShowAsync();
         if (r == ContentDialogResult.None) return;
         var saved = Current();

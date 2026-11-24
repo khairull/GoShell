@@ -18,7 +18,13 @@ internal static class Config
         typeof(Config).Assembly.GetCustomAttributes(typeof(System.Reflection.AssemblyMetadataAttribute), false)
             .OfType<System.Reflection.AssemblyMetadataAttribute>()
             .FirstOrDefault(a => a.Key == "GoogleClientID")?.Value?.Trim() ?? "";
-    public static bool GoogleConfigured => GoogleClientID.Length > 0;
+    /// <summary>Client secret OAuth tipe Desktop (diisi saat build, -p:GoogleClientSecret=...). Untuk app desktop nilai
+    /// ini tidak rahasia menurut Google; tetap tidak disimpan di repo.</summary>
+    public static readonly string GoogleClientSecret =
+        typeof(Config).Assembly.GetCustomAttributes(typeof(System.Reflection.AssemblyMetadataAttribute), false)
+            .OfType<System.Reflection.AssemblyMetadataAttribute>()
+            .FirstOrDefault(a => a.Key == "GoogleClientSecret")?.Value?.Trim() ?? "";
+    public static bool GoogleConfigured => GoogleClientID.Length > 0 && GoogleClientSecret.Length > 0;
 
     private static string Meta(string key) =>
         typeof(Config).Assembly.GetCustomAttributes(typeof(System.Reflection.AssemblyMetadataAttribute), false)
@@ -321,15 +327,16 @@ internal static class HostExt
         Id: "", Hostname: "", Label: "", Group: null, Tags: [], Color: Theme.HostColors[0],
         Port: 22, Username: "root", Auth: AuthMethod.Password, Password: null, KeyId: null,
         AgentForwarding: false, X11Forwarding: false, StartupSnippet: null, JumpHostId: null, Proxy: null, Env: [],
-        Charset: "UTF-8", TerminalTheme: null, Icon: null, Os: null, UpdatedAt: 0, Deleted: false);
+        Charset: "UTF-8", TerminalTheme: null, Icon: null, Os: null,
+        TeamId: null, ProposedTeamId: null, Origin: null, StripSecrets: false, UpdatedAt: 0, Deleted: false);
 
     public static string Title(this Host h) => string.IsNullOrEmpty(h.Label) ? h.Hostname : h.Label;
     public static string Address(this Host h) => $"{h.Username}@{h.Hostname}" + (h.Port == 22 ? "" : $":{h.Port}");
     public static string DisplayAddress(this Host h, bool hidden) => hidden ? $"{h.Username}@••••••••" : h.Address();
 
-    public static Snippet BlankSnippet() => new("", "", "", 0, false);
+    public static Snippet BlankSnippet() => new("", "", "", null, null, null, false, 0, false);
 
-    public static PortForward BlankForward(string hostId) => new("", "", hostId, ForwardKind.Local, "127.0.0.1", 8080, "localhost", 80, 0, false);
+    public static PortForward BlankForward(string hostId) => new("", "", hostId, ForwardKind.Local, "127.0.0.1", 8080, "localhost", 80, null, null, null, false, 0, false);
 
     public static string Summary(this PortForward f, string via, bool hide)
     {

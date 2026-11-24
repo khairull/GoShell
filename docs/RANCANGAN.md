@@ -250,6 +250,19 @@ Lihat §7 #10. Pengaturan `terminal.history` (aktif/nonaktif) dan tombol hapus r
 - Putuskan: `DELETE /ocs/v2.php/core/apppassword` (cabut app password di server) lalu hapus dari Credential Manager.
 - Diuji terhadap server tiruan `scripts/test-nextcloud-mock.py` (login, unggah, pulihkan di perangkat baru, cabut).
 
+## 9b. Fitur Team (v0.2.2 — Nextcloud, Google menyusul)
+
+- **Peran:** akun pembuat team = **Master**; akun yang diundang = **Member**. Satu team = satu penyedia (v0.2.2 mendukung GoCloud/Nextcloud lewat OCS Share API; Google Drive menyusul karena scope `drive.appdata` tidak dapat dibagikan).
+- **Kriptografi:**
+  - Tiap akun memiliki identitas kriptografi **Ed25519** (tanda tangan) + **X25519** (pembungkus kunci) di dalam vault pribadi.
+  - Data team (`data.goshell`) dan usulan member (`member.goshell`) dienkripsi memakai **team key** 32 byte acak (XChaCha20-Poly1305, ber-epoch) dan ditandatangani Ed25519 pengirimnya. Server Nextcloud tidak dapat membaca maupun memalsukan isi team.
+  - Undangan memakai **kode sekali pakai** 12 karakter (Argon2id + XChaCha20-Poly1305) yang disampaikan di luar aplikasi. Member membuktikan kepemilikan kode lewat HMAC-SHA256 + tanda tangan Ed25519 di `join.json`, lalu master membungkus kunci team dengan sealed box X25519.
+- **Data yang dibagikan:** Host, SSH Key, Snippet, Port Forward, dan Database. **`known_hosts` (fingerprint server) tidak pernah dibagikan** — setiap member tetap memverifikasi fingerprint server sendiri.
+- **Opsi tanpa rahasia (`strip_secrets`):** master dapat menandai item team tertentu tanpa rahasia sehingga password/private key dikosongkan saat dibagikan; member mengisi kredensial lokal sendiri (dipertahankan saat sync team).
+- **Usulan member & review master:** member memilih per item pribadi (`Pribadi` atau `Usulkan ke team`). Master meninjau setiap usulan dan memilih **Integrasikan** (pindah ke data team, tersebar ke semua member) atau **Biarkan milik member** (tetap terlihat baca-saja di daftar Data Member).
+- **Pencabutan akses:** mengeluarkan member mencabut share OCS, menghapus kunci/undangan member, merotasi team key (`epoch + 1`) untuk member tersisa, dan menampilkan daftar kredensial terpapar yang disarankan untuk diganti.
+- **Skema vault:** `VAULT_SCHEMA = 3`. Audit: `team.create|invite|join|integrate|keep_member|remove|leave|dissolve|key_rotate`.
+
 ## 9. Sync Google Drive — konfigurasi
 
 GoShell memakai OAuth client miliknya sendiri. Untuk mengaktifkan sync Google:

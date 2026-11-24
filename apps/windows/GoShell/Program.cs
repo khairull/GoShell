@@ -52,16 +52,10 @@ public static class Program
             return 0;
         }
 
-        // 3. Redirect login Google dari browser: teruskan ke instance yang sedang jalan.
-        if (args.FirstOrDefault(a => a.StartsWith(GoogleAuth.Scheme + ":", StringComparison.OrdinalIgnoreCase)) is { } url)
-        {
-            GoogleAuth.ForwardToRunningInstance(url);
-            return 0;
-        }
-
         // Data WebView2 di %LOCALAPPDATA% (folder app bisa saja read-only)
         Environment.SetEnvironmentVariable("WEBVIEW2_USER_DATA_FOLDER", Path.Combine(Config.LocalDir, "WebView2"));
         SshCommand.CleanupStaleKeys();
+        GoogleAuth.RemoveLegacyUrlScheme();
 
         WinRT.ComWrappersSupport.InitializeComWrappers();
         Application.Start(p =>

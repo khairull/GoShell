@@ -13,28 +13,37 @@ namespace GoShell.Views;
 internal sealed class KeychainPage : PageBase
 {
     private readonly StackPanel _list = Ui.Col(10);
+    private readonly Border _headerHost = new();
+    private int _scopeFilter;
 
     public KeychainPage() : base("data")
     {
-        var header = Ui.Header("Keychain", "SSH key tersimpan terenkripsi di vault. Pakai di host lewat Credentials → SSH Key.",
-            Ui.Secondary("Import", G.Download, () => _ = ImportDialog()),
-            Ui.Primary("Generate Key", G.Sparkle, () => _ = GenerateDialog()));
-        Children.Add(Ui.Scroll(Ui.Col(22, header, _list)));
+        Children.Add(Ui.Scroll(Ui.Col(22, _headerHost, _list)));
         Render();
     }
 
     protected override void Render()
     {
+        _headerHost.Child = Ui.Header("Keychain", "SSH key tersimpan terenkripsi di vault. Pakai di host lewat Credentials → SSH Key.",
+            TeamUi.ScopeFilter(_scopeFilter, i => { _scopeFilter = i; Render(); }),
+            Ui.Secondary("Import", G.Download, () => _ = ImportDialog()),
+            Ui.Primary("Generate Key", G.Sparkle, () => _ = GenerateDialog()));
         _list.Children.Clear();
+        var keys = M.Keys.Where(k => TeamUi.MatchScope(_scopeFilter, k.TeamId)).ToArray();
         if (M.Keys.Length == 0)
         {
             _list.Children.Add(Ui.EmptyState(G.Key, "Belum ada SSH key", "Generate key Ed25519 baru atau import dari %USERPROFILE%\\.ssh.",
                 Ui.Primary("Generate Key", G.Sparkle, () => _ = GenerateDialog())));
             return;
         }
-        for (int i = 0; i < M.Keys.Length; i++)
+        if (keys.Length == 0)
         {
-            var row = KeyRow(M.Keys[i]);
+            _list.Children.Add(Ui.Secondary("Tidak ada SSH key pada filter ini.").With(t => { t.HorizontalAlignment = HorizontalAlignment.Center; t.Margin = new Thickness(0, 60, 0, 0); }));
+            return;
+        }
+        for (int i = 0; i < keys.Length; i++)
+        {
+            var row = KeyRow(keys[i]);
             _list.Children.Add(row);
             Ui.StaggerIn(row, i);
         }
@@ -48,19 +57,21 @@ internal sealed class KeychainPage : PageBase
         var titleBox = new Grid { Children = { title } };
         title.DoubleTapped += (_, _) => StartRename(titleBox, k);
         ToolTipService.SetToolTip(title, "Klik dua kali untuk ganti nama");
+        var isMemberRo = M.IsMemberTeamRecord(k.TeamId);
         var info = Ui.Col(3,
-            Ui.Row(8, titleBox, Ui.Badge(k.KeyType.Replace("ssh-", "").ToUpperInvariant(), Theme.Accent2), used > 0 ? Ui.Pill($"{used} host") : null),
+            Ui.Row(8, titleBox, TeamUi.Badge(k.TeamId, k.ProposedTeamId, k.StripSecrets), Ui.Badge(k.KeyType.Replace("ssh-", "").ToUpperInvariant(), Theme.Accent2), used > 0 ? Ui.Pill($"{used} host") : null),
             Ui.Text(k.Fingerprint, 11, fg: Theme.Text2, mono: true).With(t => t.IsTextSelectionEnabled = true));
         var copy = Ui.Secondary("Salin public key", G.Copy, () => { Ui.CopyText(k.PublicKey); M.Flash("Public key disalin"); });
-        var rename = Ui.IconBtn(G.Rename, "Ganti nama", () => StartRename(titleBox, k));
-        var del = Ui.IconBtn(G.Delete, "Hapus key", async () =>
+        var teamBtn = M.Teams.Length > 0 ? Ui.IconBtn(G.Team, "Pengaturan Team", () => _ = KeyTeamDialog(k)) : null;
+        var rename = isMemberRo ? null : Ui.IconBtn(G.Rename, "Ganti nama", () => StartRename(titleBox, k));
+        var del = isMemberRo ? null : Ui.IconBtn(G.Delete, "Hapus key", async () =>
         {
             var msg = used > 0 ? $"Key ini dipakai {used} host. Host tersebut tidak bisa login dengan key sampai kamu memilih key lain." : "Key akan dihapus dari vault di semua perangkat.";
             if (await Ui.Confirm($"Hapus “{k.Label}”?", msg)) M.DeleteKey(k);
         }, Theme.Brush("#E5484D"));
         var install = Ui.Primary("Pasang ke server…", G.Upload, () => _ = InstallDialog(k));
         ToolTipService.SetToolTip(install, "Tambahkan public key ini ke ~/.ssh/authorized_keys server (seperti ssh-copy-id)");
-        var row = Ui.Columns("Auto,*,Auto", 14, icon, info, Ui.Row(4, install, copy, rename, del));
+        var row = Ui.Columns("Auto,*,Auto", 14, icon, info, Ui.Row(4, install, copy, teamBtn, rename, del));
         var card = Ui.HoverCard(row, 14);
         card.ContextFlyout = new MenuFlyout
         {
@@ -72,6 +83,22 @@ internal sealed class KeychainPage : PageBase
             }
         };
         return card;
+    }
+
+    private async Task KeyTeamDialog(SshKey k)
+    {
+        string? tid = k.TeamId, pid = k.ProposedTeamId;
+        bool strip = k.StripSecrets;
+        ContentDialog? d = null;
+        var (card, isRo) = TeamUi.ScopePicker(TeamRecordKind.SshKey, k.Id, tid, pid, strip, true,
+            (t, p, s) => { tid = t; pid = p; strip = s; }, () => d?.Hide());
+        if (card == null) return;
+        d = Ui.Dialog($"Team — {k.Label}", card.With(c => ((FrameworkElement)c).Width = 420), isRo ? null : "Simpan");
+        if (await d.ShowAsync() == ContentDialogResult.Primary && !isRo)
+        {
+            M.TeamSetRecordScope(TeamRecordKind.SshKey, k.Id, tid, pid, strip);
+            M.Flash("Pengaturan team SSH key disimpan");
+        }
     }
 
     /// <summary>

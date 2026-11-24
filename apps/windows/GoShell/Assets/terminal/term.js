@@ -212,7 +212,15 @@
     refit();
   }
 
-  term.onData((d) => { post({ t: 'in', d }); consume(d); });
+  // Balasan otomatis terminal ke server (bukan ketikan pengguna): laporan posisi kursor (CPR), atribut perangkat (DA),
+  // laporan mode (DECRPM), fokus masuk/keluar, warna OSC, DCS, laporan ukuran jendela. Tetap dikirim ke server
+  // panel ini, tetapi TIDAK ikut broadcast — di panel lain balasan itu muncul sebagai teks aneh (mis. ";10R").
+  const AUTO_REPLY = /^(?:\x1b\[\d+;\d+R|\x1b\[[?>=]?[\d;]*c|\x1b\[[IO]|\x1b\[\??[\d;]*\$y|\x1b\[\d+(?:;\d+)*t|\x1b\][\d;]*[^\x07\x1b]*(?:\x07|\x1b\\)|\x1bP[^\x1b]*\x1b\\)+$/;
+  term.onData((d) => {
+    const auto = AUTO_REPLY.test(d);
+    post({ t: 'in', d, auto });
+    if (!auto) consume(d);
+  });
   // Seret-lepas file dari Explorer: host (C#) mendapat path aslinya lewat postMessageWithAdditionalObjects
   const stopDrag = (e) => { e.preventDefault(); if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy'; };
   document.addEventListener('dragover', stopDrag);

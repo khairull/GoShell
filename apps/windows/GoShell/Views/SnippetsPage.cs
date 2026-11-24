@@ -13,18 +13,26 @@ namespace GoShell.Views;
 internal sealed class SnippetsPage : PageBase
 {
     private readonly StackPanel _list = Ui.Col(10);
+    private readonly Border _headerHost = new();
     private string _query = "";
+    private int _scopeFilter;
 
     public SnippetsPage() : base("data", "sessions")
     {
-        var header = Ui.Header("Snippets", "Perintah yang sering dipakai — jalankan di tab aktif atau di banyak server sekaligus.",
-            Ui.Search("Cari snippet…", "", q => { _query = q; Render(); }, 190),
-            Ui.Primary("Snippet Baru", G.Add, () => _ = Editor(HostExt.BlankSnippet())));
-        Children.Add(Ui.Scroll(Ui.Col(22, header, _list)));
+        Children.Add(Ui.Scroll(Ui.Col(22, _headerHost, _list)));
         Render();
     }
 
     protected override void Render()
+    {
+        _headerHost.Child = Ui.Header("Snippets", "Perintah yang sering dipakai — jalankan di tab aktif atau di banyak server sekaligus.",
+            TeamUi.ScopeFilter(_scopeFilter, i => { _scopeFilter = i; Render(); }),
+            Ui.Search("Cari snippet…", _query, q => { _query = q; RenderListOnly(); }, 190),
+            Ui.Primary("Snippet Baru", G.Add, () => _ = Editor(HostExt.BlankSnippet())));
+        RenderListOnly();
+    }
+
+    private void RenderListOnly()
     {
         _list.Children.Clear();
         if (M.Snippets.Length == 0)
@@ -34,7 +42,12 @@ internal sealed class SnippetsPage : PageBase
             return;
         }
         var q = _query.Trim();
-        var items = M.Snippets.Where(s => q.Length == 0 || s.Label.Contains(q, StringComparison.OrdinalIgnoreCase) || s.Command.Contains(q, StringComparison.OrdinalIgnoreCase)).ToList();
+        var items = M.Snippets.Where(s => TeamUi.MatchScope(_scopeFilter, s.TeamId) && (q.Length == 0 || s.Label.Contains(q, StringComparison.OrdinalIgnoreCase) || s.Command.Contains(q, StringComparison.OrdinalIgnoreCase))).ToList();
+        if (items.Count == 0)
+        {
+            _list.Children.Add(Ui.Secondary("Tidak ada snippet yang cocok.").With(t => { t.HorizontalAlignment = HorizontalAlignment.Center; t.Margin = new Thickness(0, 60, 0, 0); }));
+            return;
+        }
         for (int i = 0; i < items.Count; i++)
         {
             var row = Row(items[i]);
@@ -51,7 +64,8 @@ internal sealed class SnippetsPage : PageBase
             Background = Theme.Field, CornerRadius = new CornerRadius(7), Padding = new Thickness(9, 5, 9, 6), HorizontalAlignment = HorizontalAlignment.Left,
             Child = Ui.Text(s.Command, 12, fg: Theme.Text2, mono: true)
         };
-        var info = Ui.Col(5, Ui.Text(s.Label, 14, FontWeights.SemiBold), cmd);
+        var isMemberRo = M.IsMemberTeamRecord(s.TeamId);
+        var info = Ui.Col(5, Ui.Row(8, Ui.Text(s.Label, 14, FontWeights.SemiBold), TeamUi.Badge(s.TeamId, s.ProposedTeamId)), cmd);
         var active = M.ActiveSession;
         var inTab = Ui.Secondary("Tab aktif", G.Terminal, () => { M.RunInActiveSession(s); M.FocusTab(M.Sessions.IndexOf(active!) + 1); });
         inTab.IsEnabled = active != null;
@@ -59,8 +73,8 @@ internal sealed class SnippetsPage : PageBase
         var run = Ui.Primary("Jalankan", G.Play, () => _ = RunDialog(s));
         var actions = Ui.Row(4, inTab, run,
             Ui.IconBtn(G.Copy, "Salin perintah", () => { Ui.CopyText(s.Command); M.Flash("Perintah disalin"); }),
-            Ui.IconBtn(G.Edit, "Edit", () => _ = Editor(s)),
-            Ui.IconBtn(G.Delete, "Hapus", async () => { if (await Ui.Confirm($"Hapus “{s.Label}”?", "Snippet akan dihapus dari semua perangkat.")) M.Delete(s); }, Theme.Brush("#E5484D")));
+            Ui.IconBtn(G.Edit, isMemberRo ? "Lihat" : "Edit", () => _ = Editor(s)),
+            isMemberRo ? null : Ui.IconBtn(G.Delete, "Hapus", async () => { if (await Ui.Confirm($"Hapus “{s.Label}”?", "Snippet akan dihapus dari semua perangkat.")) M.Delete(s); }, Theme.Brush("#E5484D")));
         return Ui.HoverCard(Ui.Columns("Auto,*,Auto", 14, icon, info, actions), 14);
     }
 
@@ -68,13 +82,17 @@ internal sealed class SnippetsPage : PageBase
     {
         var label = Ui.Field("Nama (mis. Cek disk)", s.Label);
         var cmd = new TextBox { Text = s.Command, PlaceholderText = "df -h && free -m", AcceptsReturn = true, FontFamily = Theme.MonoFont, TextWrapping = TextWrapping.Wrap, MinHeight = 90 };
-        var content = Ui.Col(10, label, cmd);
+        string? tid = s.TeamId, pid = s.ProposedTeamId;
+        ContentDialog? d = null;
+        var (teamCard, isRo) = TeamUi.ScopePicker(TeamRecordKind.Snippet, s.Id, tid, pid, false, false,
+            (t, p, _) => { tid = t; pid = p; }, () => d?.Hide());
+        var content = Ui.Col(10, teamCard, label, cmd);
         content.Width = 440;
-        var d = Ui.Dialog(string.IsNullOrEmpty(s.Id) ? "Snippet baru" : "Edit snippet", content, "Simpan");
+        d = Ui.Dialog(string.IsNullOrEmpty(s.Id) ? "Snippet baru" : "Edit snippet", content, isRo ? null : "Simpan");
         label.Loaded += (_, _) => label.Focus(FocusState.Programmatic);
-        if (await d.ShowAsync() != ContentDialogResult.Primary) return;
+        if (await d.ShowAsync() != ContentDialogResult.Primary || isRo) return;
         if (cmd.Text.Trim().Length == 0) return;
-        M.Save(s with { Label = label.Text.Trim().Length == 0 ? cmd.Text.Trim().Split('\n')[0] : label.Text.Trim(), Command = cmd.Text.TrimEnd().Replace("\r\n", "\n").Replace("\r", "\n") });
+        M.Save(s with { Label = label.Text.Trim().Length == 0 ? cmd.Text.Trim().Split('\n')[0] : label.Text.Trim(), Command = cmd.Text.TrimEnd().Replace("\r\n", "\n").Replace("\r", "\n"), TeamId = tid, ProposedTeamId = pid });
     }
 
     /// <summary>Pilih host, lalu buka satu tab per host yang langsung menjalankan perintah.</summary>

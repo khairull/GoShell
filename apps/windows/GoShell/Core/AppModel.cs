@@ -12,34 +12,34 @@ namespace GoShell;
 
 internal enum Phase { Welcome, CreatePassword, Restore, Locked, Main }
 
-internal enum Section { Hosts, Keychain, Forwarding, Sftp, Database, Snippets, KnownHosts, Logs, Audit, About, Account }
+internal enum Section { Hosts, Keychain, Forwarding, Sftp, Database, Snippets, KnownHosts, Logs, Audit, Team, About, Account }
 
 internal enum SyncKind { Off, Idle, Syncing, Synced, Failed, NeedsLogin, NeedsPassword }
 
 internal static class SectionInfo
 {
-    public static readonly Section[] Main = [Section.Hosts, Section.Keychain, Section.Forwarding, Section.Sftp, Section.Database, Section.Snippets, Section.KnownHosts, Section.Logs, Section.Audit];
+    public static readonly Section[] Main = [Section.Hosts, Section.Keychain, Section.Forwarding, Section.Sftp, Section.Database, Section.Snippets, Section.KnownHosts, Section.Logs, Section.Audit, Section.Team];
     public static readonly Section[] Community = [Section.About];
 
     public static string Title(this Section s) => s switch
     {
         Section.Hosts => "Hosts", Section.Keychain => "Keychain", Section.Forwarding => "Port Forwarding", Section.Sftp => "SFTP",
         Section.Database => "Database", Section.Snippets => "Snippets", Section.KnownHosts => "Known Hosts", Section.Logs => "Logs",
-        Section.Audit => "Audit", Section.About => "Tentang", _ => "Akun",
+        Section.Audit => "Audit", Section.Team => "Team", Section.About => "Tentang", _ => "Akun",
     };
 
     public static string Glyph(this Section s) => s switch
     {
         Section.Hosts => G.Server, Section.Keychain => G.Key, Section.Forwarding => G.Forward, Section.Sftp => G.Folder,
         Section.Database => G.Database, Section.Snippets => G.Code, Section.KnownHosts => G.Fingerprint, Section.Logs => G.History,
-        Section.Audit => G.Shield, Section.About => G.Info, _ => G.Person,
+        Section.Audit => G.Shield, Section.Team => G.Team, Section.About => G.Info, _ => G.Person,
     };
 
     public static string Tint(this Section s) => s switch
     {
         Section.Hosts => "#3B82F6", Section.Keychain => "#F59E0B", Section.Forwarding => "#10B981", Section.Sftp => "#06B6D4",
         Section.Database => "#F97316", Section.Snippets => "#8B5CF6", Section.KnownHosts => "#EC4899", Section.Logs => "#64748B",
-        Section.Audit => "#0EA5E9", Section.About => "#6366F1", _ => "#14B8A6",
+        Section.Audit => "#0EA5E9", Section.Team => "#A855F7", Section.About => "#6366F1", _ => "#14B8A6",
     };
 }
 
@@ -54,6 +54,7 @@ internal sealed class AppModel
     public PortForward[] Forwards { get; private set; } = [];
     public SessionLog[] Logs { get; private set; } = [];
     public DbConnection[] Databases { get; private set; } = [];
+    public TeamSummary[] Teams { get; private set; } = [];
     public DbWorkspace? DbWorkspace { get; private set; }
 
     public string? AccountEmail { get; private set; }
@@ -119,6 +120,7 @@ internal sealed class AppModel
 
     private Vault? _vault;
     private CancellationTokenSource? _syncCts;
+    private Microsoft.UI.Xaml.DispatcherTimer? _autoSyncTimer;
     private readonly DispatcherQueue _dq;
     private readonly Windows.UI.ViewManagement.UISettings _ui = new();
 
@@ -182,13 +184,13 @@ internal sealed class AppModel
                 v.UpsertHost(HostExt.Blank() with { Label = label, Hostname = hostname, Group = group, Tags = tags, Color = color, Username = user });
             v.GenerateKey("Laptop Windows");
             var hs = v.Hosts();
-            v.UpsertSnippet(new Snippet("", "Cek disk", "df -h", 0, false));
-            v.UpsertSnippet(new Snippet("", "Update sistem", "sudo apt update && sudo apt upgrade -y", 0, false));
-            v.UpsertForward(new PortForward("", "Postgres prod", hs[1].Id, ForwardKind.Local, "127.0.0.1", 5433, "localhost", 5432, 0, false));
+            v.UpsertSnippet(new Snippet("", "Cek disk", "df -h", null, null, null, false, 0, false));
+            v.UpsertSnippet(new Snippet("", "Update sistem", "sudo apt update && sudo apt upgrade -y", null, null, null, false, 0, false));
+            v.UpsertForward(new PortForward("", "Postgres prod", hs[1].Id, ForwardKind.Local, "127.0.0.1", 5433, "localhost", 5432, null, null, null, false, 0, false));
             var l = v.StartLog(hs[0].Id, hs[0].Title(), hs[0].Address());
             v.FinishLog(l, 0);
-            v.UpsertDatabase(new DbConnection("", "Produksi API", DbEngine.Postgres, "10.0.1.20", 5432, "postgres", null, "app", "", true, true, null, hs[0].Id, "#336791", 0, false));
-            v.UpsertDatabase(new DbConnection("", "Cache", DbEngine.Redis, "127.0.0.1", 6379, "", null, "0", "", false, true, null, null, "#DC382D", 0, false));
+            v.UpsertDatabase(new DbConnection("", "Produksi API", DbEngine.Postgres, "10.0.1.20", 5432, "postgres", null, "app", "", true, true, null, hs[0].Id, "#336791", null, null, null, false, 0, false));
+            v.UpsertDatabase(new DbConnection("", "Cache", DbEngine.Redis, "127.0.0.1", 6379, "", null, "0", "", false, true, null, null, "#DC382D", null, null, null, false, 0, false));
         }
         var env = Environment.GetEnvironmentVariable("GOSHELL_TEST_HOST");
         if (env is { Length: > 0 })
@@ -236,7 +238,7 @@ internal sealed class AppModel
         if (Environment.GetEnvironmentVariable("GOSHELL_DEMO_TUNNEL") is { Length: > 0 } tport && test != null)
         {
             // Tunnel tes: 127.0.0.1:<tport> → 127.0.0.1:<port ssh server> lewat server-tes
-            var f = Forwards.FirstOrDefault(x => x.Label == "tunnel-tes") ?? _vault!.UpsertForward(new PortForward("", "tunnel-tes", test.Id, ForwardKind.Local, "127.0.0.1", ushort.Parse(tport), "127.0.0.1", test.Port, 0, false));
+            var f = Forwards.FirstOrDefault(x => x.Label == "tunnel-tes") ?? _vault!.UpsertForward(new PortForward("", "tunnel-tes", test.Id, ForwardKind.Local, "127.0.0.1", ushort.Parse(tport), "127.0.0.1", test.Port, null, null, null, false, 0, false));
             Reload();
             Navigate(Section.Forwarding);
             ToggleTunnel(f);
@@ -245,7 +247,7 @@ internal sealed class AppModel
         {
             if (Environment.GetEnvironmentVariable("GOSHELL_DEMO_DBTREE") is "0" or "1") Settings.Set(Settings.DbShowTree, Environment.GetEnvironmentVariable("GOSHELL_DEMO_DBTREE") == "1");
             var file = Path.Combine(Config.DataDir, "toko.sqlite");
-            var conn = Databases.FirstOrDefault(x => x.Label == "Toko Lokal") ?? _vault!.UpsertDatabase(new DbConnection("", "Toko Lokal", DbEngine.Sqlite, "", 0, "", null, "", file, false, true, null, null, "#0F80CC", 0, false));
+            var conn = Databases.FirstOrDefault(x => x.Label == "Toko Lokal") ?? _vault!.UpsertDatabase(new DbConnection("", "Toko Lokal", DbEngine.Sqlite, "", 0, "", null, "", file, false, true, null, null, "#0F80CC", null, null, null, false, 0, false));
             Reload();
             _ = Task.Run(async () =>
             {
@@ -419,13 +421,15 @@ internal sealed class AppModel
         foreach (var s in Sessions) s.Terminate();
         Tunnels.StopAll();
         _syncCts?.Cancel();
+        _autoSyncTimer?.Stop();
+        _autoSyncTimer = null;
         Sessions.Clear();
         ActiveSessionId = null;
         try { _vault?.Audit("vault.lock", "", "", true); _vault?.Dispose(); } catch { }
         _vault = null;
         _khWatcher?.Dispose(); _khWatcher = null;
         if (_recordingKey != null) { System.Security.Cryptography.CryptographicOperations.ZeroMemory(_recordingKey); _recordingKey = null; }
-        Hosts = []; Keys = []; Snippets = []; Forwards = []; Logs = []; Databases = [];
+        Hosts = []; Keys = []; Snippets = []; Forwards = []; Logs = []; Databases = []; Teams = [];
         DbWorkspace = null;
         EditingHost = null;
         Selection.Clear();
@@ -446,7 +450,22 @@ internal sealed class AppModel
         Sync = AccountEmail == null ? SyncKind.Off : SyncKind.Idle;
         SetPhase(Phase.Main);
         if (AccountEmail != null) SyncNow();
+        StartAutoSync();
         _ = CheckForUpdates(false);
+    }
+
+    /// <summary>Sinkronisasi cloud + team berkala (setiap 2 menit) agar aset baru yang dibagikan ke team langsung masuk.</summary>
+    private void StartAutoSync()
+    {
+        _autoSyncTimer?.Stop();
+        _autoSyncTimer = new Microsoft.UI.Xaml.DispatcherTimer { Interval = TimeSpan.FromMinutes(2) };
+        _autoSyncTimer.Tick += (_, _) =>
+        {
+            if (_vault == null || Sync == SyncKind.Syncing) return;
+            if (AccountEmail != null && SyncStore.Providers.Any(SyncStore.HasCredentials))
+                SyncNow();
+        };
+        _autoSyncTimer.Start();
     }
 
     public async Task CheckForUpdates(bool manual)
@@ -498,6 +517,7 @@ internal sealed class AppModel
         Forwards = _vault.Forwards();
         Logs = _vault.Logs();
         Databases = _vault.Databases();
+        Teams = _vault.Teams();
     }
 
     /// <summary>Setelah setiap perubahan data: muat ulang tampilan & jadwalkan sync.</summary>
@@ -761,7 +781,23 @@ internal sealed class AppModel
             if (ct.IsCancellationRequested) return;
             // Gabung semua salinan lalu unggah ke penyedia yang tertinggal — dikerjakan core (audit sync.pull/push di sana)
             var report = await vault.Sync([.. cores]);
-            if (report.LocalChanged) { Reload(); SyncKnownHostsFile(); Raise("data"); }
+            var changed = report.LocalChanged;
+            // Ikut sinkronkan team Nextcloud bila ada team aktif
+            string? teamNotice = null;
+            if (Nextcloud.Current is { } nc && vault.Teams().Length > 0)
+            {
+                try
+                {
+                    var tr = await vault.TeamSyncAll(nc.ToCore());
+                    changed |= tr.LocalChanged;
+                    if (tr.NewProposals > 0) teamNotice = $"Team: {tr.NewProposals} usulan baru dari anggota menunggu review";
+                    else if (tr.MembersActivated > 0) teamNotice = $"Team: {tr.MembersActivated} anggota baru bergabung";
+                    else if (tr.LocalChanged) teamNotice = "Team: ada pembaruan aset dari ketua";
+                }
+                catch { }
+            }
+            if (changed) { Reload(); SyncKnownHostsFile(); Raise("data"); }
+            if (teamNotice != null) Flash(teamNotice);
             Sync = NeedsLoginProvider != null ? SyncKind.NeedsLogin : SyncKind.Synced;
             LastSynced = DateTimeOffset.Now; SyncError = null;
         }
@@ -857,6 +893,101 @@ internal sealed class AppModel
 
     public uint ExportAudit(string path, DateTimeOffset from, DateTimeOffset to)
         => _vault?.AuditExportCsv(path, from.ToUnixTimeMilliseconds(), to.ToUnixTimeMilliseconds()) ?? 0;
+
+    // MARK: Team (Nextcloud)
+
+    public TeamSummary? TeamById(string? id) => string.IsNullOrEmpty(id) ? null : Teams.FirstOrDefault(t => t.Id == id);
+    public bool IsMemberTeamRecord(string? teamId) => TeamById(teamId)?.Role == TeamRole.Member;
+    public TeamMemberInfo[] TeamMembers(string teamId) => _vault?.TeamMembers(teamId) ?? [];
+    public TeamProposalItem[] TeamProposals(string teamId) => _vault?.TeamProposals(teamId) ?? [];
+
+    private static NextcloudAccount RequireNextcloud() =>
+        (Nextcloud.Current ?? throw new Exception("Hubungkan akun GoCloud (Nextcloud) terlebih dahulu di menu Akun.")).ToCore();
+
+    public async Task<TeamSummary> TeamCreate(string name)
+    {
+        if (_vault == null) throw new InvalidOperationException("Vault terkunci");
+        var t = await _vault.TeamCreate(name, RequireNextcloud());
+        DataChanged();
+        return t;
+    }
+
+    public async Task<TeamInviteResult> TeamInvite(string teamId, string memberLogin)
+    {
+        if (_vault == null) throw new InvalidOperationException("Vault terkunci");
+        var r = await _vault.TeamInvite(teamId, memberLogin, RequireNextcloud());
+        DataChanged();
+        return r;
+    }
+
+    public async Task<TeamSummary> TeamJoin(string inviteCode)
+    {
+        if (_vault == null) throw new InvalidOperationException("Vault terkunci");
+        var t = await _vault.TeamJoin(inviteCode, RequireNextcloud());
+        DataChanged();
+        return t;
+    }
+
+    public async Task<TeamSyncReport> TeamSyncAll()
+    {
+        if (_vault == null) throw new InvalidOperationException("Vault terkunci");
+        var r = await _vault.TeamSyncAll(RequireNextcloud());
+        Reload();
+        Raise("data");
+        return r;
+    }
+
+    public void TeamDecideProposal(string teamId, string memberLogin, TeamRecordKind kind, string recordId, bool integrate, bool stripSecrets)
+    {
+        if (_vault == null) return;
+        _vault.TeamDecideProposal(teamId, memberLogin, kind, recordId, integrate, stripSecrets);
+        DataChanged();
+    }
+
+    public void TeamSetRecordScope(TeamRecordKind kind, string recordId, string? teamId, string? proposedTeamId, bool stripSecrets)
+    {
+        if (_vault == null) return;
+        _vault.TeamSetRecordScope(kind, recordId, teamId, proposedTeamId, stripSecrets);
+        DataChanged();
+    }
+
+    public uint TeamApplyAssetUpdates(string teamId, TeamAssetUpdate[] updates)
+    {
+        if (_vault == null) return 0;
+        var n = _vault.TeamApplyAssetUpdates(teamId, updates);
+        DataChanged();
+        return n;
+    }
+
+    public string? TeamDuplicateAsPersonal(TeamRecordKind kind, string recordId)
+    {
+        if (_vault == null) return null;
+        var id = _vault.TeamDuplicateAsPersonal(kind, recordId);
+        DataChanged();
+        return id;
+    }
+
+    public async Task<string[]> TeamRemoveMember(string teamId, string memberLogin)
+    {
+        if (_vault == null) throw new InvalidOperationException("Vault terkunci");
+        var exposed = await _vault.TeamRemoveMember(teamId, memberLogin, RequireNextcloud());
+        DataChanged();
+        return exposed;
+    }
+
+    public async Task TeamLeave(string teamId)
+    {
+        if (_vault == null) throw new InvalidOperationException("Vault terkunci");
+        await _vault.TeamLeave(teamId, RequireNextcloud());
+        DataChanged();
+    }
+
+    public async Task TeamDissolve(string teamId)
+    {
+        if (_vault == null) throw new InvalidOperationException("Vault terkunci");
+        await _vault.TeamDissolve(teamId, RequireNextcloud());
+        DataChanged();
+    }
 
     public string SyncStatusText => Sync switch
     {
@@ -1309,6 +1440,7 @@ internal sealed class AppModel
     {
         os = os.Trim();
         if (HostById(hostId) is not { } h || os.Length == 0 || os.Length > 120) return;
+        if (IsMemberTeamRecord(h.TeamId)) return;
         var oldTag = HostIcons.OsTag(h.Os);
         var newTag = HostIcons.OsTag(os);
         var tags = h.Tags.Where(t => oldTag == null || !t.Equals(oldTag, StringComparison.OrdinalIgnoreCase)).ToList();
