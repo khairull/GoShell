@@ -425,7 +425,7 @@ internal sealed class DatabasePage : PageBase
         return root;
     }
 
-    private static UIElement Loading(DbWorkspace ws) => ws.Running
+    private static new UIElement Loading(DbWorkspace ws) => ws.Running
         ? new ProgressRing { IsActive = true, Width = 28, Height = 28, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }
         : new Border();
 
@@ -457,10 +457,59 @@ internal sealed class DatabasePage : PageBase
         var bar = Ui.Columns("*,Auto,Auto", 10, info, sizeBox, pager);
         UIElement grid = page.Rows.Length == 0 && page.Columns.Length > 0 && ws.IsFiltered
             ? Ui.Secondary("Tidak ada baris yang cocok", 13).With(x => { x.HorizontalAlignment = HorizontalAlignment.Center; x.VerticalAlignment = VerticalAlignment.Center; })
-            : new ResultGrid(page, ws.Offset);
-        return ws.Conn.Engine.IsSql()
-            ? Ui.Rows("Auto,Auto,*", 10, BrowseBar(ws), bar, grid)
-            : Ui.Rows("Auto,*", 10, bar, grid);
+            : new ResultGrid(page, ws.Offset, editableWs: ws);
+
+        UIElement? stagingBar = null;
+        if (ws.HasStagedChanges)
+        {
+            var previewBtn = Ui.Secondary("Pratinjau SQL", G.Code, () => _ = PreviewStagedSqlDialog(ws));
+            var discardBtn = Ui.Secondary("Batalkan", G.Close, ws.DiscardStaged);
+            var commitBtn = Ui.Primary("Simpan Perubahan (Ctrl+S)", G.Save, () => _ = CommitStaged(ws));
+            stagingBar = new Border
+            {
+                Background = Theme.Brush("#F59E0B", 0.14),
+                BorderBrush = Theme.Brush("#F59E0B", 0.4),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(10),
+                Padding = new Thickness(12, 8, 12, 8),
+                Child = Ui.Columns("*,Auto,Auto,Auto", 8,
+                    Ui.Row(8, Ui.Icon(G.Edit, 13, Theme.Brush("#F59E0B")),
+                        Ui.Text($"{ws.StagedCells.Count} sel diedit · {ws.StagedDeletes.Count} baris ditandai hapus (belum dieksekusi)", 12.5, FontWeights.SemiBold)),
+                    previewBtn, discardBtn, commitBtn),
+            };
+        }
+
+        if (!ws.Conn.Engine.IsSql()) return Ui.Rows("Auto,*", 10, bar, grid);
+        var root = stagingBar != null
+            ? Ui.Rows("Auto,Auto,Auto,*", 10, BrowseBar(ws), stagingBar, bar, grid)
+            : Ui.Rows("Auto,Auto,*", 10, BrowseBar(ws), bar, grid);
+        if (ws.HasStagedChanges)
+        {
+            var ctrlS = new Microsoft.UI.Xaml.Input.KeyboardAccelerator { Key = Windows.System.VirtualKey.S, Modifiers = Windows.System.VirtualKeyModifiers.Control };
+            ctrlS.Invoked += (ks, e) => { e.Handled = true; _ = CommitStaged(ws); };
+            root.KeyboardAccelerators.Add(ctrlS);
+            root.KeyboardAcceleratorPlacementMode = Microsoft.UI.Xaml.Input.KeyboardAcceleratorPlacementMode.Hidden;
+        }
+        return root;
+    }
+
+    private async Task PreviewStagedSqlDialog(DbWorkspace ws)
+    {
+        var sqls = await ws.BuildStagedSqlAsync();
+        var tb = new TextBox { IsReadOnly = true, AcceptsReturn = true, FontFamily = Theme.MonoFont, FontSize = 12, Height = 260, Width = 580 };
+        tb.Text = string.Join("\r\n", sqls);
+        var dlg = Ui.Dialog($"Pratinjau SQL ({sqls.Count} pernyataan)", tb, "Eksekusi Sekarang", "Tutup");
+        if (await dlg.ShowAsync() == ContentDialogResult.Primary) await CommitStaged(ws);
+    }
+
+    private async Task CommitStaged(DbWorkspace ws)
+    {
+        try
+        {
+            var n = await ws.CommitStagedAsync();
+            if (n > 0) M.Flash($"{n} perubahan berhasil disimpan ke database");
+        }
+        catch (Exception e) { M.Flash("Gagal menyimpan perubahan: " + Errors.Text(e)); }
     }
 
     private void ToggleTree()
@@ -567,13 +616,70 @@ internal sealed class DatabasePage : PageBase
         }
         hist.Flyout = hf;
         var fmtBtn = Ui.Secondary("Format", G.Sparkle, () => { var f = FormatSql(box.Text); ws.Query = f; box.Text = f; });
+
+        // Autocomplete cepat: sisipkan nama tabel dari database aktif
+        UIElement? tblMenuBtn = null;
+        if (ws.SelectedDb is { } sdb && ws.DbTables.TryGetValue(sdb, out var sTbls) && sTbls.Length > 0)
+        {
+            var tf = new MenuFlyout();
+            foreach (var tblItem in sTbls.Take(40))
+            {
+                var tn = tblItem.Name;
+                var mi = new MenuFlyoutItem { Text = tn, Icon = new FontIcon { Glyph = G.Table } };
+                mi.Click += (_, _) =>
+                {
+                    var pos = box.SelectionStart;
+                    box.Text = box.Text.Insert(Math.Clamp(pos, 0, box.Text.Length), tn);
+                    ws.Query = box.Text;
+                    box.Focus(FocusState.Programmatic);
+                };
+                tf.Items.Add(mi);
+            }
+            var dbBtn = new DropDownButton { Content = Ui.Row(6, Ui.Icon(G.Table, 12), Ui.Text("Tabel", 12.5)), Flyout = tf };
+            tblMenuBtn = dbBtn;
+        }
+
+        // Kueri Tersimpan (Saved Queries ala Navicat/TablePlus)
+        var savedMap = DbWorkspace.LoadSavedQueries();
+        var savedFlyout = new MenuFlyout();
+        var saveCur = new MenuFlyoutItem { Text = "Simpan kueri saat ini…", Icon = new FontIcon { Glyph = G.Save } };
+        saveCur.Click += async (_, _) =>
+        {
+            if (string.IsNullOrWhiteSpace(box.Text)) return;
+            var nm = Ui.Field("Nama kueri (mis. Laporan Bulanan)");
+            var dlg = Ui.Dialog("Simpan Kueri Favorit", nm, "Simpan");
+            if (await dlg.ShowAsync() == ContentDialogResult.Primary && nm.Text.Trim().Length > 0)
+            {
+                DbWorkspace.SaveNamedQuery(nm.Text.Trim(), box.Text);
+                M.Flash($"Kueri “{nm.Text.Trim()}” disimpan");
+                RenderWorkspace();
+            }
+        };
+        savedFlyout.Items.Add(saveCur);
+        if (savedMap.Count > 0)
+        {
+            savedFlyout.Items.Add(new MenuFlyoutSeparator());
+            foreach (var (qName, qSql) in savedMap.OrderBy(k => k.Key))
+            {
+                var sub = new MenuFlyoutSubItem { Text = qName, Icon = new FontIcon { Glyph = G.Code } };
+                var mLoad = new MenuFlyoutItem { Text = "Muat ke editor", Icon = new FontIcon { Glyph = G.Play } };
+                mLoad.Click += (_, _) => { ws.Query = qSql; box.Text = qSql; };
+                var mDel = new MenuFlyoutItem { Text = "Hapus", Icon = new FontIcon { Glyph = G.Delete } };
+                mDel.Click += (_, _) => { DbWorkspace.DeleteNamedQuery(qName); RenderWorkspace(); };
+                sub.Items.Add(mLoad);
+                sub.Items.Add(mDel);
+                savedFlyout.Items.Add(sub);
+            }
+        }
+        var savedBtn = new DropDownButton { Content = Ui.Row(6, Ui.Icon(G.Save, 12), Ui.Text($"Tersimpan ({savedMap.Count})", 12.5)), Flyout = savedFlyout };
+
         var importSqlBtn = Ui.Secondary("Impor .sql", G.Upload, async () =>
         {
             var picker = new Windows.Storage.Pickers.FileOpenPicker();
             WinRT.Interop.InitializeWithWindow.Initialize(picker, App.Window!.Hwnd);
             picker.FileTypeFilter.Add(".sql"); picker.FileTypeFilter.Add(".txt");
             var f = await picker.PickSingleFileAsync();
-            if (f != null) { var txt = await File.ReadAllTextAsync(f.Path); ws.Query = txt; box.Text = txt; M.Flash($"Dimuat: {f.Name}"); }
+            if (f != null) { var txt = await File.ReadAllTextAsync(f.Path); ws.Query = txt; box.Text = txt.Replace("\r\n", "\n").Replace("\r", "\n").Replace("\n", "\r\n"); M.Flash($"Dimuat: {f.Name}"); }
         });
         var runBtn = Ui.Primary("Jalankan", G.Play, () => _ = ws.Run());
         ToolTipService.SetToolTip(runBtn, "Ctrl+Enter");
@@ -582,7 +688,7 @@ internal sealed class DatabasePage : PageBase
             ? Ui.Row(6, Ui.Text(r.Columns.Length == 0 ? (r.Affected is { } a ? $"{a} baris terpengaruh" : "Selesai") : $"{r.Rows.Length:N0} baris" + (r.Truncated ? " (dipotong)" : ""), 12.5, FontWeights.Medium),
                 Ui.Text($"· {r.ElapsedMs} ms", 12, fg: Theme.Text2))
             : Ui.Text("Tulis query lalu tekan Jalankan", 12, fg: Theme.Text2);
-        var bar = Ui.Columns("*,Auto,Auto,Auto,Auto", 8, status, importSqlBtn, fmtBtn, hist, runBtn);
+        var bar = Ui.Columns("*,Auto,Auto,Auto,Auto,Auto,Auto", 6, status, tblMenuBtn, savedBtn, importSqlBtn, fmtBtn, hist, runBtn);
         UIElement result = ws.Result is { } res ? new ResultGrid(res) : new Border();
         return Ui.Rows("Auto,Auto,*", 10, box, bar, result);
     }
@@ -649,7 +755,21 @@ internal sealed class DatabasePage : PageBase
         }
         filter.TextChanged += (_, _) => { _overviewFilter = filter.Text; RenderRows(); };
         RenderRows();
-        var card = Ui.Card(Ui.Rows("Auto,*", 10, Ui.Columns("*,Auto", 8, Ui.Text(db, 15, FontWeights.SemiBold), filter), listHost), 12, 12);
+        UIElement? dumpBtn = ws.Conn.Engine.IsSql()
+            ? Ui.Secondary("SQL Dump Database (.sql)…", G.Download, async () =>
+            {
+                var picker = new Windows.Storage.Pickers.FileSavePicker { SuggestedFileName = $"{db}-dump-{DateTime.Now:yyyyMMdd}" };
+                WinRT.Interop.InitializeWithWindow.Initialize(picker, App.Window!.Hwnd);
+                picker.FileTypeChoices.Add("SQL Dump", [".sql"]);
+                var file = await picker.PickSaveFileAsync();
+                if (file == null) return;
+                M.Flash($"Menyiapkan SQL Dump untuk “{db}”…");
+                var dump = await ws.ExportDatabaseDumpAsync();
+                await File.WriteAllTextAsync(file.Path, dump, new System.Text.UTF8Encoding(false));
+                M.Flash($"SQL Dump berhasil disimpan ke {file.Name}");
+            })
+            : null;
+        var card = Ui.Card(Ui.Rows("Auto,*", 10, Ui.Columns("*,Auto,Auto", 8, Ui.Text(db, 15, FontWeights.SemiBold), dumpBtn, filter), listHost), 12, 12);
         return Ui.Rows("Auto,*", 12, stats, card);
     }
 

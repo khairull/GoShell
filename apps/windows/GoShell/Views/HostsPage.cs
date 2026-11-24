@@ -74,10 +74,50 @@ internal sealed class HostsPage : PageBase
         var checkUpd = Ui.Secondary(HostUpdates.IsChecking ? "Mengecek…" : "Cek Update", G.Download, () => { HostUpdates.CheckAll(M, M.Hosts); RerenderHeader(); });
         checkUpd.IsEnabled = M.Hosts.Length > 0 && !HostUpdates.IsChecking;
         ToolTipService.SetToolTip(checkUpd, "Periksa paket yang perlu diperbarui di seluruh server (baca-saja via SSH)");
+
+        var impMenu = new MenuFlyout();
+        var mDefCfg = new MenuFlyoutItem { Text = "Impor otomatis ~/.ssh/config", Icon = new FontIcon { Glyph = G.Terminal } };
+        mDefCfg.Click += async (_, _) =>
+        {
+            var path = SshImporter.DefaultSshConfigPath;
+            if (!System.IO.File.Exists(path)) { M.Flash("Berkas ~/.ssh/config tidak ditemukan di PC ini"); return; }
+            var (added, keys, skipped) = SshImporter.ImportSshConfig(M, await System.IO.File.ReadAllTextAsync(path));
+            M.Flash($"Impor selesai: {added} host baru" + (keys > 0 ? $", {keys} SSH key" : "") + (skipped.Count > 0 ? $" ({skipped.Count} dilewati)" : ""));
+        };
+        var mPickCfg = new MenuFlyoutItem { Text = "Impor berkas SSH Config…", Icon = new FontIcon { Glyph = G.Folder } };
+        mPickCfg.Click += async (_, _) =>
+        {
+            var picker = new Windows.Storage.Pickers.FileOpenPicker();
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, App.Window!.Hwnd);
+            picker.FileTypeFilter.Add("*");
+            var f = await picker.PickSingleFileAsync();
+            if (f == null) return;
+            var (added, keys, skipped) = SshImporter.ImportSshConfig(M, await System.IO.File.ReadAllTextAsync(f.Path));
+            M.Flash($"Impor selesai: {added} host baru" + (keys > 0 ? $", {keys} SSH key" : "") + (skipped.Count > 0 ? $" ({skipped.Count} dilewati)" : ""));
+        };
+        var mCsv = new MenuFlyoutItem { Text = "Impor dari CSV (label,hostname,port,username,group,tags)…", Icon = new FontIcon { Glyph = G.Table } };
+        mCsv.Click += async (_, _) =>
+        {
+            var picker = new Windows.Storage.Pickers.FileOpenPicker();
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, App.Window!.Hwnd);
+            picker.FileTypeFilter.Add(".csv");
+            picker.FileTypeFilter.Add(".txt");
+            var f = await picker.PickSingleFileAsync();
+            if (f == null) return;
+            var (added, skipped) = SshImporter.ImportCsv(M, await System.IO.File.ReadAllTextAsync(f.Path));
+            M.Flash($"Impor CSV selesai: {added} host baru" + (skipped.Count > 0 ? $" ({skipped.Count} dilewati)" : ""));
+        };
+        impMenu.Items.Add(mDefCfg);
+        impMenu.Items.Add(mPickCfg);
+        impMenu.Items.Add(new MenuFlyoutSeparator());
+        impMenu.Items.Add(mCsv);
+        var importBtn = Ui.Secondary("Impor ▾", G.Upload, () => { });
+        importBtn.Flyout = impMenu;
+
         UIElement? scopeSeg = M.Teams.Length > 0
             ? Ui.Segmented(["Semua", "Pribadi", "Team"], _scopeFilter, i => { _scopeFilter = i; Render(); }).With(s => s.Width = 175)
             : null;
-        var right = Ui.Row(8, scopeSeg, grouping, layout, eye, refresh, checkUpd, search, add);
+        var right = Ui.Row(8, scopeSeg, grouping, layout, eye, refresh, checkUpd, importBtn, search, add);
         return Ui.Columns("*,Auto", 12, left, right).With(g => g.Name = "header");
     }
 

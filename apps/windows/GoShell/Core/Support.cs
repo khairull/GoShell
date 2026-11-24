@@ -144,8 +144,12 @@ internal static class Settings
     public const string AuditRetentionMonths = "audit.retentionMonths";  // simpan audit log N bulan (0 = selamanya; default 12)
     public const string TrackCwd = "terminal.trackCwd";                  // lacak folder kerja (OSC 7) agar SFTP ikut terminal
     public const string X11Display = "x11.display";                      // DISPLAY untuk X11 forwarding (bawaan localhost:0.0)
-    public const string History = "terminal.history";       // simpan riwayat perintah (default aktif)
-    public const string LocalShell = "terminal.localShell";   // shell bawaan tab terminal lokal        // daftar database & tabel di kiri
+    public const string History = "terminal.history";                    // simpan riwayat perintah (default aktif)
+    public const string LocalShell = "terminal.localShell";              // shell bawaan tab terminal lokal
+    public const string AutoLockMinutes = "security.autoLockMinutes";    // kunci vault otomatis saat idle N menit (0 = mati)
+    public const string LockOnSessionLock = "security.lockOnSessionLock";// kunci vault saat layar Windows dikunci (Win+L)
+    public const string HideFromCapture = "security.hideFromCapture";    // sembunyikan jendela dari tangkapan layar / screen-share
+    public const string TunnelAutoReconnect = "tunnels.autoReconnect";   // sambung ulang otomatis port forwarding bila putus
 }
 
 /// <summary>Pesan error dari goshell-core dalam bahasa Indonesia (binding C# tidak membawa pesannya).</summary>

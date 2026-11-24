@@ -337,6 +337,35 @@ internal static class Ui
         Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(dp);
     }
 
+    /// <summary>
+    /// Salin rahasia (password, token, kode undangan) tanpa masuk ke Windows Clipboard History (Win+V) / Cloud Sync,
+    /// dan hapus otomatis dari clipboard setelah <paramref name="clearAfterSeconds"/> detik bila isinya belum berganti.
+    /// </summary>
+    public static void CopySecret(string s, int clearAfterSeconds = 30)
+    {
+        var dp = new Windows.ApplicationModel.DataTransfer.DataPackage();
+        dp.SetText(s);
+        var opts = new Windows.ApplicationModel.DataTransfer.ClipboardContentOptions
+        {
+            IsAllowedInHistory = false,
+            IsRoamable = false,
+        };
+        Windows.ApplicationModel.DataTransfer.Clipboard.SetContentWithOptions(dp, opts);
+        if (clearAfterSeconds <= 0) return;
+        _ = Task.Delay(TimeSpan.FromSeconds(clearAfterSeconds)).ContinueWith(_ =>
+        {
+            App.Window?.DispatcherQueue.TryEnqueue(async () =>
+            {
+                try
+                {
+                    var cur = await PasteText();
+                    if (cur == s) Windows.ApplicationModel.DataTransfer.Clipboard.Clear();
+                }
+                catch { }
+            });
+        });
+    }
+
     public static async Task<string?> PasteText()
     {
         var c = Windows.ApplicationModel.DataTransfer.Clipboard.GetContent();

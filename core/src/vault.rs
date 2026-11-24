@@ -852,7 +852,8 @@ impl Vault {
         Ok(outcome)
     }
 
-    /// Tulis atomik: file sementara lalu rename.
+    /// Tulis atomik: file sementara lalu rename. Sebelum menimpa vault lama yang berumur > 60 detik,
+    /// simpan cadangan terenkripsi berotasi (`vault.goshell.bak1` .. `bak5`) untuk perlindungan korupsi/mati listrik.
     fn persist(&self, data: &VaultData) -> Result<(), CoreError> {
         if let Some(dir) = self.path.parent() {
             fs::create_dir_all(dir)?;
@@ -870,8 +871,36 @@ impl Vault {
             f.write_all(&blob)?;
             f.sync_all()?;
         }
+        self.rotate_backups_if_needed();
         fs::rename(&tmp, &self.path)?;
         Ok(())
+    }
+
+    fn rotate_backups_if_needed(&self) {
+        if !self.path.exists() {
+            return;
+        }
+        let bak_path = |n: u8| -> PathBuf {
+            let mut os = self.path.as_os_str().to_os_string();
+            os.push(format!(".bak{n}"));
+            PathBuf::from(os)
+        };
+        // Rotasi maksimal 1 kali per 60 detik agar perubahan beruntun tidak menggulung seluruh slot cadangan
+        let bak1 = bak_path(1);
+        if let Ok(meta) = fs::metadata(&bak1) {
+            if let Ok(modified) = meta.modified() {
+                if modified.elapsed().map(|d| d.as_secs() < 60).unwrap_or(false) {
+                    return;
+                }
+            }
+        }
+        for n in (1..5).rev() {
+            let src = bak_path(n);
+            if src.exists() {
+                let _ = fs::rename(&src, bak_path(n + 1));
+            }
+        }
+        let _ = fs::copy(&self.path, bak1);
     }
 }
 

@@ -139,6 +139,14 @@ internal sealed class DbWorkspace
     public ulong Offset { get; private set; }
     public ulong? TotalRows { get; private set; }
     public bool TotalIsEstimate { get; private set; }
+    public string? SortColumn { get; private set; }
+    public bool SortDesc { get; private set; }
+
+    // Staging perubahan inline ala TablePlus (belum dieksekusi sampai klik Simpan Perubahan)
+    public Dictionary<(int Row, int Col), string?> StagedCells { get; } = [];
+    public HashSet<int> StagedDeletes { get; } = [];
+    public bool HasStagedChanges => StagedCells.Count > 0 || StagedDeletes.Count > 0;
+    public int StagedChangeCount => StagedCells.Count + StagedDeletes.Count;
 
     public QueryResult? Structure { get; private set; }
 
@@ -383,6 +391,10 @@ internal sealed class DbWorkspace
         Offset = 0;
         Page = null;
         Structure = null;
+        SortColumn = null;
+        SortDesc = false;
+        StagedCells.Clear();
+        StagedDeletes.Clear();
         SearchForm = [];
         Filters = [];
         QuickSearch = "";
@@ -493,15 +505,236 @@ internal sealed class DbWorkspace
     public async Task LoadPage(DbTable t)
     {
         if (_session == null) return;
-        Running = true; Error = null; Raise();
+        Running = true; Error = null;
+        StagedCells.Clear();
+        StagedDeletes.Clear();
+        Raise();
         try
         {
-            Page = Filters.Length == 0
-                ? await _session.Page(t.Schema, t.Name, PageSize, Offset)
-                : await _session.Search(t.Schema, t.Name, Filters, FilterAny, PageSize, Offset);
+            if (Filters.Length > 0)
+                Page = await _session.Search(t.Schema, t.Name, Filters, FilterAny, PageSize, Offset);
+            else if (SortColumn != null && Conn.Engine.IsSql())
+                Page = await _session.Run(BuildSortedPageSql(t.Schema, t.Name, SortColumn, SortDesc, PageSize, Offset));
+            else
+                Page = await _session.Page(t.Schema, t.Name, PageSize, Offset);
         }
         catch (Exception e) { Error = Errors.Text(e); }
         Running = false; Raise();
+    }
+
+    public async Task ToggleSortAsync(string column)
+    {
+        if (SelectedTable is not { } t || !Conn.Engine.IsSql()) return;
+        if (SortColumn == column)
+        {
+            if (!SortDesc) SortDesc = true;
+            else { SortColumn = null; SortDesc = false; }
+        }
+        else
+        {
+            SortColumn = column;
+            SortDesc = false;
+        }
+        Offset = 0;
+        await LoadPage(t);
+    }
+
+    private string QuoteIdent(string id) => Conn.Engine switch
+    {
+        DbEngine.Mysql or DbEngine.Mariadb or DbEngine.Clickhouse => $"`{id.Replace("`", "``")}`",
+        DbEngine.Sqlserver => $"[{id.Replace("]", "]]")}]",
+        _ => $"\"{id.Replace("\"", "\"\"")}\"",
+    };
+
+    private string QualTable(string schema, string name) =>
+        string.IsNullOrEmpty(schema) || schema == "main" || Conn.Engine is DbEngine.Sqlite or DbEngine.Mysql or DbEngine.Mariadb
+            ? QuoteIdent(name)
+            : $"{QuoteIdent(schema)}.{QuoteIdent(name)}";
+
+    private static string SqlLiteral(string? v) => v == null ? "NULL" : $"'{v.Replace("'", "''")}'";
+
+    private string BuildSortedPageSql(string schema, string table, string sortCol, bool desc, uint limit, ulong offset)
+    {
+        var tbl = QualTable(schema, table);
+        var ord = $"{QuoteIdent(sortCol)} {(desc ? "DESC" : "ASC")}";
+        if (Conn.Engine == DbEngine.Sqlserver)
+            return $"SELECT * FROM {tbl} ORDER BY {ord} OFFSET {offset} ROWS FETCH NEXT {limit} ROWS ONLY;";
+        return $"SELECT * FROM {tbl} ORDER BY {ord} LIMIT {limit} OFFSET {offset};";
+    }
+
+    // MARK: Inline Edit & Delete Staging (ala TablePlus)
+
+    public void StageCell(int row, int col, string? newVal)
+    {
+        if (Page == null || row < 0 || row >= Page.Rows.Length || col < 0 || col >= Page.Columns.Length) return;
+        var orig = col < Page.Rows[row].Length ? Page.Rows[row][col] : null;
+        if (orig == newVal) StagedCells.Remove((row, col));
+        else StagedCells[(row, col)] = newVal;
+        Raise();
+    }
+
+    public void ToggleStageDelete(int row)
+    {
+        if (!StagedDeletes.Remove(row)) StagedDeletes.Add(row);
+        Raise();
+    }
+
+    public void DiscardStaged()
+    {
+        StagedCells.Clear();
+        StagedDeletes.Clear();
+        Raise();
+    }
+
+    public async Task<List<string>> BuildStagedSqlAsync()
+    {
+        var statements = new List<string>();
+        if (SelectedTable is not { } t || Page == null || !Conn.Engine.IsSql()) return statements;
+        if (Structure == null) await LoadStructure(t);
+
+        // Cari kolom Primary Key dari Structure
+        var pkCols = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (Structure != null)
+        {
+            foreach (var r in Structure.Rows)
+            {
+                var cn = r.Length > 0 ? r[0] ?? "" : "";
+                var ck = r.Length > 3 ? r[3] ?? "" : "";
+                if (cn.Length > 0 && (ck.Contains("PRI", StringComparison.OrdinalIgnoreCase) || ck.Contains("PK", StringComparison.OrdinalIgnoreCase)))
+                    pkCols.Add(cn);
+            }
+        }
+
+        string BuildWhere(string?[] origRow)
+        {
+            var conds = new List<string>();
+            for (int c = 0; c < Page.Columns.Length; c++)
+            {
+                var colName = Page.Columns[c];
+                if (pkCols.Count > 0 && !pkCols.Contains(colName)) continue;
+                var val = c < origRow.Length ? origRow[c] : null;
+                conds.Add(val == null ? $"{QuoteIdent(colName)} IS NULL" : $"{QuoteIdent(colName)} = {SqlLiteral(val)}");
+            }
+            return conds.Count > 0 ? string.Join(" AND ", conds) : "1=0";
+        }
+
+        var tbl = QualTable(t.Schema, t.Name);
+        var limitOne = pkCols.Count == 0 && Conn.Engine is DbEngine.Mysql or DbEngine.Mariadb ? " LIMIT 1" : "";
+
+        // 1. UPDATE per baris yang diedit (kecuali yang ikut dihapus)
+        foreach (var grp in StagedCells.GroupBy(kv => kv.Key.Row).OrderBy(g => g.Key))
+        {
+            if (StagedDeletes.Contains(grp.Key) || grp.Key >= Page.Rows.Length) continue;
+            var sets = grp.OrderBy(kv => kv.Key.Col)
+                .Select(kv => $"{QuoteIdent(Page.Columns[kv.Key.Col])} = {SqlLiteral(kv.Value)}");
+            statements.Add($"UPDATE {tbl} SET {string.Join(", ", sets)} WHERE {BuildWhere(Page.Rows[grp.Key])}{limitOne};");
+        }
+
+        // 2. DELETE per baris yang ditandai hapus
+        foreach (var rowIdx in StagedDeletes.OrderBy(x => x))
+        {
+            if (rowIdx < 0 || rowIdx >= Page.Rows.Length) continue;
+            statements.Add($"DELETE FROM {tbl} WHERE {BuildWhere(Page.Rows[rowIdx])}{limitOne};");
+        }
+
+        return statements;
+    }
+
+    public async Task<int> CommitStagedAsync()
+    {
+        if (_session == null || SelectedTable is not { } t) return 0;
+        var sqls = await BuildStagedSqlAsync();
+        if (sqls.Count == 0) return 0;
+        Running = true; Error = null; Raise();
+        int count = 0;
+        try
+        {
+            foreach (var sql in sqls)
+            {
+                await _session.Run(sql);
+                count++;
+            }
+            StagedCells.Clear();
+            StagedDeletes.Clear();
+            await LoadPage(t);
+        }
+        catch (Exception e)
+        {
+            Running = false;
+            Error = Errors.Text(e);
+            Raise();
+            throw;
+        }
+        return count;
+    }
+
+    // MARK: SQL Dump Database & Saved Queries
+
+    public async Task<string> ExportDatabaseDumpAsync()
+    {
+        if (_session == null || SelectedDb is not { } db) return "";
+        if (!DbTables.TryGetValue(db, out var tbls)) { await LoadTables(db); DbTables.TryGetValue(db, out tbls); }
+        tbls ??= [];
+        var sb = new StringBuilder();
+        sb.AppendLine($"-- GoShell SQL Dump · Database: {db} · Engine: {Conn.Engine}");
+        sb.AppendLine($"-- Dibuat: {DateTime.Now:yyyy-MM-dd HH:mm:ss}");
+        sb.AppendLine();
+        foreach (var t in tbls.Where(x => !x.IsView))
+        {
+            sb.AppendLine($"-- --------------------------------------------------------");
+            sb.AppendLine($"-- Tabel: {t.Name}");
+            sb.AppendLine($"-- --------------------------------------------------------");
+            try
+            {
+                var ddl = (await _session.TableDdl(t.Schema, t.Name)).Trim();
+                if (ddl.Length > 0) sb.AppendLine(ddl.EndsWith(';') ? ddl : ddl + ";");
+            }
+            catch { }
+            sb.AppendLine();
+            try
+            {
+                ulong off = 0;
+                const uint batch = 500;
+                while (off < 25_000)
+                {
+                    var page = await _session.Page(t.Schema, t.Name, batch, off);
+                    if (page.Rows.Length == 0) break;
+                    sb.Append(ToSqlInserts(page, t.Name));
+                    if (page.Rows.Length < batch) break;
+                    off += batch;
+                }
+            }
+            catch { }
+            sb.AppendLine();
+        }
+        return sb.ToString();
+    }
+
+    private static string SavedQueriesPath => Path.Combine(Config.DataDir, "saved-queries.json");
+
+    public static Dictionary<string, string> LoadSavedQueries()
+    {
+        try
+        {
+            if (File.Exists(SavedQueriesPath))
+                return System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(SavedQueriesPath)) ?? [];
+        }
+        catch { }
+        return [];
+    }
+
+    public static void SaveNamedQuery(string name, string sql)
+    {
+        var map = LoadSavedQueries();
+        map[name.Trim()] = sql;
+        try { File.WriteAllText(SavedQueriesPath, System.Text.Json.JsonSerializer.Serialize(map, new System.Text.Json.JsonSerializerOptions { WriteIndented = true })); } catch { }
+    }
+
+    public static void DeleteNamedQuery(string name)
+    {
+        var map = LoadSavedQueries();
+        if (map.Remove(name))
+            try { File.WriteAllText(SavedQueriesPath, System.Text.Json.JsonSerializer.Serialize(map, new System.Text.Json.JsonSerializerOptions { WriteIndented = true })); } catch { }
     }
 
     public async Task LoadStructure(DbTable t)

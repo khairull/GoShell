@@ -34,7 +34,15 @@ public sealed partial class MainWindow : Window
             p.PreferredMinimumHeight = Math.Min((int)(620 * scale), area.Height);
         }
         AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Tall;
-        Closed += (_, _) => { App.Model.Tunnels.StopAll(); foreach (var s in App.Model.Sessions) s.Terminate(); };
+        ApplyCaptureProtection();
+        InstallSecurityWatchers();
+        Closed += (_, _) =>
+        {
+            _idleTimer?.Stop();
+            try { WTSUnRegisterSessionNotification(Hwnd); } catch { }
+            App.Model.Tunnels.StopAll();
+            foreach (var s in App.Model.Sessions) s.Terminate();
+        };
 
         App.Model.Changed += what =>
         {
@@ -112,8 +120,72 @@ public sealed partial class MainWindow : Window
     [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr hWnd);
     [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr hWnd, int cmd);
     [DllImport("user32.dll")] private static extern uint GetDpiForWindow(IntPtr hWnd);
+    [DllImport("user32.dll")] private static extern bool SetWindowDisplayAffinity(IntPtr hWnd, uint dwAffinity);
+    [DllImport("user32.dll")] private static extern bool GetLastInputInfo(ref LASTINPUTINFO plii);
+    [DllImport("wtsapi32.dll")] private static extern bool WTSRegisterSessionNotification(IntPtr hWnd, int dwFlags);
+    [DllImport("wtsapi32.dll")] private static extern bool WTSUnRegisterSessionNotification(IntPtr hWnd);
+    [DllImport("comctl32.dll")] private static extern bool SetWindowSubclass(IntPtr hWnd, SubclassProc pfnSubclass, nuint uIdSubclass, nuint dwRefData);
+    [DllImport("comctl32.dll")] private static extern nint DefSubclassProc(IntPtr hWnd, uint uMsg, nint wParam, nint lParam);
+
+    private delegate nint SubclassProc(IntPtr hWnd, uint uMsg, nint wParam, nint lParam, nuint uIdSubclass, nuint dwRefData);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct LASTINPUTINFO { public uint cbSize; public uint dwTime; }
+
+    private DispatcherTimer? _idleTimer;
+    private SubclassProc? _subclassProc;
 
     public IntPtr Hwnd => WinRT.Interop.WindowNative.GetWindowHandle(this);
+
+    /// <summary>Terapkan perlindungan screen-share / screenshot (WDA_EXCLUDEFROMCAPTURE = 0x11).</summary>
+    public void ApplyCaptureProtection()
+    {
+        try { SetWindowDisplayAffinity(Hwnd, Settings.Bool(Settings.HideFromCapture, false) ? 0x00000011u : 0u); } catch { }
+    }
+
+    private void InstallSecurityWatchers()
+    {
+        // 1. Pantau Win+L (WM_WTSSESSION_CHANGE = 0x02B1, WTS_SESSION_LOCK = 0x7)
+        try
+        {
+            _subclassProc = (hWnd, uMsg, wParam, lParam, id, data) =>
+            {
+                if (uMsg == 0x02B1 && (int)wParam == 0x7 && App.Model.Phase == Phase.Main && Settings.Bool(Settings.LockOnSessionLock, false))
+                {
+                    DispatcherQueue.TryEnqueue(() =>
+                    {
+                        if (App.Model.Phase == Phase.Main)
+                        {
+                            App.Model.Audit("vault.autolock", "session_lock", "Windows terkunci (Win+L)");
+                            App.Model.Lock();
+                        }
+                    });
+                }
+                return DefSubclassProc(hWnd, uMsg, wParam, lParam);
+            };
+            SetWindowSubclass(Hwnd, _subclassProc, 1, 0);
+            WTSRegisterSessionNotification(Hwnd, 0);
+        }
+        catch { }
+
+        // 2. Pantau ketidakaktifan (idle) input sistem tiap 15 detik
+        _idleTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(15) };
+        _idleTimer.Tick += (_, _) =>
+        {
+            if (App.Model.Phase != Phase.Main) return;
+            var mins = Settings.Int(Settings.AutoLockMinutes, 0);
+            if (mins <= 0) return;
+            var lii = new LASTINPUTINFO { cbSize = (uint)Marshal.SizeOf<LASTINPUTINFO>() };
+            if (!GetLastInputInfo(ref lii)) return;
+            var idleMs = unchecked((uint)Environment.TickCount - lii.dwTime);
+            if (idleMs >= (ulong)mins * 60_000UL)
+            {
+                App.Model.Audit("vault.autolock", "idle", $"tidak aktif selama {mins} menit");
+                App.Model.Lock();
+            }
+        };
+        _idleTimer.Start();
+    }
 
     public void BringToFront()
     {

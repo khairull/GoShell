@@ -32,6 +32,7 @@ internal sealed class DbDiagramView : Grid
     private readonly List<Relation> _relations;
     private readonly WebView2 _web = new();
     private string _mode = "erd"; // erd | uml | bpmn | compact
+    private string _filter = "";
     private bool _ready;
     private TaskCompletionSource<string>? _exportTcs;
 
@@ -74,9 +75,13 @@ internal sealed class DbDiagramView : Grid
         AddExp("Ekspor Dokumen (PDF)…", G.Document, ExportPdf);
         exportBtn.Flyout = expMenu;
 
-        var stats = Ui.Secondary($"{tables.Count} tabel · {relations.Count} relasi · seret kotak untuk atur posisi", 11.5);
-        var toolbar = Ui.Columns("Auto,*,Auto", 10,
+        var filterBox = Ui.Field("Filter tabel…", "", width: 170);
+        filterBox.TextChanged += (_, _) => { _filter = filterBox.Text.Trim(); PushData(); };
+
+        var stats = Ui.Secondary($"{tables.Count} tabel · {relations.Count} relasi · seret kotak & scroll untuk zoom", 11.5);
+        var toolbar = Ui.Columns("Auto,Auto,*,Auto", 10,
             modeSeg,
+            filterBox,
             stats.With(s => s.HorizontalAlignment = HorizontalAlignment.Center),
             Ui.Row(6, zoomOut, zoomIn, fit, mermaid, exportBtn));
 
@@ -126,18 +131,23 @@ internal sealed class DbDiagramView : Grid
     private void PushData()
     {
         if (!_ready || _web.CoreWebView2 == null) return;
+        var shownTables = string.IsNullOrEmpty(_filter)
+            ? _tables
+            : _tables.Where(t => t.Name.Contains(_filter, StringComparison.OrdinalIgnoreCase)).ToList();
+        var shownNames = shownTables.Select(t => t.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var shownRels = _relations.Where(r => shownNames.Contains(r.FromTable) && shownNames.Contains(r.ToTable)).ToList();
         var payload = JsonSerializer.Serialize(new
         {
-            db = _dbName,
+            db = _dbName + ":" + _filter,
             mode = _mode,
             dark = App.Model.IsDark,
-            tables = _tables.Select(t => new
+            tables = shownTables.Select(t => new
             {
                 name = t.Name,
                 isView = t.IsView,
                 cols = t.Columns.Select(c => new { name = c.Name, type = c.Type, pk = c.IsPk, fk = c.IsFk, nullable = c.Nullable })
             }),
-            relations = _relations.Select(r => new { from = r.FromTable, fromCol = r.FromCol, to = r.ToTable, toCol = r.ToCol, name = r.Name })
+            relations = shownRels.Select(r => new { from = r.FromTable, fromCol = r.FromCol, to = r.ToTable, toCol = r.ToCol, name = r.Name })
         });
         _ = _web.CoreWebView2.ExecuteScriptAsync($"window.renderDiagram({payload});");
     }

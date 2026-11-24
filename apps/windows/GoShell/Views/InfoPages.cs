@@ -389,7 +389,38 @@ internal sealed class AccountPage : PageBase
         });
         var lockBtn = Ui.Secondary("Kunci vault sekarang  (Ctrl+Shift+L)", G.Lock, M.Lock);
         var buttons = Ui.Row(8, lockBtn, clearHistory);
-        _body.Children.Add(Ui.Card(Ui.Col(12, Ui.Text("Keamanan", 15, FontWeights.SemiBold), helloRow, Ui.Divider(), pwRow, Ui.Divider(), historyRow, buttons), 18, 14));
+
+        var autoLockChoice = Choice(Settings.AutoLockMinutes, 0,
+            [(0, "Tidak pernah"), (5, "5 menit"), (10, "10 menit"), (15, "15 menit"), (30, "30 menit"), (60, "1 jam")]);
+        var autoLockRow = Row(G.Clock, "Kunci otomatis saat tidak aktif (idle)",
+            "Kunci vault & tutup sesi otomatis bila mouse/keyboard PC tidak disentuh selama waktu ini.", autoLockChoice);
+
+        var sessionLockSw = new ToggleSwitch { IsOn = Settings.Bool(Settings.LockOnSessionLock, false), OnContent = "", OffContent = "", MinWidth = 0 };
+        sessionLockSw.Toggled += (_, _) => { Settings.Set(Settings.LockOnSessionLock, sessionLockSw.IsOn); M.Audit("settings.security", "lockOnSessionLock", sessionLockSw.IsOn ? "aktif" : "mati"); };
+        var sessionLockRow = Row(G.Lock, "Kunci vault saat layar Windows dikunci (Win+L)",
+            "Segera mengunci vault begitu kamu menekan Win+L atau layar masuk Lock Screen.", sessionLockSw);
+
+        var antiCaptureSw = new ToggleSwitch { IsOn = Settings.Bool(Settings.HideFromCapture, false), OnContent = "", OffContent = "", MinWidth = 0 };
+        antiCaptureSw.Toggled += (_, _) =>
+        {
+            Settings.Set(Settings.HideFromCapture, antiCaptureSw.IsOn);
+            App.Window?.ApplyCaptureProtection();
+            M.Audit("settings.security", "hideFromCapture", antiCaptureSw.IsOn ? "aktif" : "mati");
+        };
+        var antiCaptureRow = Row(G.Shield, "Mode anti-intip (sembunyikan dari screen-share / screenshot)",
+            "Jendela GoShell tampak hitam di Zoom, Meet, Teams, OBS, dan Snipping Tool (WDA_EXCLUDEFROMCAPTURE).", antiCaptureSw);
+
+        var tunnelReconnSw = new ToggleSwitch { IsOn = Settings.Bool(Settings.TunnelAutoReconnect, true), OnContent = "", OffContent = "", MinWidth = 0 };
+        tunnelReconnSw.Toggled += (_, _) => Settings.Set(Settings.TunnelAutoReconnect, tunnelReconnSw.IsOn);
+        var tunnelReconnRow = Row(G.Forward, "Sambung ulang otomatis Port Forwarding",
+            "Jika tunnel SSH terputus mendadak karena jaringan berganti, coba sambung ulang otomatis hingga 5 kali.", tunnelReconnSw);
+
+        var backupNote = Ui.Secondary("Cadangan lokal terenkripsi otomatis aktif: GoShell menyimpan hingga 5 salinan berotasi (vault.goshell.bak1..bak5) di folder data.", 11.5, true);
+
+        _body.Children.Add(Ui.Card(Ui.Col(12, Ui.Text("Keamanan", 15, FontWeights.SemiBold),
+            helloRow, Ui.Divider(), pwRow, Ui.Divider(),
+            autoLockRow, Ui.Divider(), sessionLockRow, Ui.Divider(), antiCaptureRow, Ui.Divider(), tunnelReconnRow, Ui.Divider(),
+            historyRow, backupNote, buttons), 18, 14));
 
         // Keluar
         var outCol = Ui.Col(10, Ui.Text("Keluar", 15, FontWeights.SemiBold),

@@ -67,7 +67,14 @@ internal sealed class SnippetsPage : PageBase
         var isMemberRo = M.IsMemberTeamRecord(s.TeamId);
         var info = Ui.Col(5, Ui.Row(8, Ui.Text(s.Label, 14, FontWeights.SemiBold), TeamUi.Badge(s.TeamId, s.ProposedTeamId)), cmd);
         var active = M.ActiveSession;
-        var inTab = Ui.Secondary("Tab aktif", G.Terminal, () => { M.RunInActiveSession(s); M.FocusTab(M.Sessions.IndexOf(active!) + 1); });
+        var inTab = Ui.Secondary("Tab aktif", G.Terminal, async () =>
+        {
+            if (active == null) return;
+            var resolved = await ResolveParamsAsync(s);
+            if (resolved == null) return;
+            active.Send(resolved + "\r");
+            M.FocusTab(M.Sessions.IndexOf(active) + 1);
+        });
         inTab.IsEnabled = active != null;
         ToolTipService.SetToolTip(inTab, active == null ? "Tidak ada tab terminal yang terbuka" : $"Jalankan di {active.Title}");
         var run = Ui.Primary("Jalankan", G.Play, () => _ = RunDialog(s));
@@ -78,15 +85,58 @@ internal sealed class SnippetsPage : PageBase
         return Ui.HoverCard(Ui.Columns("Auto,*,Auto", 14, icon, info, actions), 14);
     }
 
+    /// <summary>Jika perintah memuat placeholder `{{nama}}` atau `{{nama=bawaan}}`, minta pengguna mengisinya lebih dulu.</summary>
+    private static async Task<string?> ResolveParamsAsync(Snippet s)
+    {
+        var matches = System.Text.RegularExpressions.Regex.Matches(s.Command, @"\{\{\s*([A-Za-z0-9_.-]+)(?:=([^}]*))?\s*\}\}");
+        if (matches.Count == 0) return s.Command;
+
+        var vars = new List<(string Name, string DefaultVal)>();
+        foreach (System.Text.RegularExpressions.Match m in matches)
+        {
+            var nm = m.Groups[1].Value;
+            var def = m.Groups[2].Success ? m.Groups[2].Value : "";
+            if (!vars.Any(v => v.Name == nm)) vars.Add((nm, def));
+        }
+
+        var boxes = new Dictionary<string, TextBox>();
+        var col = Ui.Col(8, Ui.Secondary("Isi parameter untuk snippet ini sebelum dijalankan:", 12.5, true));
+        foreach (var (nm, def) in vars)
+        {
+            var tb = Ui.Field(nm, def, mono: true);
+            boxes[nm] = tb;
+            col.Children.Add(Ui.Columns("140,*", 8, Ui.Text(nm, 12.5, FontWeights.SemiBold, mono: true).With(t => t.VerticalAlignment = VerticalAlignment.Center), tb));
+        }
+        col.Width = 440;
+        var dlg = Ui.Dialog($"Parameter — {s.Label}", col, "Jalankan");
+        if (await dlg.ShowAsync() != ContentDialogResult.Primary) return null;
+
+        return System.Text.RegularExpressions.Regex.Replace(s.Command, @"\{\{\s*([A-Za-z0-9_.-]+)(?:=([^}]*))?\s*\}\}", m =>
+        {
+            var nm = m.Groups[1].Value;
+            return boxes.TryGetValue(nm, out var tb) ? tb.Text : m.Value;
+        });
+    }
+
     private async Task Editor(Snippet s)
     {
-        var label = Ui.Field("Nama (mis. Cek disk)", s.Label);
-        var cmd = new TextBox { Text = s.Command, PlaceholderText = "df -h && free -m", AcceptsReturn = true, FontFamily = Theme.MonoFont, TextWrapping = TextWrapping.Wrap, MinHeight = 90 };
+        var label = Ui.Field("Nama (mis. Cek log service)", s.Label);
+        var cmd = new TextBox
+        {
+            AcceptsReturn = true,
+            PlaceholderText = "Contoh: sudo journalctl -u {{service=nginx}} -n {{baris=100}}",
+            FontFamily = Theme.MonoFont,
+            TextWrapping = TextWrapping.Wrap,
+            MinHeight = 95,
+            IsSpellCheckEnabled = false,
+        };
+        cmd.Text = s.Command.Replace("\r\n", "\n").Replace("\r", "\n").Replace("\n", "\r\n");
+        var paramHint = Ui.Secondary("Tip: gunakan {{nama_param}} atau {{nama_param=nilai_awal}} untuk parameter interaktif saat dijalankan.", 11.5, true);
         string? tid = s.TeamId, pid = s.ProposedTeamId;
         ContentDialog? d = null;
         var (teamCard, isRo) = TeamUi.ScopePicker(TeamRecordKind.Snippet, s.Id, tid, pid, false, false,
             (t, p, _) => { tid = t; pid = p; }, () => d?.Hide());
-        var content = Ui.Col(10, teamCard, label, cmd);
+        var content = Ui.Col(10, teamCard, label, cmd, paramHint);
         content.Width = 440;
         d = Ui.Dialog(string.IsNullOrEmpty(s.Id) ? "Snippet baru" : "Edit snippet", content, isRo ? null : "Simpan");
         label.Loaded += (_, _) => label.Focus(FocusState.Programmatic);
@@ -139,6 +189,10 @@ internal sealed class SnippetsPage : PageBase
         RenderList();
         _ = runButton;
         if (await d.ShowAsync() == ContentDialogResult.Primary && picked.Count > 0)
-            M.Connect(M.Hosts.Where(h => picked.Contains(h.Id)).Select(h => h.Id).ToList(), s.Command);
+        {
+            var resolved = await ResolveParamsAsync(s);
+            if (resolved != null)
+                M.Connect(M.Hosts.Where(h => picked.Contains(h.Id)).Select(h => h.Id).ToList(), resolved);
+        }
     }
 }

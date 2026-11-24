@@ -129,7 +129,8 @@ internal sealed class TeamPage : PageBase
         int nSnip = M.Snippets.Count(x => x.TeamId == t.Id);
         int nFwd = M.Forwards.Count(x => x.TeamId == t.Id);
         int nDb = M.Databases.Count(x => x.TeamId == t.Id);
-        int total = nHosts + nKeys + nSnip + nFwd + nDb;
+        int nApi = ApiClientEngine.ParseTeamApiCollections(M.TeamApiBundles().FirstOrDefault(b => b.TeamId == t.Id)?.Json).Count;
+        int total = nHosts + nKeys + nSnip + nFwd + nDb + nApi;
 
         var manageBtn = Ui.Primary("Kelola Aset Team…", G.Apps, () => _ = ManageAssetsDialog(t));
         manageBtn.IsEnabled = !_busy;
@@ -145,7 +146,8 @@ internal sealed class TeamPage : PageBase
             Ui.Pill($"SSH Keys: {nKeys}/{M.Keys.Count(x => !M.IsMemberTeamRecord(x.TeamId))}"),
             Ui.Pill($"Snippets: {nSnip}/{M.Snippets.Count(x => !M.IsMemberTeamRecord(x.TeamId))}"),
             Ui.Pill($"Forwards: {nFwd}/{M.Forwards.Count(x => !M.IsMemberTeamRecord(x.TeamId))}"),
-            Ui.Pill($"Database: {nDb}/{M.Databases.Count(x => !M.IsMemberTeamRecord(x.TeamId))}"));
+            Ui.Pill($"Database: {nDb}/{M.Databases.Count(x => !M.IsMemberTeamRecord(x.TeamId))}"),
+            Ui.Pill($"Koleksi API: {nApi}"));
 
         var note = total == 0
             ? Ui.Text("Belum ada aset yang dibagikan. Klik \"Kelola Aset Team…\" untuk memilih host, SSH key, snippet, forwarding, atau database sekaligus (bisa filter per grup).", 12.5, fg: Theme.Brush(Theme.Orange), wrap: true)
@@ -173,17 +175,22 @@ internal sealed class TeamPage : PageBase
         {
             foreach (var m in members)
             {
-                var statusBadge = m.Status == TeamMemberStatus.Active
+                var memberLogin = m.Login;
+                var isActive = m.Status == TeamMemberStatus.Active;
+                var statusBadge = isActive
                     ? Ui.Badge("AKTIF", Theme.Green)
                     : Ui.Badge("MENUNGGU GABUNG", Theme.Orange);
-                var sub = m.Status == TeamMemberStatus.Active
+                var sub = isActive
                     ? $"Sidik identitas: {m.Fingerprint}"
                     : "Menunggu anggota memasukkan kode undangan & sinkronisasi";
-                var rm = Ui.Secondary("Keluarkan", G.Delete, () => _ = RemoveMember(t, m.Login), Theme.Brush("#E5484D"));
+                UIElement? reinvite = !isActive
+                    ? Ui.Secondary("Kode Baru…", G.Refresh, () => _ = ReinviteMember(t, memberLogin)).With(b => b.IsEnabled = !_busy)
+                    : null;
+                var rm = Ui.Secondary(isActive ? "Keluarkan" : "Batalkan", G.Delete, () => _ = RemoveMember(t, memberLogin), Theme.Brush("#E5484D"));
                 rm.IsEnabled = !_busy;
                 list.Children.Add(Ui.HoverCard(Ui.Columns("*,Auto", 12,
-                    Ui.Col(2, Ui.Row(8, Ui.Text(m.Login, 13.5, FontWeights.SemiBold), statusBadge), Ui.Text(sub, 11.5, fg: Theme.Text2, mono: m.Status == TeamMemberStatus.Active)),
-                    rm), 10, 10));
+                    Ui.Col(2, Ui.Row(8, Ui.Text(memberLogin, 13.5, FontWeights.SemiBold), statusBadge), Ui.Text(sub, 11.5, fg: Theme.Text2, mono: isActive)),
+                    Ui.Row(6, reinvite, rm)), 10, 10));
             }
         }
         return Ui.Card(Ui.Col(12, head, list));
@@ -290,13 +297,15 @@ internal sealed class TeamPage : PageBase
 
     private sealed class AssetDraft
     {
-        public required TeamRecordKind Kind;
+        public TeamRecordKind? Kind; // null = Koleksi API Client
+        public bool IsApiCollection => Kind == null;
         public required string Id;
         public required string Title;
         public required string Subtitle;
         public required string Group;
         public required string SearchBlob;
         public required bool CanStripSecrets;
+        public List<ApiRequestItem>? ApiRequests;
         public bool InTeam;
         public bool StripSecrets;
         public readonly bool OrigInTeam;
@@ -354,7 +363,26 @@ internal sealed class TeamPage : PageBase
                 CanStripSecrets = true,
             });
 
-        var curKind = TeamRecordKind.Host;
+        // Koleksi API Client pribadi (mendukung multi-koleksi dibagikan ke team)
+        var apiStore = ApiClientEngine.Load(M);
+        var sharedApiMap = ApiClientEngine.ParseTeamApiCollections(M.TeamApiBundles().FirstOrDefault(b => b.TeamId == t.Id)?.Json)
+            .ToDictionary(e => e.Name, e => e, StringComparer.OrdinalIgnoreCase);
+        foreach (var grp in apiStore.Requests.GroupBy(r => string.IsNullOrWhiteSpace(r.Collection) ? "Umum" : r.Collection))
+        {
+            var colName = grp.Key;
+            var colReqs = grp.ToList();
+            var sharedHit = sharedApiMap.TryGetValue(colName, out var existingEntry);
+            drafts.Add(new AssetDraft(sharedHit, sharedHit ? existingEntry!.StripSecrets : true)
+            {
+                Kind = null, Id = colName, Title = colName,
+                Subtitle = $"{colReqs.Count} request API", Group = "",
+                SearchBlob = $"{colName} {string.Join(' ', colReqs.Select(r => r.Name + " " + r.Url))}".ToLowerInvariant(),
+                CanStripSecrets = true,
+                ApiRequests = colReqs,
+            });
+        }
+
+        TeamRecordKind? curKind = TeamRecordKind.Host;
         var query = "";
         var groupFilter = "__ALL__";
         var statusFilter = 0; // 0=Semua, 1=Dibagikan, 2=Belum
@@ -393,12 +421,13 @@ internal sealed class TeamPage : PageBase
         void RefreshTabs()
         {
             tabBar.Children.Clear();
-            var kinds = new[] {
+            var kinds = new (TeamRecordKind? Kind, string Name)[] {
                 (TeamRecordKind.Host, "Hosts"),
                 (TeamRecordKind.SshKey, "SSH Keys"),
                 (TeamRecordKind.Snippet, "Snippets"),
                 (TeamRecordKind.PortForward, "Forwards"),
                 (TeamRecordKind.Database, "Database"),
+                (null, "Koleksi API"),
             };
             foreach (var (k, name) in kinds)
             {
@@ -507,16 +536,31 @@ internal sealed class TeamPage : PageBase
         if (await dlg.ShowAsync() != ContentDialogResult.Primary) return;
 
         var updates = drafts
-            .Where(d => d.InTeam != d.OrigInTeam || (d.InTeam && d.StripSecrets != d.OrigStripSecrets))
-            .Select(d => new TeamAssetUpdate(d.Kind, d.Id, d.InTeam, d.StripSecrets))
+            .Where(d => d.Kind != null && (d.InTeam != d.OrigInTeam || (d.InTeam && d.StripSecrets != d.OrigStripSecrets)))
+            .Select(d => new TeamAssetUpdate(d.Kind!.Value, d.Id, d.InTeam, d.StripSecrets))
             .ToArray();
 
-        if (updates.Length == 0) { M.Flash("Tidak ada perubahan aset team"); return; }
+        var apiChanged = drafts.Any(d => d.IsApiCollection && (d.InTeam != d.OrigInTeam || (d.InTeam && d.StripSecrets != d.OrigStripSecrets)));
+
+        if (updates.Length == 0 && !apiChanged) { M.Flash("Tidak ada perubahan aset team"); return; }
 
         _busy = true; Render();
         try
         {
-            var changed = M.TeamApplyAssetUpdates(t.Id, updates);
+            uint changed = 0;
+            if (updates.Length > 0)
+                changed += M.TeamApplyAssetUpdates(t.Id, updates);
+            if (apiChanged)
+            {
+                var apiEntries = drafts.Where(d => d.IsApiCollection && d.InTeam && d.ApiRequests != null)
+                    .Select(d => new ApiClientEngine.SharedApiCollectionEntry(
+                        d.Title,
+                        d.StripSecrets,
+                        ApiClientEngine.ExportPostmanV21(d.Title, d.ApiRequests!, stripSecrets: d.StripSecrets)))
+                    .ToList();
+                M.TeamSetApiShared(t.Id, ApiClientEngine.BuildTeamApiCollectionsJson(apiEntries));
+                changed++;
+            }
             await M.TeamSyncAll();
             M.Flash($"{changed} aset team diperbarui & disinkronkan ke GoCloud");
         }
@@ -584,20 +628,41 @@ internal sealed class TeamPage : PageBase
         try
         {
             var inv = await M.TeamInvite(t.Id, box.Text);
-            var codeBox = new TextBox { Text = inv.InviteCode, IsReadOnly = true, FontFamily = Theme.MonoFont, FontSize = 18 };
-            var copy = Ui.Secondary("Salin Kode", G.Copy, () => { Ui.CopyText(inv.InviteCode); M.Flash("Kode undangan disalin"); });
-            var resDlg = new ContentDialog
-            {
-                Title = "Kode Undangan Sekali Pakai",
-                Content = Ui.Col(10,
-                    Ui.Secondary($"Kirimkan kode ini kepada {inv.MemberLogin} lewat jalur terpisah (chat/telepon). Kode ini tidak pernah disimpan di server.", 12.5, true),
-                    Ui.Columns("*,Auto", 8, codeBox, copy)),
-                CloseButtonText = "Tutup", XamlRoot = App.Window?.Content?.XamlRoot,
-            };
-            await resDlg.ShowAsync();
+            await ShowInviteCodeDialog(inv);
         }
         catch (Exception e) { M.Flash(Errors.Text(e)); }
         finally { _busy = false; Render(); }
+    }
+
+    private async Task ReinviteMember(TeamSummary t, string memberLogin)
+    {
+        _busy = true; Render();
+        try
+        {
+            var inv = await M.TeamInvite(t.Id, memberLogin);
+            await ShowInviteCodeDialog(inv);
+        }
+        catch (Exception e) { M.Flash(Errors.Text(e)); }
+        finally { _busy = false; Render(); }
+    }
+
+    private async Task ShowInviteCodeDialog(TeamInviteResult inv)
+    {
+        var codeBox = new TextBox { Text = inv.InviteCode, IsReadOnly = true, FontFamily = Theme.MonoFont, FontSize = 18 };
+        var copy = Ui.Secondary("Salin Kode", G.Copy, () =>
+        {
+            Ui.CopySecret(inv.InviteCode, clearAfterSeconds: 60);
+            M.Flash("Kode undangan disalin (otomatis dibersihkan dari clipboard dalam 60 dtk)");
+        });
+        var resDlg = new ContentDialog
+        {
+            Title = "Kode Undangan Sekali Pakai",
+            Content = Ui.Col(10,
+                Ui.Secondary($"Kirimkan kode ini kepada {inv.MemberLogin} lewat jalur terpisah (chat/telepon). Kode ini tidak pernah disimpan di server.", 12.5, true),
+                Ui.Columns("*,Auto", 8, codeBox, copy)),
+            CloseButtonText = "Tutup", XamlRoot = App.Window?.Content?.XamlRoot,
+        };
+        await resDlg.ShowAsync();
     }
 
     private async Task JoinDialog()

@@ -1,6 +1,16 @@
-# Status Implementasi — GoShell v0.3.2
+# Status Implementasi — GoShell v0.4.0
 
 Diperbarui: 2026-11-24. Legenda: ✅ selesai & teruji · 🟡 terkompilasi, **belum diuji end-to-end** · ⬜ belum dikerjakan
+
+### Pembaruan v0.4.0 (Paritas Fitur Termius, TablePlus/Navicat, Postman, Team & Enterprise Security)
+| Item | Status | Catatan |
+|---|---|---|
+| Keamanan: Cegah pencurian file lokal saat impor Postman (`formdata` file `src` dikosongkan), `CopySecret` (anti *Clipboard History* `Win+V` + auto-clear), Auto-Lock saat idle & `Win+L`, Mode Anti-Intip (`WDA_EXCLUDEFROMCAPTURE`), rotasi 5 backup lokal terenkripsi (`vault.goshell.bak1..5`) | ✅ selesai | Di `vault.rs`, `MainWindow.xaml.cs`, `Ui.cs`, `InfoPages.cs`, `ApiClientModel.cs` |
+| SSH ala Termius: Impor massal `~/.ssh/config` (termasuk `IdentityFile` & `ProxyJump`) + CSV, Parameter dinamis `{{nama=bawaan}}` pada Snippets, Auto-Reconnect eksponensial pada Port Forwarding | 🟡 terkompilasi | Di `SshImporter.cs`, `HostsPage.cs`, `SnippetsPage.cs`, `TunnelManager.cs` |
+| Database ala TablePlus/Navicat: Inline Edit sel (klik 2×) + Hapus Baris + Staging & Pratinjau SQL (`Ctrl+S`), Klik Header Kolom untuk Sort (`ASC/DESC`), Saved Queries + menu Tabel, Ekspor SQL Dump penuh, Filter tabel live di Diagram ERD | 🟡 terkompilasi | Di `DbWorkspace.cs`, `ResultGrid.cs`, `DatabasePage.cs`, `DbDiagramView.cs` |
+| API Client & Team: Engine `SocketsHttpHandler` (native `socks5://`), OAuth 2.0 Token Helper, Mode Body GraphQL, Variabel dinamis (`{{$guid}}`, `{{$timestamp}}`, `{{$isoTimestamp}}`, `{{$randomInt}}`), Secret Variable masking + Impor/Ekspor Postman Environment, Multi-Koleksi API di dialog Kelola Aset Team + tombol Kode Baru / Batalkan undangan | 🟡 terkompilasi | Di `ApiClientModel.cs`, `ApiClientPage.cs`, `TeamPage.cs` |
+
+---
 
 ### Pembaruan v0.3.2 (Perbaikan Editor SFTP & Penguatan Keamanan hasil Audit)
 | Item | Status | Catatan |

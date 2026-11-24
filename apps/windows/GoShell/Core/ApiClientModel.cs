@@ -19,6 +19,7 @@ internal sealed class ApiKv
     public string Key { get; set; } = "";
     public string Value { get; set; } = "";
     public bool Enabled { get; set; } = true;
+    public bool IsSecret { get; set; }
 }
 
 internal sealed class ApiMultipartField
@@ -53,14 +54,19 @@ internal sealed class ApiRequestItem
     public string Url { get; set; } = "https://";
     public List<ApiKv> Params { get; set; } = [];
     public List<ApiKv> Headers { get; set; } = [];
-    public string AuthKind { get; set; } = "none"; // none | bearer | basic | apikey
+    public string AuthKind { get; set; } = "none"; // none | bearer | basic | apikey | oauth2
     public string AuthToken { get; set; } = "";
     public string AuthUser { get; set; } = "";
     public string AuthPass { get; set; } = "";
     public string ApiKeyName { get; set; } = "X-API-Key";
     public string ApiKeyIn { get; set; } = "header"; // header | query
-    public string BodyKind { get; set; } = "none"; // none | json | raw | form | multipart
+    public string OAuthTokenUrl { get; set; } = "";
+    public string OAuthClientId { get; set; } = "";
+    public string OAuthClientSecret { get; set; } = "";
+    public string OAuthScope { get; set; } = "";
+    public string BodyKind { get; set; } = "none"; // none | json | raw | form | multipart | graphql
     public string BodyText { get; set; } = "";
+    public string GraphqlVars { get; set; } = "{\n  \n}";
     public List<ApiKv> FormFields { get; set; } = [];
     public List<ApiMultipartField> MultipartFields { get; set; } = [];
     public List<ApiExtractor> Extractors { get; set; } = [];
@@ -171,6 +177,7 @@ internal static class ApiClientEngine
         var copy = CloneRequest(src);
         copy.AuthToken = "";
         copy.AuthPass = "";
+        copy.OAuthClientSecret = "";
         foreach (var h in copy.Headers)
         {
             if (h.Key.Equals("Authorization", StringComparison.OrdinalIgnoreCase)
@@ -187,12 +194,18 @@ internal static class ApiClientEngine
 
     public static string ResolveVars(string input, ApiEnvironment? env)
     {
-        if (string.IsNullOrEmpty(input) || env == null) return input;
-        return Regex.Replace(input, @"\{\{\s*([A-Za-z0-9_.-]+)\s*\}\}", m =>
+        if (string.IsNullOrEmpty(input)) return input;
+        return Regex.Replace(input, @"\{\{\s*(\$?[A-Za-z0-9_.-]+)\s*\}\}", m =>
         {
             var key = m.Groups[1].Value;
-            var hit = env.Variables.FirstOrDefault(v => v.Enabled && v.Key == key);
-            return hit != null ? hit.Value : m.Value;
+            return key switch
+            {
+                "$guid" or "$uuid" => Guid.NewGuid().ToString(),
+                "$timestamp" => DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString(),
+                "$isoTimestamp" => DateTimeOffset.UtcNow.ToString("O"),
+                "$randomInt" => Random.Shared.Next(1, 10000).ToString(),
+                _ => env?.Variables.FirstOrDefault(v => v.Enabled && v.Key == key)?.Value ?? m.Value,
+            };
         });
     }
 
@@ -217,15 +230,21 @@ internal static class ApiClientEngine
             if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || (uri.Scheme != "http" && uri.Scheme != "https"))
                 return EmptyError("URL tidak valid", 0, "URL harus diawali http:// atau https://");
 
-            using var handler = new HttpClientHandler
+            // SocketsHttpHandler di .NET 10 mendukung proxy socks5://, socks4://, dan http:// secara native penuh
+            using var handler = new SocketsHttpHandler
             {
                 AllowAutoRedirect = true,
                 CookieContainer = _cookies,
                 UseCookies = true,
-                AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli,
+                AutomaticDecompression = DecompressionMethods.All,
             };
             if (req.AllowInsecureSsl)
-                handler.ServerCertificateCustomValidationCallback = HttpClientHandler.DangerousAcceptAnyServerCertificateValidator;
+            {
+                handler.SslOptions = new System.Net.Security.SslClientAuthenticationOptions
+                {
+                    RemoteCertificateValidationCallback = (_, _, _, _) => true,
+                };
+            }
 
             var proxyRaw = ResolveVars(req.ProxyUrl.Trim(), env);
             if (!string.IsNullOrEmpty(proxyRaw))
@@ -247,7 +266,7 @@ internal static class ApiClientEngine
 
             switch (req.AuthKind)
             {
-                case "bearer" when !string.IsNullOrEmpty(req.AuthToken):
+                case "bearer" or "oauth2" when !string.IsNullOrEmpty(req.AuthToken):
                     msg.Headers.Authorization = new AuthenticationHeaderValue("Bearer", ResolveVars(req.AuthToken, env));
                     break;
                 case "basic":
@@ -261,6 +280,17 @@ internal static class ApiClientEngine
 
             if (req.BodyKind == "json" && !string.IsNullOrEmpty(req.BodyText))
                 msg.Content = new StringContent(ResolveVars(req.BodyText, env), Encoding.UTF8, "application/json");
+            else if (req.BodyKind == "graphql")
+            {
+                object? varsObj = null;
+                var rawVars = ResolveVars(req.GraphqlVars.Trim(), env);
+                if (!string.IsNullOrWhiteSpace(rawVars))
+                {
+                    try { varsObj = JsonSerializer.Deserialize<JsonElement>(rawVars); } catch { }
+                }
+                var gqlPayload = JsonSerializer.Serialize(new { query = ResolveVars(req.BodyText, env), variables = varsObj });
+                msg.Content = new StringContent(gqlPayload, Encoding.UTF8, "application/json");
+            }
             else if (req.BodyKind == "raw" && !string.IsNullOrEmpty(req.BodyText))
                 msg.Content = new StringContent(ResolveVars(req.BodyText, env), Encoding.UTF8, "text/plain");
             else if (req.BodyKind == "form")
@@ -493,6 +523,18 @@ internal static class ApiClientEngine
     {
         using var doc = JsonDocument.Parse(json);
         var root = doc.RootElement;
+        if (root.ValueKind == JsonValueKind.Object && root.TryGetProperty("goshell_team_api", out _) && root.TryGetProperty("collections", out var cols) && cols.ValueKind == JsonValueKind.Array)
+        {
+            var merged = new List<ApiRequestItem>();
+            foreach (var c in cols.EnumerateArray())
+            {
+                if (c.TryGetProperty("postmanJson", out var pj) && pj.ValueKind == JsonValueKind.String && pj.GetString() is { } s)
+                {
+                    try { merged.AddRange(ImportCollectionJson(s).Requests); } catch { }
+                }
+            }
+            return (merged, "Team Bundle");
+        }
         if (root.TryGetProperty("openapi", out _) || root.TryGetProperty("swagger", out _))
             return (ImportOpenApi(root), "OpenAPI");
         if (root.TryGetProperty("item", out _))
@@ -503,6 +545,121 @@ internal static class ApiClientEngine
             if (direct != null) return (direct, "GoShell JSON");
         }
         throw new InvalidOperationException("Format JSON tidak dikenali (mendukung Postman Collection v2.1 dan OpenAPI 3.0).");
+    }
+
+    /// <summary>Ambil Access Token OAuth 2.0 (grant_type=client_credentials).</summary>
+    public static async Task<string> FetchOAuth2ClientCredentialsAsync(ApiRequestItem req, ApiEnvironment? env)
+    {
+        var tokenUrl = ResolveVars(req.OAuthTokenUrl.Trim(), env);
+        if (!Uri.TryCreate(tokenUrl, UriKind.Absolute, out var uri))
+            throw new InvalidOperationException("Token URL OAuth 2.0 tidak valid");
+        var form = new List<KeyValuePair<string, string>>
+        {
+            new("grant_type", "client_credentials"),
+            new("client_id", ResolveVars(req.OAuthClientId, env)),
+            new("client_secret", ResolveVars(req.OAuthClientSecret, env)),
+        };
+        var scope = ResolveVars(req.OAuthScope.Trim(), env);
+        if (!string.IsNullOrEmpty(scope)) form.Add(new("scope", scope));
+
+        using var handler = new SocketsHttpHandler();
+        if (req.AllowInsecureSsl)
+            handler.SslOptions = new System.Net.Security.SslClientAuthenticationOptions { RemoteCertificateValidationCallback = (_, _, _, _) => true };
+        using var http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(30) };
+        using var resp = await http.PostAsync(uri, new FormUrlEncodedContent(form));
+        var body = await resp.Content.ReadAsStringAsync();
+        if (!resp.IsSuccessStatusCode)
+            throw new InvalidOperationException($"HTTP {(int)resp.StatusCode}: {(body.Length > 200 ? body[..200] + "…" : body)}");
+        if (TryExtractJsonPath(body, "access_token", out var tok) && !string.IsNullOrEmpty(tok))
+            return tok;
+        throw new InvalidOperationException("Respons tidak memuat field 'access_token'");
+    }
+
+    // ---------------------------------------------------------------- Postman Environment (.postman_environment.json) & Multi-Koleksi Team
+
+    public static string ExportPostmanEnv(ApiEnvironment env, bool stripSecrets = false)
+    {
+        var doc = new
+        {
+            id = env.Id,
+            name = env.Name,
+            values = env.Variables.Select(v => new
+            {
+                key = v.Key,
+                value = stripSecrets && v.IsSecret ? "" : v.Value,
+                type = v.IsSecret ? "secret" : "default",
+                enabled = v.Enabled,
+            }).ToList(),
+            _postman_variable_scope = "environment",
+        };
+        return JsonSerializer.Serialize(doc, JsonOpts);
+    }
+
+    public static ApiEnvironment ImportPostmanEnv(string json)
+    {
+        using var doc = JsonDocument.Parse(json);
+        var root = doc.RootElement;
+        var env = new ApiEnvironment
+        {
+            Name = root.TryGetProperty("name", out var n) ? n.GetString() ?? "Impor Env" : "Impor Env",
+        };
+        if (root.TryGetProperty("values", out var arr) && arr.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var el in arr.EnumerateArray())
+            {
+                env.Variables.Add(new ApiKv
+                {
+                    Key = el.TryGetProperty("key", out var k) ? k.GetString() ?? "" : "",
+                    Value = el.TryGetProperty("value", out var v) ? v.GetString() ?? "" : "",
+                    IsSecret = el.TryGetProperty("type", out var t) && t.GetString() == "secret",
+                    Enabled = !(el.TryGetProperty("enabled", out var en) && en.ValueKind == JsonValueKind.False),
+                });
+            }
+        }
+        return env;
+    }
+
+    public sealed record SharedApiCollectionEntry(string Name, bool StripSecrets, string PostmanJson);
+
+    public static List<SharedApiCollectionEntry> ParseTeamApiCollections(string? rawJson)
+    {
+        var list = new List<SharedApiCollectionEntry>();
+        if (string.IsNullOrWhiteSpace(rawJson)) return list;
+        try
+        {
+            using var doc = JsonDocument.Parse(rawJson);
+            var root = doc.RootElement;
+            if (root.ValueKind == JsonValueKind.Object && root.TryGetProperty("goshell_team_api", out _) && root.TryGetProperty("collections", out var cols) && cols.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var c in cols.EnumerateArray())
+                {
+                    var nm = c.TryGetProperty("name", out var n) ? n.GetString() ?? "Umum" : "Umum";
+                    var st = c.TryGetProperty("stripSecrets", out var s) && s.ValueKind == JsonValueKind.True;
+                    var pj = c.TryGetProperty("postmanJson", out var p) ? p.GetString() ?? "" : "";
+                    if (!string.IsNullOrEmpty(pj)) list.Add(new SharedApiCollectionEntry(nm, st, pj));
+                }
+                return list;
+            }
+            // Kompatibilitas mundur format koleksi tunggal v0.3.1
+            if (root.ValueKind == JsonValueKind.Object && root.TryGetProperty("item", out _))
+            {
+                var nm = root.TryGetProperty("info", out var info) && info.TryGetProperty("name", out var n) ? n.GetString() ?? "Umum" : "Umum";
+                list.Add(new SharedApiCollectionEntry(nm, false, rawJson));
+            }
+        }
+        catch { }
+        return list;
+    }
+
+    public static string? BuildTeamApiCollectionsJson(IEnumerable<SharedApiCollectionEntry> entries)
+    {
+        var arr = entries.ToList();
+        if (arr.Count == 0) return null;
+        return JsonSerializer.Serialize(new
+        {
+            goshell_team_api = 2,
+            collections = arr.Select(e => new { name = e.Name, stripSecrets = e.StripSecrets, postmanJson = e.PostmanJson }).ToList(),
+        });
     }
 
     private static List<ApiRequestItem> ImportPostman(JsonElement root)
@@ -583,8 +740,10 @@ internal static class ApiClientEngine
                         foreach (var f in bmArr.EnumerateArray())
                         {
                             var kind = f.TryGetProperty("type", out var t) && t.GetString() == "file" ? "file" : "text";
+                            // KEAMANAN: Jangan pernah menyalin path file lokal (`src`) dari koleksi impor pihak luar!
+                            // Mencegah koleksi jahat mencuri file lokal saat pengguna menekan Kirim / Run Collection.
                             var val = kind == "file"
-                                ? (f.TryGetProperty("src", out var s) && s.ValueKind == JsonValueKind.String ? s.GetString() ?? "" : "")
+                                ? ""
                                 : (f.TryGetProperty("value", out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "");
                             req.MultipartFields.Add(new ApiMultipartField
                             {

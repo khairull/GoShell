@@ -440,7 +440,7 @@ internal sealed class ApiClientPage : PageBase
 
     private UIElement AuthEditor(ApiRequestItem req)
     {
-        var kinds = new[] { ("none", "Tanpa Auth"), ("bearer", "Bearer Token"), ("basic", "Basic Auth"), ("apikey", "API Key") };
+        var kinds = new[] { ("none", "Tanpa Auth"), ("bearer", "Bearer"), ("basic", "Basic"), ("apikey", "API Key"), ("oauth2", "OAuth 2.0") };
         var idx = Array.FindIndex(kinds, x => x.Item1 == req.AuthKind);
         var seg = Ui.Segmented(kinds.Select(x => x.Item2).ToArray(), Math.Max(0, idx), i => { req.AuthKind = kinds[i].Item1; Persist(); RenderWorkspace(); });
         seg.HorizontalAlignment = HorizontalAlignment.Left;
@@ -469,6 +469,34 @@ internal sealed class ApiClientPage : PageBase
             where.Width = 170;
             col.Children.Add(Ui.Columns("*,*,Auto", 8, n, val, where));
         }
+        else if (req.AuthKind == "oauth2")
+        {
+            var tUrl = Ui.Field("Token URL (mis. https://sso.contoh.go.id/oauth/token)", req.OAuthTokenUrl, mono: true);
+            tUrl.TextChanged += (_, _) => { req.OAuthTokenUrl = tUrl.Text; Persist(); };
+            var cid = Ui.Field("Client ID", req.OAuthClientId, mono: true);
+            cid.TextChanged += (_, _) => { req.OAuthClientId = cid.Text; Persist(); };
+            var csec = new PasswordBox { PlaceholderText = "Client Secret", Password = req.OAuthClientSecret, PasswordRevealMode = PasswordRevealMode.Peek };
+            csec.PasswordChanged += (_, _) => { req.OAuthClientSecret = csec.Password; Persist(); };
+            var scope = Ui.Field("Scope (opsional)", req.OAuthScope, mono: true);
+            scope.TextChanged += (_, _) => { req.OAuthScope = scope.Text; Persist(); };
+            var tok = Ui.Field("Access Token aktif (otomatis terisi setelah Ambil Token)", req.AuthToken, mono: true);
+            tok.TextChanged += (_, _) => { req.AuthToken = tok.Text; Persist(); };
+            var fetchBtn = Ui.Primary("Ambil Access Token", G.Key, async () =>
+            {
+                try
+                {
+                    var accessToken = await ApiClientEngine.FetchOAuth2ClientCredentialsAsync(req, ActiveEnv);
+                    req.AuthToken = accessToken;
+                    tok.Text = accessToken;
+                    Persist();
+                    M.Flash("Access Token OAuth 2.0 berhasil diambil");
+                }
+                catch (Exception ex) { M.Flash("OAuth 2.0 gagal: " + ex.Message); }
+            });
+            col.Children.Add(Ui.Columns("*,*", 8, tUrl, scope));
+            col.Children.Add(Ui.Columns("*,*,Auto", 8, cid, csec, fetchBtn));
+            col.Children.Add(tok);
+        }
         else
         {
             col.Children.Add(Ui.Secondary("Request dikirim tanpa header autentikasi otomatis.", 12));
@@ -478,7 +506,7 @@ internal sealed class ApiClientPage : PageBase
 
     private UIElement BodyEditor(ApiRequestItem req)
     {
-        var kinds = new[] { ("none", "None"), ("json", "JSON"), ("raw", "Raw Text"), ("form", "x-www-form"), ("multipart", "multipart/form-data") };
+        var kinds = new[] { ("none", "None"), ("json", "JSON"), ("graphql", "GraphQL"), ("raw", "Raw Text"), ("form", "x-www-form"), ("multipart", "multipart/form-data") };
         var idx = Array.FindIndex(kinds, x => x.Item1 == req.BodyKind);
         var seg = Ui.Segmented(kinds.Select(x => x.Item2).ToArray(), Math.Max(0, idx), i => { req.BodyKind = kinds[i].Item1; Persist(); RenderWorkspace(); });
         seg.HorizontalAlignment = HorizontalAlignment.Left;
@@ -486,6 +514,28 @@ internal sealed class ApiClientPage : PageBase
         if (req.BodyKind == "none") return Ui.Col(8, seg, Ui.Secondary("Request tanpa body.", 12));
         if (req.BodyKind == "form") return Ui.Col(8, seg, KvEditor(req.FormFields, "Field form URL-encoded"));
         if (req.BodyKind == "multipart") return Ui.Col(8, seg, MultipartEditor(req.MultipartFields));
+        if (req.BodyKind == "graphql")
+        {
+            var qBox = new TextBox
+            {
+                AcceptsReturn = true, TextWrapping = TextWrapping.NoWrap, FontFamily = Theme.MonoFont, FontSize = 12, Height = 138, IsSpellCheckEnabled = false,
+                PlaceholderText = "query ($id: ID!) {\n  user(id: $id) { id name }\n}",
+            };
+            qBox.Text = req.BodyText;
+            qBox.TextChanged += (_, _) => { req.BodyText = qBox.Text; Persist(); };
+
+            var vBox = new TextBox
+            {
+                AcceptsReturn = true, TextWrapping = TextWrapping.NoWrap, FontFamily = Theme.MonoFont, FontSize = 12, Height = 138, IsSpellCheckEnabled = false,
+                PlaceholderText = "{\n  \"id\": \"1\"\n}",
+            };
+            vBox.Text = req.GraphqlVars;
+            vBox.TextChanged += (_, _) => { req.GraphqlVars = vBox.Text; Persist(); };
+
+            return Ui.Col(8, seg, Ui.Columns("2*,*", 8,
+                Ui.Col(4, Ui.Caps("QUERY GRAPHQL"), qBox),
+                Ui.Col(4, Ui.Caps("VARIABLES (JSON)"), vBox)));
+        }
 
         var tb = new TextBox
         {
@@ -921,9 +971,13 @@ internal sealed class ApiClientPage : PageBase
         var d = Ui.Dialog("Bagikan Koleksi API ke Team", content, "Bagikan");
         if (await d.ShowAsync() != ContentDialogResult.Primary || pick.SelectedIndex < 0) return;
         var team = masterTeams[pick.SelectedIndex];
-        var json = ApiClientEngine.ExportPostmanV21(colName, reqs, stripSecrets: stripCb.IsChecked == true);
-        M.TeamSetApiShared(team.Id, json);
-        M.Flash($"Koleksi \"{colName}\" dibagikan ke team {team.Name} (akan tersinkron ke anggota)");
+        var strip = stripCb.IsChecked == true;
+        var existingRaw = M.TeamApiBundles().FirstOrDefault(b => b.TeamId == team.Id)?.Json;
+        var entries = ApiClientEngine.ParseTeamApiCollections(existingRaw);
+        entries.RemoveAll(e => e.Name.Equals(colName, StringComparison.OrdinalIgnoreCase));
+        entries.Add(new ApiClientEngine.SharedApiCollectionEntry(colName, strip, ApiClientEngine.ExportPostmanV21(colName, reqs, stripSecrets: strip)));
+        M.TeamSetApiShared(team.Id, ApiClientEngine.BuildTeamApiCollectionsJson(entries));
+        M.Flash($"Koleksi \"{colName}\" dibagikan ke team {team.Name} ({entries.Count} koleksi aktif)");
         RenderSidebar();
     }
 
@@ -933,9 +987,48 @@ internal sealed class ApiClientPage : PageBase
         if (!_store.Environments.Contains(env)) _store.Environments.Add(env);
         var nameBox = Ui.Field("Nama environment", env.Name);
         var varsHost = new Border();
-        void RefreshVars() => varsHost.Child = KvEditor(env.Variables, "Gunakan di URL/Header/Body dengan {{nama_variabel}}");
+
+        void RefreshVars()
+        {
+            var col = Ui.Col(6);
+            foreach (var item in env.Variables)
+            {
+                var kv = item;
+                var en = new CheckBox { IsChecked = kv.Enabled, MinWidth = 0 };
+                en.Checked += (_, _) => kv.Enabled = true;
+                en.Unchecked += (_, _) => kv.Enabled = false;
+                var k = Ui.Field("Nama variabel", kv.Key, mono: true);
+                k.TextChanged += (_, _) => kv.Key = k.Text;
+
+                UIElement valBox;
+                if (kv.IsSecret)
+                {
+                    var pb = new PasswordBox { PlaceholderText = "Nilai rahasia", Password = kv.Value, PasswordRevealMode = PasswordRevealMode.Peek };
+                    pb.PasswordChanged += (_, _) => kv.Value = pb.Password;
+                    valBox = pb;
+                }
+                else
+                {
+                    var tb = Ui.Field("Nilai variabel", kv.Value, mono: true);
+                    tb.TextChanged += (_, _) => kv.Value = tb.Text;
+                    valBox = tb;
+                }
+
+                var secCb = new CheckBox { Content = "Rahasia", IsChecked = kv.IsSecret, MinWidth = 0 };
+                secCb.Checked += (_, _) => { kv.IsSecret = true; RefreshVars(); };
+                secCb.Unchecked += (_, _) => { kv.IsSecret = false; RefreshVars(); };
+
+                var rm = Ui.IconBtn(G.Delete, "Hapus", () => { env.Variables.Remove(kv); RefreshVars(); }, Theme.Brush("#E5484D"), size: 11);
+                col.Children.Add(Ui.Columns("Auto,160,*,Auto,Auto", 6, en, k, valBox, secCb, rm));
+            }
+            col.Children.Add(Ui.Columns("Auto,*", 10,
+                Ui.Secondary("Tambah variabel", G.Add, () => { env.Variables.Add(new ApiKv()); RefreshVars(); }),
+                Ui.Secondary("Variabel bawaan dinamis: {{$guid}}, {{$timestamp}}, {{$isoTimestamp}}, {{$randomInt}}", 11)));
+            varsHost.Child = col;
+        }
         RefreshVars();
-        var addEnv = Ui.Secondary("Environment Baru", G.Add, () =>
+
+        var addEnv = Ui.Secondary("Baru", G.Add, () =>
         {
             var ne = new ApiEnvironment { Name = $"Env {_store.Environments.Count + 1}" };
             _store.Environments.Add(ne);
@@ -944,8 +1037,38 @@ internal sealed class ApiClientPage : PageBase
             nameBox.Text = ne.Name;
             RefreshVars();
         });
-        var content = Ui.Col(10, Ui.Columns("*,Auto", 8, nameBox, addEnv), new ScrollViewer { Content = varsHost, MaxHeight = 320 });
-        content.Width = 560;
+        var impEnv = Ui.Secondary("Impor .json…", G.Upload, async () =>
+        {
+            var picker = new FileOpenPicker();
+            picker.FileTypeFilter.Add(".json");
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(App.Window!));
+            var f = await picker.PickSingleFileAsync();
+            if (f == null) return;
+            try
+            {
+                var imported = ApiClientEngine.ImportPostmanEnv(await File.ReadAllTextAsync(f.Path));
+                _store.Environments.Add(imported);
+                _store.ActiveEnvId = imported.Id;
+                env = imported;
+                nameBox.Text = env.Name;
+                RefreshVars();
+                M.Flash($"Environment \"{imported.Name}\" diimpor");
+            }
+            catch (Exception ex) { M.Flash("Gagal impor environment: " + ex.Message); }
+        });
+        var expEnv = Ui.Secondary("Ekspor .json…", G.Download, async () =>
+        {
+            var picker = new FileSavePicker { SuggestedFileName = $"{env.Name}.postman_environment" };
+            picker.FileTypeChoices.Add("Postman Environment", [".json"]);
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(App.Window!));
+            var f = await picker.PickSaveFileAsync();
+            if (f == null) return;
+            await File.WriteAllTextAsync(f.Path, ApiClientEngine.ExportPostmanEnv(env));
+            M.Flash($"Environment \"{env.Name}\" diekspor");
+        });
+
+        var content = Ui.Col(10, Ui.Columns("*,Auto,Auto,Auto", 6, nameBox, impEnv, expEnv, addEnv), new ScrollViewer { Content = varsHost, MaxHeight = 320 });
+        content.Width = 620;
         var d = Ui.Dialog("Environment & Variabel", content, "Simpan");
         if (await d.ShowAsync() == ContentDialogResult.Primary)
         {
