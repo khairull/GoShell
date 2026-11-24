@@ -454,14 +454,18 @@ internal sealed class AppModel
         _ = CheckForUpdates(false);
     }
 
-    /// <summary>Sinkronisasi cloud + team berkala (setiap 2 menit) agar aset baru yang dibagikan ke team langsung masuk.</summary>
+    private DateTimeOffset _rateLimitUntil = DateTimeOffset.MinValue;
+    private CancellationTokenSource? _apiSyncCts;
+
+    /// <summary>Sinkronisasi cloud + team berkala (setiap 5 menit + jitter 0–30 dtk) agar tidak membebani WebDAV Nextcloud.</summary>
     private void StartAutoSync()
     {
         _autoSyncTimer?.Stop();
-        _autoSyncTimer = new Microsoft.UI.Xaml.DispatcherTimer { Interval = TimeSpan.FromMinutes(2) };
+        _autoSyncTimer = new Microsoft.UI.Xaml.DispatcherTimer { Interval = TimeSpan.FromSeconds(300 + Random.Shared.Next(0, 31)) };
         _autoSyncTimer.Tick += (_, _) =>
         {
             if (_vault == null || Sync == SyncKind.Syncing) return;
+            if (DateTimeOffset.UtcNow < _rateLimitUntil) return;
             if (AccountEmail != null && SyncStore.Providers.Any(SyncStore.HasCredentials))
                 SyncNow();
         };
@@ -741,7 +745,7 @@ internal sealed class AppModel
 
     private void ScheduleSync()
     {
-        if (AccountEmail == null) return;
+        if (AccountEmail == null || DateTimeOffset.UtcNow < _rateLimitUntil) return;
         _syncCts?.Cancel();
         var cts = _syncCts = new CancellationTokenSource();
         _ = Task.Delay(2500, cts.Token).ContinueWith(t => { if (!t.IsCanceled) _dq.TryEnqueue(() => _ = PerformSync(cts.Token)); });
@@ -794,12 +798,22 @@ internal sealed class AppModel
                     else if (tr.MembersActivated > 0) teamNotice = $"Team: {tr.MembersActivated} anggota baru bergabung";
                     else if (tr.LocalChanged) teamNotice = "Team: ada pembaruan aset dari ketua";
                 }
+                catch (CoreException.CloudAuth) { throw; }
+                catch (CoreException.RateLimited) { throw; }
                 catch { }
             }
             if (changed) { Reload(); SyncKnownHostsFile(); Raise("data"); }
             if (teamNotice != null) Flash(teamNotice);
+            _rateLimitUntil = DateTimeOffset.MinValue;
             Sync = NeedsLoginProvider != null ? SyncKind.NeedsLogin : SyncKind.Synced;
             LastSynced = DateTimeOffset.Now; SyncError = null;
+        }
+        catch (CoreException.RateLimited e)
+        {
+            var wait = Math.Max(60UL, e.retryAfterSecs);
+            _rateLimitUntil = DateTimeOffset.UtcNow.AddSeconds(wait);
+            Sync = SyncKind.Failed;
+            SyncError = $"{e.provider} membatasi permintaan sementara (HTTP 429). Sync otomatis dijeda {Math.Ceiling(wait / 60.0)} menit.";
         }
         catch (CoreException.CloudAuth e)
         {
@@ -899,7 +913,24 @@ internal sealed class AppModel
     public string? GetApiStore() => _vault?.ApiStore();
     public void SaveApiStore(string json)
     {
-        try { _vault?.SetApiStore(json); ScheduleSync(); } catch { }
+        try
+        {
+            _vault?.SetApiStore(json);
+            // Debounce 15 detik agar ketikan di API Client tidak memicu rentetan upload WebDAV
+            _apiSyncCts?.Cancel();
+            var cts = _apiSyncCts = new CancellationTokenSource();
+            _ = Task.Delay(15_000, cts.Token).ContinueWith(t => { if (!t.IsCanceled) _dq.TryEnqueue(ScheduleSync); });
+        }
+        catch { }
+    }
+
+    public TeamApiBundle[] TeamApiBundles() => _vault?.TeamApiBundles() ?? [];
+
+    public void TeamSetApiShared(string teamId, string? json)
+    {
+        if (_vault == null) return;
+        _vault.TeamSetApiShared(teamId, json);
+        DataChanged();
     }
 
     // MARK: Team (Nextcloud)

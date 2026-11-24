@@ -43,6 +43,9 @@ pub enum CoreError {
     /// Sync: login ke penyedia tidak berlaku lagi (401) — app meminta login ulang lalu membuang kredensial lama.
     #[error("Sesi sync {provider} berakhir. Masuk lagi untuk melanjutkan sync.")]
     CloudAuth { provider: String },
+    /// Sync: server membatasi laju permintaan (HTTP 429 Too Many Requests).
+    #[error("{provider} membatasi permintaan sementara (HTTP 429). Coba lagi dalam {retry_after_secs} detik.")]
+    RateLimited { provider: String, retry_after_secs: u64 },
     #[error("Sync: {msg}")]
     Cloud { msg: String },
     /// Salinan di cloud berubah dari perangkat lain di tengah sync (sync diulang otomatis sekali).

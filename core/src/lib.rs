@@ -38,7 +38,7 @@ pub use server_info::{DiskInfo, ServerInfo, ServerMonitor, ServerSample, ServerU
 pub use shell::{ShellListener, ShellOptions, ShellSession};
 pub use sftp::{RemoteEntry, SftpClient, TransferProgress};
 pub use sync::{CloudProvider, cloud_fetch_vault, NextcloudAccount, NextcloudLoginStart, SyncReport, nextcloud_login_poll, nextcloud_login_start, nextcloud_normalize_server, nextcloud_revoke};
-pub use team::{TeamAssetUpdate, TeamInviteResult, TeamMemberInfo, TeamMemberStatus, TeamProposalItem, TeamRecordKind, TeamReviewDecision, TeamRole, TeamSummary, TeamSyncReport};
+pub use team::{TeamApiBundle, TeamAssetUpdate, TeamInviteResult, TeamMemberInfo, TeamMemberStatus, TeamProposalItem, TeamRecordKind, TeamReviewDecision, TeamRole, TeamSummary, TeamSyncReport};
 pub use ssh::{JumpTarget, SshTarget, key_fingerprint, known_hosts_trust};
 pub use validate::validate_host;
 pub use vault::{Vault, vault_exists};

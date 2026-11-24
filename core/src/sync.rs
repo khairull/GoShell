@@ -275,6 +275,16 @@ impl CloudProvider {
         if status == StatusCode::UNAUTHORIZED {
             return Err(CoreError::CloudAuth { provider: self.name().into() });
         }
+        if status == StatusCode::TOO_MANY_REQUESTS {
+            let secs = r
+                .headers()
+                .get("retry-after")
+                .and_then(|v| v.to_str().ok())
+                .and_then(|s| s.trim().parse::<u64>().ok())
+                .unwrap_or(180)
+                .clamp(60, 1800);
+            return Err(CoreError::RateLimited { provider: self.name().into(), retry_after_secs: secs });
+        }
         if status.is_success() {
             return Ok(r);
         }

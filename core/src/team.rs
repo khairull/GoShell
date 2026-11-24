@@ -191,6 +191,12 @@ pub struct TeamMembership {
     /// bila `loginName` SSO berbeda dari user ID Nextcloud.
     #[serde(default)]
     pub member_login_id: Option<String>,
+    /// Hash SHA-256 terakhir dari bundle yang diunggah (`data.goshell` / `member.goshell`) — cegah PUT berulang bila tidak berubah.
+    #[serde(default)]
+    pub last_pushed_hash: Option<String>,
+    /// Koleksi API Client (JSON) yang dibagikan oleh ketua ke team ini.
+    #[serde(default)]
+    pub api_shared_json: Option<String>,
     #[serde(default)]
     pub members: Vec<TeamMemberRecord>,
     #[serde(default)]
@@ -229,6 +235,18 @@ pub struct TeamBundle {
     pub forwards: Vec<PortForward>,
     #[serde(default)]
     pub databases: Vec<DbConnection>,
+    /// Koleksi API Client yang dibagikan ketua ke team (opsional).
+    #[serde(default)]
+    pub api_shared_json: Option<String>,
+}
+
+/// Koleksi API Client yang diterima dari sebuah team.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct TeamApiBundle {
+    pub team_id: String,
+    pub team_name: String,
+    pub is_master: bool,
+    pub json: String,
 }
 
 // ---------------------------------------------------------------- Tipe ekspor UniFFI
@@ -607,6 +625,34 @@ fn unwrap_key_packet(
 
 // ---------------------------------------------------------------- Transport Nextcloud (WebDAV + OCS Share API)
 
+fn check_nc_err(r: &reqwest::Response) -> Result<(), CoreError> {
+    if r.status() == StatusCode::UNAUTHORIZED {
+        return Err(CoreError::CloudAuth { provider: "GoCloud".into() });
+    }
+    if r.status() == StatusCode::TOO_MANY_REQUESTS {
+        let secs = r
+            .headers()
+            .get("retry-after")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.trim().parse::<u64>().ok())
+            .unwrap_or(180)
+            .clamp(60, 1800);
+        return Err(CoreError::RateLimited { provider: "GoCloud".into(), retry_after_secs: secs });
+    }
+    Ok(())
+}
+
+fn bundle_hash(b: &TeamBundle) -> String {
+    let mut clone = b.clone();
+    clone.updated_at = 0;
+    let raw = serde_json::to_vec(&clone).unwrap_or_default();
+    crypto::hex(&Sha256::digest(&raw))
+}
+
+fn bundle_is_empty(b: &TeamBundle) -> bool {
+    b.hosts.is_empty() && b.keys.is_empty() && b.snippets.is_empty() && b.forwards.is_empty() && b.databases.is_empty() && b.api_shared_json.is_none()
+}
+
 fn dav_base(a: &NextcloudAccount) -> String {
     format!("{}/remote.php/dav/files/{}", a.server, enc(&a.login_name))
 }
@@ -620,9 +666,7 @@ async fn nc_mkcol_path(a: &NextcloudAccount, segments: &[&str]) -> Result<(), Co
             .send()
             .await
             .map_err(team_err)?;
-        if r.status() == StatusCode::UNAUTHORIZED {
-            return Err(CoreError::CloudAuth { provider: "GoCloud".into() });
-        }
+        check_nc_err(&r)?;
         // 201 Created, 405 Method Not Allowed (sudah ada)
         if !r.status().is_success() && r.status() != StatusCode::METHOD_NOT_ALLOWED {
             return Err(team_err(format!("gagal membuat folder {} (HTTP {})", seg, r.status().as_u16())));
@@ -639,9 +683,7 @@ async fn nc_put(a: &NextcloudAccount, rel_path: &str, body: Vec<u8>) -> Result<(
         .send()
         .await
         .map_err(team_err)?;
-    if r.status() == StatusCode::UNAUTHORIZED {
-        return Err(CoreError::CloudAuth { provider: "GoCloud".into() });
-    }
+    check_nc_err(&r)?;
     if !r.status().is_success() {
         return Err(team_err(format!("gagal mengunggah {rel_path} (HTTP {})", r.status().as_u16())));
     }
@@ -651,9 +693,7 @@ async fn nc_put(a: &NextcloudAccount, rel_path: &str, body: Vec<u8>) -> Result<(
 async fn nc_get(a: &NextcloudAccount, rel_path: &str) -> Result<Option<Vec<u8>>, CoreError> {
     let url = format!("{}/{}", dav_base(a), encode_rel_path(rel_path));
     let r = nc_req(a, Method::GET, url)?.send().await.map_err(team_err)?;
-    if r.status() == StatusCode::UNAUTHORIZED {
-        return Err(CoreError::CloudAuth { provider: "GoCloud".into() });
-    }
+    check_nc_err(&r)?;
     if r.status() == StatusCode::NOT_FOUND {
         return Ok(None);
     }
@@ -666,9 +706,7 @@ async fn nc_get(a: &NextcloudAccount, rel_path: &str) -> Result<Option<Vec<u8>>,
 async fn nc_delete(a: &NextcloudAccount, rel_path: &str) -> Result<(), CoreError> {
     let url = format!("{}/{}", dav_base(a), encode_rel_path(rel_path));
     let r = nc_req(a, Method::DELETE, url)?.send().await.map_err(team_err)?;
-    if r.status() == StatusCode::UNAUTHORIZED {
-        return Err(CoreError::CloudAuth { provider: "GoCloud".into() });
-    }
+    check_nc_err(&r)?;
     if !r.status().is_success() && r.status() != StatusCode::NOT_FOUND {
         return Err(team_err(format!("gagal menghapus {rel_path} (HTTP {})", r.status().as_u16())));
     }
@@ -687,9 +725,7 @@ async fn nc_list_names(a: &NextcloudAccount, rel_dir: &str) -> Result<Vec<String
         .send()
         .await
         .map_err(team_err)?;
-    if r.status() == StatusCode::UNAUTHORIZED {
-        return Err(CoreError::CloudAuth { provider: "GoCloud".into() });
-    }
+    check_nc_err(&r)?;
     if !r.status().is_success() && r.status().as_u16() != 207 {
         return Ok(Vec::new());
     }
@@ -830,9 +866,7 @@ async fn ocs_share_readonly(a: &NextcloudAccount, folder_path: &str, share_with:
         .send()
         .await
         .map_err(team_err)?;
-    if r.status() == StatusCode::UNAUTHORIZED {
-        return Err(CoreError::CloudAuth { provider: "GoCloud".into() });
-    }
+    check_nc_err(&r)?;
     let status = r.status();
     let bytes = r.bytes().await.map_err(team_err)?;
     let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap_or_default();
@@ -899,31 +933,35 @@ async fn ocs_delete_share(a: &NextcloudAccount, share_id: &str) -> Result<(), Co
     Ok(())
 }
 
-/// Daftar folder yang dibagikan ke akun ini (termasuk share pending yang otomatis diterima untuk folder GoShell).
-async fn ocs_incoming_shares(a: &NextcloudAccount) -> Result<Vec<IncomingShare>, CoreError> {
+/// Daftar folder yang dibagikan ke akun ini. `check_pending` hanya dinyalakan saat `team_join` atau saat
+/// ketua memiliki anggota berstatus Pending, agar sync rutin tidak mengirim request ekstra ke server.
+async fn ocs_incoming_shares(a: &NextcloudAccount, check_pending: bool) -> Result<Vec<IncomingShare>, CoreError> {
     // 1. Jika Nextcloud mewajibkan persetujuan share, cek endpoint pending lalu terima share GoShell otomatis
-    let pending_url = format!("{}/ocs/v2.php/apps/files_sharing/api/v1/shares/pending?format=json", a.server);
-    if let Ok(req) = nc_req(a, Method::GET, pending_url) {
-        if let Ok(pr) = req.header("OCS-APIRequest", "true").send().await {
-            if pr.status().is_success() {
-                if let Ok(bytes) = pr.bytes().await {
-                    let pv: serde_json::Value = serde_json::from_slice(&bytes).unwrap_or_default();
-                    if let Some(parr) = pv["ocs"]["data"].as_array() {
-                        for item in parr {
-                            let target = item["file_target"].as_str().unwrap_or("");
-                            let path = item["path"].as_str().unwrap_or("");
-                            if !(target.contains("goshell-team-") || target.contains("goshell-out-") || path.contains("goshell-team-") || path.contains("goshell-out-")) {
-                                continue;
-                            }
-                            let id = item["id"]
-                                .as_str()
-                                .map(str::to_string)
-                                .or_else(|| item["id"].as_i64().map(|n| n.to_string()))
-                                .unwrap_or_default();
-                            if !id.is_empty() {
-                                let acc_url = format!("{}/ocs/v2.php/apps/files_sharing/api/v1/shares/pending/{}?format=json", a.server, enc(&id));
-                                if let Ok(areq) = nc_req(a, Method::POST, acc_url) {
-                                    let _ = areq.header("OCS-APIRequest", "true").send().await;
+    if check_pending {
+        let pending_url = format!("{}/ocs/v2.php/apps/files_sharing/api/v1/shares/pending?format=json", a.server);
+        if let Ok(req) = nc_req(a, Method::GET, pending_url) {
+            if let Ok(pr) = req.header("OCS-APIRequest", "true").send().await {
+                check_nc_err(&pr)?;
+                if pr.status().is_success() {
+                    if let Ok(bytes) = pr.bytes().await {
+                        let pv: serde_json::Value = serde_json::from_slice(&bytes).unwrap_or_default();
+                        if let Some(parr) = pv["ocs"]["data"].as_array() {
+                            for item in parr {
+                                let target = item["file_target"].as_str().unwrap_or("");
+                                let path = item["path"].as_str().unwrap_or("");
+                                if !(target.contains("goshell-team-") || target.contains("goshell-out-") || path.contains("goshell-team-") || path.contains("goshell-out-")) {
+                                    continue;
+                                }
+                                let id = item["id"]
+                                    .as_str()
+                                    .map(str::to_string)
+                                    .or_else(|| item["id"].as_i64().map(|n| n.to_string()))
+                                    .unwrap_or_default();
+                                if !id.is_empty() {
+                                    let acc_url = format!("{}/ocs/v2.php/apps/files_sharing/api/v1/shares/pending/{}?format=json", a.server, enc(&id));
+                                    if let Ok(areq) = nc_req(a, Method::POST, acc_url) {
+                                        let _ = areq.header("OCS-APIRequest", "true").send().await;
+                                    }
                                 }
                             }
                         }
@@ -940,9 +978,7 @@ async fn ocs_incoming_shares(a: &NextcloudAccount) -> Result<Vec<IncomingShare>,
         .send()
         .await
         .map_err(team_err)?;
-    if r.status() == StatusCode::UNAUTHORIZED {
-        return Err(CoreError::CloudAuth { provider: "GoCloud".into() });
-    }
+    check_nc_err(&r)?;
     if !r.status().is_success() {
         return Err(team_err(format!("gagal membaca daftar share masuk (HTTP {})", r.status().as_u16())));
     }
@@ -1076,6 +1112,7 @@ fn build_master_bundle(d: &VaultData, team: &TeamMembership) -> TeamBundle {
         snippets,
         forwards,
         databases,
+        api_shared_json: team.api_shared_json.clone(),
     }
 }
 
@@ -1127,6 +1164,7 @@ fn build_member_proposal_bundle(d: &VaultData, team: &TeamMembership) -> TeamBun
         snippets,
         forwards,
         databases,
+        api_shared_json: None,
     }
 }
 
@@ -1253,6 +1291,15 @@ fn apply_master_bundle(d: &mut VaultData, team_id: &str, bundle: TeamBundle) -> 
     for c in d.databases.iter_mut().filter(|x| !x.deleted && x.team_id.as_deref() == Some(team_id) && !incoming_db_ids.contains(&x.id)) {
         c.touch(true);
         changed = true;
+    }
+
+    // 6. Koleksi API Client bersama dari ketua
+    if let Some(t) = d.teams.iter_mut().find(|x| !x.deleted && x.id == team_id) {
+        if t.api_shared_json != bundle.api_shared_json {
+            t.api_shared_json = bundle.api_shared_json;
+            t.touch(false);
+            changed = true;
+        }
     }
 
     Ok(changed)
@@ -1704,6 +1751,42 @@ impl Vault {
         );
         Ok(())
     }
+
+    /// Tetapkan atau hapus koleksi API Client bersama untuk satu team (khusus ketua team).
+    pub fn team_set_api_shared(&self, team_id: String, json: Option<String>) -> Result<(), CoreError> {
+        self.mutate(|d| {
+            let t = d
+                .teams
+                .iter_mut()
+                .find(|x| !x.deleted && x.id == team_id && x.role == TeamRole::Master)
+                .ok_or_else(|| CoreError::Invalid { msg: "Hanya ketua team yang dapat membagikan koleksi API".into() })?;
+            t.api_shared_json = json.filter(|s| !s.trim().is_empty());
+            t.last_pushed_hash = None;
+            t.touch(false);
+            Ok(())
+        })?;
+        audit::record("team.api_share", &team_id, "koleksi API bersama diperbarui", true);
+        Ok(())
+    }
+
+    /// Ambil semua koleksi API Client bersama dari seluruh team aktif (ketua maupun anggota).
+    pub fn team_api_bundles(&self) -> Vec<TeamApiBundle> {
+        self.read_data(|d| {
+            d.teams
+                .iter()
+                .filter(|t| !t.deleted)
+                .filter_map(|t| {
+                    let json = t.api_shared_json.as_ref().filter(|s| !s.trim().is_empty())?;
+                    Some(TeamApiBundle {
+                        team_id: t.id.clone(),
+                        team_name: t.name.clone(),
+                        is_master: t.role == TeamRole::Master,
+                        json: json.clone(),
+                    })
+                })
+                .collect()
+        })
+    }
 }
 
 fn upsert_by_id<T: Record>(list: &mut Vec<T>, item: T) {
@@ -1748,6 +1831,8 @@ impl Vault {
                 members: Vec::new(),
                 reviews: Vec::new(),
                 member_snapshots: Vec::new(),
+                last_pushed_hash: None,
+                api_shared_json: None,
                 updated_at: now_ms(),
                 deleted: false,
             };
@@ -1758,8 +1843,15 @@ impl Vault {
 
         nc_mkcol_path(&account, &["GoShell", "teams", &folder_name]).await?;
         nc_mkcol_path(&account, &["GoShell", "teams", &folder_name, "keys"]).await?;
+        let hash = bundle_hash(&bundle);
         let env = seal_envelope("team_data", &team.id, team.epoch, &account.login_name, &identity, &team.team_key, &bundle)?;
         nc_put(&account, &format!("GoShell/teams/{folder_name}/data.goshell"), env).await?;
+        let _ = self.mutate(|d| {
+            if let Some(t) = d.teams.iter_mut().find(|x| x.id == team.id) {
+                t.last_pushed_hash = Some(hash);
+            }
+            Ok(())
+        });
 
         audit::record("team.create", &name, &format!("id={} server={}", team.id, account.server), true);
         Ok(summarize_team(&team))
@@ -1848,7 +1940,7 @@ impl Vault {
             return Err(CoreError::Invalid { msg: "Kode undangan tidak valid".into() });
         }
 
-        let shares = ocs_incoming_shares(&account).await?;
+        let shares = ocs_incoming_shares(&account, true).await?;
         let own_invite_name = format!("invite-{}.goshell", member_hash(&account.login_name));
 
         let total_shares = shares.len();
@@ -1955,6 +2047,8 @@ impl Vault {
                 members: Vec::new(),
                 reviews: Vec::new(),
                 member_snapshots: Vec::new(),
+                last_pushed_hash: None,
+                api_shared_json: None,
                 updated_at: now_ms(),
                 deleted: false,
             };
@@ -1982,7 +2076,11 @@ impl Vault {
             return Ok(TeamSyncReport { local_changed: false, new_proposals: 0, members_activated: 0, warnings: Vec::new() });
         }
 
-        let shares = ocs_incoming_shares(&account).await?;
+        // Hanya cek endpoint /shares/pending bila ada anggota berstatus Pending pada team yang diketuai akun ini
+        let check_pending = teams
+            .iter()
+            .any(|t| t.role == TeamRole::Master && t.members.iter().any(|m| m.status == TeamMemberStatus::Pending));
+        let shares = ocs_incoming_shares(&account, check_pending).await?;
         let identity = self.mutate(|d| Ok(ensure_identity(d)))?;
         let mut report = TeamSyncReport { local_changed: false, new_proposals: 0, members_activated: 0, warnings: Vec::new() };
 
@@ -2224,9 +2322,10 @@ impl Vault {
             }
         }
 
-        // 3. Simpan perubahan member & snapshot di vault master, lalu unggah `data.goshell` terbaru
-        let bundle = self.mutate(|d| {
+        // 3. Simpan perubahan member & snapshot di vault master, lalu unggah `data.goshell` HANYA bila isinya berubah
+        let (bundle, prev_hash) = self.mutate(|d| {
             let t = d.teams.iter_mut().find(|x| !x.deleted && x.id == team.id).ok_or(CoreError::NotFound)?;
+            let mut team_mutated = false;
             for (login, ed_pk, x_pk) in &activated {
                 if let Some(m) = t.members.iter_mut().find(|m| m.login.eq_ignore_ascii_case(login)) {
                     m.status = TeamMemberStatus::Active;
@@ -2236,6 +2335,7 @@ impl Vault {
                     m.joined_at = Some(now_ms());
                     report.members_activated += 1;
                     report.local_changed = true;
+                    team_mutated = true;
                 }
             }
             let prev_pending = collect_proposals(t).iter().filter(|p| p.decision == TeamReviewDecision::Pending).count();
@@ -2249,19 +2349,32 @@ impl Vault {
                     t.member_snapshots.retain(|s| !s.member_login.eq_ignore_ascii_case(&snap.member_login));
                     t.member_snapshots.push(snap);
                     report.local_changed = true;
+                    team_mutated = true;
                 }
             }
             let now_pending = collect_proposals(t).iter().filter(|p| p.decision == TeamReviewDecision::Pending).count();
             if now_pending > prev_pending {
                 report.new_proposals += (now_pending - prev_pending) as u32;
             }
-            t.touch(false);
+            if team_mutated {
+                t.touch(false);
+            }
+            let prev = t.last_pushed_hash.clone();
             let t_clone = t.clone();
-            Ok(build_master_bundle(d, &t_clone))
+            Ok((build_master_bundle(d, &t_clone), prev))
         })?;
 
-        let env = seal_envelope("team_data", &team.id, team.epoch, &account.login_name, identity, &team.team_key, &bundle)?;
-        nc_put(account, &format!("GoShell/teams/{}/data.goshell", team.folder_name), env).await?;
+        let new_hash = bundle_hash(&bundle);
+        if prev_hash.as_deref() != Some(new_hash.as_str()) {
+            let env = seal_envelope("team_data", &team.id, team.epoch, &account.login_name, identity, &team.team_key, &bundle)?;
+            nc_put(account, &format!("GoShell/teams/{}/data.goshell", team.folder_name), env).await?;
+            let _ = self.mutate(|d| {
+                if let Some(t) = d.teams.iter_mut().find(|x| !x.deleted && x.id == team.id) {
+                    t.last_pushed_hash = Some(new_hash);
+                }
+                Ok(())
+            });
+        }
         Ok(())
     }
 
@@ -2281,37 +2394,43 @@ impl Vault {
             return Ok(());
         };
         let base = share.file_target.trim_start_matches('/');
-
-        // 1. Cek apakah master merotasi kunci team (`keys/<my_hash>.json`)
         let my_login = team.member_login_id.as_deref().unwrap_or(&account.login_name);
         let mut cur_epoch = team.epoch;
         let mut cur_key = team.team_key.clone();
-        let key_rel = format!("{base}/keys/{}.json", member_hash(my_login));
-        if let Some(pkt_bytes) = nc_get(account, &key_rel).await? {
-            if let Ok((ep, k)) = unwrap_key_packet(&pkt_bytes, team, identity) {
-                if ep > cur_epoch {
-                    cur_epoch = ep;
-                    cur_key = k;
-                }
-            }
-        }
 
-        // 2. Unduh & verifikasi `data.goshell` dari master
+        // 1. Unduh `data.goshell` lebih dulu; hanya cek `keys/<my_hash>.json` bila dekripsi gagal (tanda ketua merotasi kunci epoch)
         let mut keys_by_epoch = vec![(team.epoch, team.team_key.clone())];
-        if cur_epoch != team.epoch {
-            keys_by_epoch.push((cur_epoch, cur_key.clone()));
-        }
         let master_bundle = match nc_get(account, &format!("{base}/data.goshell")).await? {
-            Some(blob) => Some(open_envelope(&blob, "team_data", &team.id, &team.master_ed25519_pk, &keys_by_epoch)?.0),
+            Some(blob) => match open_envelope(&blob, "team_data", &team.id, &team.master_ed25519_pk, &keys_by_epoch) {
+                Ok((b, _)) => Some(b),
+                Err(first_err) => {
+                    let key_rel = format!("{base}/keys/{}.json", member_hash(my_login));
+                    if let Some(pkt_bytes) = nc_get(account, &key_rel).await? {
+                        if let Ok((ep, k)) = unwrap_key_packet(&pkt_bytes, team, identity) {
+                            if ep > cur_epoch {
+                                cur_epoch = ep;
+                                cur_key = k.clone();
+                                keys_by_epoch.push((ep, k));
+                            }
+                        }
+                    }
+                    Some(
+                        open_envelope(&blob, "team_data", &team.id, &team.master_ed25519_pk, &keys_by_epoch)
+                            .map_err(|_| first_err)?
+                            .0,
+                    )
+                }
+            },
             None => None,
         };
 
-        // 3. Terapkan data master ke vault lokal (tanpa known_hosts) + siapkan bundle usulan member
-        let proposal_bundle = self.mutate(|d| {
+        // 2. Terapkan data master ke vault lokal (tanpa known_hosts) + siapkan bundle usulan member
+        let (proposal_bundle, prev_hash) = self.mutate(|d| {
             if let Some(t) = d.teams.iter_mut().find(|x| !x.deleted && x.id == team.id) {
                 if cur_epoch > t.epoch {
                     t.epoch = cur_epoch;
                     t.team_key = cur_key.clone();
+                    t.last_pushed_hash = None;
                     t.touch(false);
                     report.local_changed = true;
                 }
@@ -2322,14 +2441,24 @@ impl Vault {
                 }
             }
             let t = d.teams.iter().find(|x| !x.deleted && x.id == team.id).ok_or(CoreError::NotFound)?;
-            Ok(build_member_proposal_bundle(d, t))
+            Ok((build_member_proposal_bundle(d, t), t.last_pushed_hash.clone()))
         })?;
 
-        // 4. Unggah `member.goshell` ke folder outbox member
-        let outbox_name = format!("goshell-out-{}-{}", &team.id[..8], member_hash(my_login));
-        nc_mkcol_path(account, &["GoShell", "team-out", &outbox_name]).await?;
-        let env = seal_envelope("member_proposals", &team.id, cur_epoch, my_login, identity, &cur_key, &proposal_bundle)?;
-        nc_put(account, &format!("GoShell/team-out/{outbox_name}/member.goshell"), env).await?;
+        // 3. Unggah `member.goshell` HANYA bila ada usulan baru/berubah (hemat 3× MKCOL + 1× PUT per siklus)
+        let prop_hash = bundle_hash(&proposal_bundle);
+        let skip_empty_initial = bundle_is_empty(&proposal_bundle) && prev_hash.is_none();
+        if !skip_empty_initial && prev_hash.as_deref() != Some(prop_hash.as_str()) {
+            let outbox_name = format!("goshell-out-{}-{}", &team.id[..8], member_hash(my_login));
+            nc_mkcol_path(account, &["GoShell", "team-out", &outbox_name]).await?;
+            let env = seal_envelope("member_proposals", &team.id, cur_epoch, my_login, identity, &cur_key, &proposal_bundle)?;
+            nc_put(account, &format!("GoShell/team-out/{outbox_name}/member.goshell"), env).await?;
+            let _ = self.mutate(|d| {
+                if let Some(t) = d.teams.iter_mut().find(|x| !x.deleted && x.id == team.id) {
+                    t.last_pushed_hash = Some(prop_hash);
+                }
+                Ok(())
+            });
+        }
         Ok(())
     }
 }

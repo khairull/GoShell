@@ -1,29 +1,41 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices.WindowsRuntime;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
+using Windows.Storage.Pickers;
+using Windows.Storage.Streams;
+using uniffi.goshell_core;
 
 namespace GoShell.Views;
 
 /// <summary>
-/// Klien API ala Postman: koleksi request, environment variabel `{{var}}`, metode HTTP,
-/// tab Params / Auth / Headers / Body, panel Response (status, waktu, ukuran, Pretty JSON / Raw / Headers),
-/// impor & salin cURL. Semua data tersimpan terenkripsi di Vault dan ikut tersinkron.
+/// Klien API lengkap ala Postman: multi-tab, koleksi & riwayat, pencarian, duplikat, environment `{{var}}`,
+/// auto-ekstrak variabel, multipart upload, opsi SSL/timeout/proxy SOCKS5 tunnel SSH, Cookie Jar,
+/// Preview HTML/Gambar & simpan file biner, Assertions + Collection Runner, impor/ekspor Postman v2.1 & OpenAPI 3.0,
+/// generator kode 6 bahasa, dan berbagi koleksi API ke Team.
 /// </summary>
 internal sealed class ApiClientPage : PageBase
 {
     private ApiStoreData _store = new();
+    private readonly List<ApiRequestItem> _openTabs = [];
+    private readonly Dictionary<string, ApiResponseResult> _responses = [];
     private ApiRequestItem? _active;
-    private ApiResponseResult? _response;
+    private bool _activeIsReadOnlyTeam;
     private CancellationTokenSource? _sendCts;
     private bool _sending;
-    private int _reqTab; // 0=Params, 1=Auth, 2=Headers, 3=Body
-    private int _respTab; // 0=Pretty, 1=Raw, 2=Headers
+    private int _sideTab; // 0=Koleksi, 1=Riwayat
+    private string _search = "";
+    private int _reqTab;  // 0=Params, 1=Auth, 2=Headers, 3=Body, 4=Tests & Ekstrak, 5=Opsi
+    private int _respTab; // 0=Pretty, 1=Raw, 2=Preview, 3=Headers, 4=Cookies, 5=Tests
 
     private readonly Grid _leftHost = new();
     private readonly Grid _rightHost = new();
@@ -33,15 +45,40 @@ internal sealed class ApiClientPage : PageBase
     public ApiClientPage() : base("data")
     {
         _store = ApiClientEngine.Load(M);
-        _active = _store.Requests.FirstOrDefault();
-        var split = Ui.Columns("260,*", 0, _leftHost, _rightHost);
+        if (_store.Requests.FirstOrDefault() is { } first)
+            OpenInTab(first, readOnlyTeam: false);
+        var split = Ui.Columns("280,*", 0, _leftHost, _rightHost);
         Children.Add(split);
         Render();
     }
 
     private ApiEnvironment? ActiveEnv => _store.Environments.FirstOrDefault(e => e.Id == _store.ActiveEnvId) ?? _store.Environments.FirstOrDefault();
 
-    private void Persist() => ApiClientEngine.Save(M, _store);
+    private void Persist()
+    {
+        if (!_activeIsReadOnlyTeam) ApiClientEngine.Save(M, _store);
+    }
+
+    private void OpenInTab(ApiRequestItem req, bool readOnlyTeam)
+    {
+        if (!_openTabs.Any(t => t.Id == req.Id)) _openTabs.Add(req);
+        _active = req;
+        _activeIsReadOnlyTeam = readOnlyTeam;
+    }
+
+    private void CloseTab(ApiRequestItem req)
+    {
+        var idx = _openTabs.FindIndex(t => t.Id == req.Id);
+        if (idx < 0) return;
+        _openTabs.RemoveAt(idx);
+        _responses.Remove(req.Id);
+        if (_active?.Id == req.Id)
+        {
+            _active = _openTabs.Count > 0 ? _openTabs[Math.Max(0, idx - 1)] : null;
+            _activeIsReadOnlyTeam = _active != null && !_store.Requests.Any(x => x.Id == _active.Id);
+        }
+        Render();
+    }
 
     private static string MethodColor(string m) => m.ToUpperInvariant() switch
     {
@@ -59,20 +96,25 @@ internal sealed class ApiClientPage : PageBase
         RenderWorkspace();
     }
 
+    // ---------------------------------------------------------------- Sidebar (Koleksi + Team + Riwayat)
+
     private void RenderSidebar()
     {
-        var newBtn = Ui.Primary("Baru", G.Add, () =>
-        {
-            var r = new ApiRequestItem { Name = "Request baru", Collection = _active?.Collection ?? "Umum", Method = "GET", Url = "https://" };
-            _store.Requests.Insert(0, r);
-            _active = r;
-            _response = null;
-            Persist();
-            Render();
-        });
-        var importCurl = Ui.IconBtn(G.Download, "Impor dari cURL…", () => _ = ImportCurlDialog());
+        var newBtn = Ui.Primary("Baru", G.Add, CreateNewRequest);
+
+        // Menu Impor (cURL / Postman v2.1 / OpenAPI 3.0)
+        var importMenu = new MenuFlyout();
+        var mCurl = new MenuFlyoutItem { Text = "Impor dari cURL…" };
+        mCurl.Click += (_, _) => _ = ImportCurlDialog();
+        var mJson = new MenuFlyoutItem { Text = "Impor Postman v2.1 / OpenAPI 3.0 (.json)…" };
+        mJson.Click += (_, _) => _ = ImportCollectionFile();
+        importMenu.Items.Add(mCurl);
+        importMenu.Items.Add(mJson);
+        var importBtn = Ui.IconBtn(G.Download, "Impor cURL / Postman / OpenAPI…", () => { });
+        importBtn.Flyout = importMenu;
+
         var envBtn = Ui.IconBtn(G.Globe, "Kelola Environment & Variabel {{var}}…", () => _ = EnvDialog());
-        var head = Ui.Columns("*,Auto,Auto,Auto", 4, Ui.Text("API Client", 15, FontWeights.Bold), importCurl, envBtn, newBtn);
+        var head = Ui.Columns("*,Auto,Auto,Auto", 4, Ui.Text("API Client", 15, FontWeights.Bold), importBtn, envBtn, newBtn);
 
         // Pemilih Environment aktif
         var envPick = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch, PlaceholderText = "Tanpa environment" };
@@ -83,64 +125,249 @@ internal sealed class ApiClientPage : PageBase
         envPick.SelectionChanged += (_, _) =>
         {
             _store.ActiveEnvId = envPick.SelectedIndex <= 0 ? null : _store.Environments[envPick.SelectedIndex - 1].Id;
-            Persist();
+            ApiClientEngine.Save(M, _store);
         };
 
-        var list = Ui.Col(4);
-        foreach (var grp in _store.Requests.GroupBy(r => string.IsNullOrWhiteSpace(r.Collection) ? "Umum" : r.Collection))
-        {
-            list.Children.Add(Ui.Caps(grp.Key).With(x => x.Margin = new Thickness(6, 10, 0, 4)));
-            foreach (var req in grp)
-            {
-                var r = req;
-                var sel = _active?.Id == r.Id;
-                var mBadge = Ui.Text(r.Method.Length > 4 ? r.Method[..3] : r.Method, 10, FontWeights.Bold, Theme.Brush(MethodColor(r.Method)), mono: true).With(x => x.Width = 36);
-                var del = Ui.IconBtn(G.Delete, "Hapus", () =>
-                {
-                    _store.Requests.Remove(r);
-                    if (_active?.Id == r.Id) { _active = _store.Requests.FirstOrDefault(); _response = null; }
-                    Persist();
-                    Render();
-                }, Theme.Brush("#E5484D"), size: 10);
-                var row = Ui.Columns("Auto,*,Auto", 6, mBadge, Ui.Text(r.Name, 12.5, sel ? FontWeights.SemiBold : FontWeights.Normal, sel ? Theme.Text : Theme.Text2), del);
-                var b = Ui.Plain(row, () => { _active = r; _response = null; Render(); }, new Thickness(8, 5, 4, 5));
-                b.HorizontalAlignment = HorizontalAlignment.Stretch;
-                b.Background = sel ? Theme.Ink(0.09) : new SolidColorBrush(Microsoft.UI.Colors.Transparent);
-                list.Children.Add(b);
-            }
-        }
+        // Tab Koleksi | Riwayat + Kotak Pencarian
+        var sideSeg = Ui.Segmented(["Koleksi", $"Riwayat ({_store.History.Count})"], _sideTab, i => { _sideTab = i; RenderSidebar(); });
+        var searchBox = Ui.Field("Cari request atau URL…", _search);
+        searchBox.TextChanged += (_, _) => { _search = searchBox.Text; RenderSidebarListOnly(); };
 
-        var panel = Ui.Rows("Auto,Auto,*", 10, head, envPick, new ScrollViewer { Content = list, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+        _sideListHost.Children.Clear();
+        RenderSidebarListOnly();
+
+        var panel = Ui.Rows("Auto,Auto,Auto,Auto,*", 8, head, envPick, sideSeg, searchBox,
+            new ScrollViewer { Content = _sideListHost, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
         panel.Padding = new Thickness(12);
         _leftHost.Children.Clear();
         _leftHost.Children.Add(new Border { Child = panel, Background = Theme.Panel, BorderBrush = Theme.Ink(0.07), BorderThickness = new Thickness(0, 0, 1, 0) });
     }
+
+    private readonly Grid _sideListHost = new();
+
+    private void RenderSidebarListOnly()
+    {
+        var list = Ui.Col(4);
+        var q = _search.Trim();
+
+        if (_sideTab == 1)
+        {
+            if (_store.History.Count > 0)
+            {
+                var clr = Ui.Secondary("Bersihkan Riwayat", G.Delete, () =>
+                {
+                    _store.History.Clear();
+                    ApiClientEngine.Save(M, _store);
+                    RenderSidebar();
+                });
+                clr.HorizontalAlignment = HorizontalAlignment.Stretch;
+                list.Children.Add(clr);
+            }
+            var items = _store.History.Where(h => q.Length == 0 || h.Url.Contains(q, StringComparison.OrdinalIgnoreCase) || h.Method.Contains(q, StringComparison.OrdinalIgnoreCase)).ToList();
+            if (items.Count == 0)
+                list.Children.Add(Ui.Secondary("Belum ada riwayat request.", 12).With(x => x.Margin = new Thickness(6, 12, 0, 0)));
+            foreach (var h in items)
+            {
+                var entry = h;
+                var mBadge = Ui.Text(entry.Method.Length > 4 ? entry.Method[..3] : entry.Method, 10, FontWeights.Bold, Theme.Brush(MethodColor(entry.Method)), mono: true).With(x => x.Width = 34);
+                var stColor = entry.StatusCode is >= 200 and < 300 ? Theme.Green : entry.StatusCode == 0 ? Theme.Orange : "#EF4444";
+                var stText = Ui.Text(entry.StatusCode > 0 ? $"{entry.StatusCode}" : "ERR", 10, FontWeights.Bold, Theme.Brush(stColor), mono: true);
+                var info = Ui.Col(1,
+                    Ui.Text(entry.Url, 11.5, fg: Theme.Text, mono: true).With(t => t.TextTrimming = TextTrimming.CharacterEllipsis),
+                    Ui.Secondary($"{Ui.Relative(Ui.FromMs(entry.TimestampMs))} · {entry.ElapsedMs} ms", 10.5));
+                var row = Ui.Columns("Auto,*,Auto", 6, mBadge, info, stText);
+                var btn = Ui.Plain(row, () =>
+                {
+                    var clone = ApiClientEngine.CloneRequest(entry.Snapshot, $"{entry.Snapshot.Name} (Riwayat)");
+                    _store.Requests.Insert(0, clone);
+                    OpenInTab(clone, readOnlyTeam: false);
+                    ApiClientEngine.Save(M, _store);
+                    Render();
+                }, new Thickness(8, 6, 8, 6));
+                btn.HorizontalAlignment = HorizontalAlignment.Stretch;
+                list.Children.Add(btn);
+            }
+        }
+        else
+        {
+            var masterTeams = M.Teams.Where(t => t.Role == TeamRole.Master).ToList();
+            var filtered = _store.Requests.Where(r => q.Length == 0
+                || r.Name.Contains(q, StringComparison.OrdinalIgnoreCase)
+                || r.Url.Contains(q, StringComparison.OrdinalIgnoreCase)
+                || r.Collection.Contains(q, StringComparison.OrdinalIgnoreCase)).ToList();
+
+            foreach (var grp in filtered.GroupBy(r => string.IsNullOrWhiteSpace(r.Collection) ? "Umum" : r.Collection))
+            {
+                var colName = grp.Key;
+                var colReqs = grp.ToList();
+                var runCol = Ui.IconBtn(G.Play, $"Jalankan semua ({colReqs.Count}) request di koleksi ini", () => _ = RunCollectionDialog(colName, colReqs), size: 11);
+                var expCol = Ui.IconBtn(G.Download, "Ekspor koleksi ke Postman v2.1 (.json)…", () => _ = ExportCollectionFile(colName, colReqs), size: 11);
+                UIElement? shareCol = masterTeams.Count > 0
+                    ? Ui.IconBtn(G.Team, "Bagikan koleksi ini ke Team…", () => _ = ShareCollectionToTeamDialog(colName, colReqs, masterTeams), size: 11)
+                    : null;
+                var grpRow = Ui.Columns("*,Auto,Auto,Auto", 2,
+                    Ui.Caps($"{colName} ({colReqs.Count})").With(x => x.VerticalAlignment = VerticalAlignment.Center),
+                    runCol, expCol, shareCol);
+                grpRow.Margin = new Thickness(6, 10, 0, 2);
+                list.Children.Add(grpRow);
+
+                foreach (var req in colReqs)
+                {
+                    var r = req;
+                    var sel = _active?.Id == r.Id;
+                    var mBadge = Ui.Text(r.Method.Length > 4 ? r.Method[..3] : r.Method, 10, FontWeights.Bold, Theme.Brush(MethodColor(r.Method)), mono: true).With(x => x.Width = 34);
+                    var dup = Ui.IconBtn(G.Copy, "Duplikat", () =>
+                    {
+                        var copy = ApiClientEngine.CloneRequest(r, r.Name + " (salinan)");
+                        var idx = _store.Requests.IndexOf(r);
+                        _store.Requests.Insert(Math.Max(0, idx + 1), copy);
+                        OpenInTab(copy, readOnlyTeam: false);
+                        ApiClientEngine.Save(M, _store);
+                        Render();
+                    }, size: 10);
+                    var del = Ui.IconBtn(G.Delete, "Hapus", () =>
+                    {
+                        _store.Requests.Remove(r);
+                        CloseTab(r);
+                        ApiClientEngine.Save(M, _store);
+                        Render();
+                    }, Theme.Brush("#E5484D"), size: 10);
+                    var row = Ui.Columns("Auto,*,Auto,Auto", 4, mBadge,
+                        Ui.Text(r.Name, 12.5, sel ? FontWeights.SemiBold : FontWeights.Normal, sel ? Theme.Text : Theme.Text2).With(t => t.TextTrimming = TextTrimming.CharacterEllipsis),
+                        dup, del);
+                    var b = Ui.Plain(row, () => { OpenInTab(r, readOnlyTeam: false); Render(); }, new Thickness(8, 5, 4, 5));
+                    b.HorizontalAlignment = HorizontalAlignment.Stretch;
+                    b.Background = sel ? Theme.Ink(0.09) : new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+                    list.Children.Add(b);
+                }
+            }
+
+            // Koleksi bersama dari Team (baca-saja, dapat langsung dijalankan atau disalin ke pribadi)
+            var teamBundles = M.TeamApiBundles();
+            foreach (var tb in teamBundles)
+            {
+                List<ApiRequestItem>? sharedReqs = null;
+                try { sharedReqs = ApiClientEngine.ImportCollectionJson(tb.Json).Requests; } catch { }
+                if (sharedReqs == null || sharedReqs.Count == 0) continue;
+                var visible = sharedReqs.Where(r => q.Length == 0 || r.Name.Contains(q, StringComparison.OrdinalIgnoreCase) || r.Url.Contains(q, StringComparison.OrdinalIgnoreCase)).ToList();
+                if (visible.Count == 0) continue;
+
+                var tHead = Ui.Row(6, Ui.Icon(G.Team, 11, Theme.Brush(Theme.Accent)), Ui.Caps($"TEAM: {tb.TeamName} ({visible.Count})"));
+                tHead.Margin = new Thickness(6, 12, 0, 4);
+                list.Children.Add(tHead);
+
+                foreach (var sr in visible)
+                {
+                    var r = sr;
+                    var sel = _active?.Id == r.Id;
+                    var mBadge = Ui.Text(r.Method.Length > 4 ? r.Method[..3] : r.Method, 10, FontWeights.Bold, Theme.Brush(MethodColor(r.Method)), mono: true).With(x => x.Width = 34);
+                    var copyPersonal = Ui.IconBtn(G.Copy, "Salin ke koleksi pribadi", () =>
+                    {
+                        var clone = ApiClientEngine.CloneRequest(r, r.Name, $"Team · {tb.TeamName}");
+                        _store.Requests.Insert(0, clone);
+                        OpenInTab(clone, readOnlyTeam: false);
+                        ApiClientEngine.Save(M, _store);
+                        Render();
+                        M.Flash($"\"{r.Name}\" disalin ke koleksi pribadi");
+                    }, size: 10);
+                    var row = Ui.Columns("Auto,*,Auto", 4, mBadge,
+                        Ui.Text(r.Name, 12.5, sel ? FontWeights.SemiBold : FontWeights.Normal, sel ? Theme.Text : Theme.Text2).With(t => t.TextTrimming = TextTrimming.CharacterEllipsis),
+                        copyPersonal);
+                    var b = Ui.Plain(row, () => { OpenInTab(r, readOnlyTeam: true); Render(); }, new Thickness(8, 5, 4, 5));
+                    b.HorizontalAlignment = HorizontalAlignment.Stretch;
+                    b.Background = sel ? Theme.Ink(0.09) : new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+                    list.Children.Add(b);
+                }
+            }
+        }
+
+        _sideListHost.Children.Clear();
+        _sideListHost.Children.Add(list);
+    }
+
+    private void CreateNewRequest()
+    {
+        var r = new ApiRequestItem { Name = "Request baru", Collection = _active?.Collection ?? "Umum", Method = "GET", Url = "https://" };
+        _store.Requests.Insert(0, r);
+        OpenInTab(r, readOnlyTeam: false);
+        ApiClientEngine.Save(M, _store);
+        Render();
+    }
+
+    // ---------------------------------------------------------------- Workspace (Multi-Tab + Request + Response)
 
     private void RenderWorkspace()
     {
         _rightHost.Children.Clear();
         if (_active is not { } req)
         {
-            _rightHost.Children.Add(Ui.EmptyState(G.Globe, "Belum ada request", "Buat request baru atau impor perintah cURL untuk mulai menguji API.",
-                Ui.Primary("Request Baru", G.Add, () =>
-                {
-                    _active = new ApiRequestItem { Name = "Request pertama", Collection = "Umum", Method = "GET", Url = "https://" };
-                    _store.Requests.Add(_active);
-                    Persist();
-                    Render();
-                })));
+            _rightHost.Children.Add(Ui.EmptyState(G.Globe, "Belum ada request terbuka",
+                "Pilih request di kiri, buat baru, atau impor cURL / Postman v2.1 / OpenAPI 3.0.",
+                Ui.Primary("Request Baru", G.Add, CreateNewRequest)));
             return;
         }
 
-        // Baris nama + koleksi + salin cURL
-        var nameBox = Ui.Field("Nama request", req.Name, width: 220);
-        nameBox.TextChanged += (_, _) => { req.Name = nameBox.Text; Persist(); };
-        var colBox = Ui.Field("Koleksi", req.Collection, width: 150);
-        colBox.TextChanged += (_, _) => { req.Collection = colBox.Text; Persist(); };
-        var copyCurl = Ui.Secondary("Salin cURL", G.Copy, () => { Ui.CopyText(ApiClientEngine.ToCurl(req, ActiveEnv)); M.Flash("Perintah cURL disalin"); });
-        var metaRow = Ui.Columns("Auto,Auto,*,Auto", 8, nameBox, colBox, new Border(), copyCurl);
+        // 1. Multi-Tab Strip (#3)
+        var tabRow = Ui.Row(4);
+        foreach (var t in _openTabs)
+        {
+            var tabReq = t;
+            var isAct = tabReq.Id == req.Id;
+            var mTag = Ui.Text(tabReq.Method.Length > 4 ? tabReq.Method[..3] : tabReq.Method, 9.5, FontWeights.Bold, Theme.Brush(MethodColor(tabReq.Method)), mono: true);
+            var closeT = Ui.IconBtn(G.Close, "Tutup tab", () => CloseTab(tabReq), size: 9);
+            var tabInner = Ui.Row(6, mTag, Ui.Text(tabReq.Name, 12, isAct ? FontWeights.SemiBold : FontWeights.Normal, isAct ? Theme.Text : Theme.Text2), closeT);
+            var tabBtn = Ui.Plain(tabInner, () =>
+            {
+                _active = tabReq;
+                _activeIsReadOnlyTeam = !_store.Requests.Any(x => x.Id == tabReq.Id);
+                Render();
+            }, new Thickness(10, 4, 4, 4));
+            tabBtn.Background = isAct ? Theme.Ink(0.11) : Theme.Ink(0.03);
+            tabRow.Children.Add(tabBtn);
+        }
+        tabRow.Children.Add(Ui.IconBtn(G.Add, "Tab request baru", CreateNewRequest, size: 11));
+        var tabScroll = new ScrollViewer
+        {
+            Content = tabRow,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            VerticalScrollMode = ScrollMode.Disabled,
+        };
 
-        // Baris Method + URL + Kirim
+        // 2. Baris Meta (Nama, Koleksi, Badge Team, Generator Kode 6 bahasa)
+        var nameBox = Ui.Field("Nama request", req.Name, width: 210);
+        nameBox.IsReadOnly = _activeIsReadOnlyTeam;
+        nameBox.TextChanged += (_, _) => { req.Name = nameBox.Text; Persist(); };
+
+        var colBox = Ui.Field("Koleksi", req.Collection, width: 150);
+        colBox.IsReadOnly = _activeIsReadOnlyTeam;
+        colBox.TextChanged += (_, _) => { req.Collection = colBox.Text; Persist(); };
+
+        UIElement? teamNote = _activeIsReadOnlyTeam
+            ? Ui.Badge("Koleksi Team (baca-saja)", Theme.Accent)
+            : null;
+
+        // Menu Salin Kode (#12)
+        var codeMenu = new MenuFlyout();
+        foreach (var (id, label) in new[] { ("curl", "cURL"), ("python", "Python (requests)"), ("javascript", "JavaScript (fetch)"), ("go", "Go (net/http)"), ("csharp", "C# (HttpClient)"), ("php", "PHP (cURL)") })
+        {
+            var langId = id;
+            var langLbl = label;
+            var mi = new MenuFlyoutItem { Text = langLbl };
+            mi.Click += (_, _) =>
+            {
+                var code = ApiClientEngine.GenerateSnippet(langId, req, ActiveEnv);
+                Ui.CopyText(code);
+                M.Flash($"Snippet {langLbl} disalin ke clipboard");
+            };
+            codeMenu.Items.Add(mi);
+        }
+        var copyCodeBtn = Ui.Secondary("Salin Kode ▾", G.Copy, () => { });
+        copyCodeBtn.Flyout = codeMenu;
+
+        var metaRow = Ui.Columns("Auto,Auto,Auto,*,Auto", 8, nameBox, colBox, teamNote, new Border(), copyCodeBtn);
+
+        // 3. Baris Method + URL + Kirim
         var methodBox = new ComboBox { Width = 112 };
         foreach (var m in Methods) methodBox.Items.Add(m);
         methodBox.SelectedItem = Methods.Contains(req.Method) ? req.Method : "GET";
@@ -155,14 +382,18 @@ internal sealed class ApiClientPage : PageBase
             : Ui.Primary("Kirim", G.Play, () => _ = Send(req));
         var urlRow = Ui.Columns("Auto,*,Auto", 8, methodBox, urlBox, sendBtn);
 
-        // Tab Request (Params / Auth / Headers / Body)
+        // 4. Tab Request (6 tab: Params, Auth, Headers, Body, Tests & Ekstrak, Opsi)
+        var testCount = req.Assertions.Count(x => x.Enabled) + req.Extractors.Count(x => x.Enabled);
+        var optTag = req.AllowInsecureSsl || !string.IsNullOrWhiteSpace(req.ProxyUrl) || req.TimeoutSecs != 60 ? "Opsi ●" : "Opsi";
         var reqTabs = Ui.Segmented([
             $"Params ({req.Params.Count(x => x.Enabled && x.Key.Length > 0)})",
             "Auth",
             $"Headers ({req.Headers.Count(x => x.Enabled && x.Key.Length > 0)})",
-            "Body"
+            "Body",
+            $"Tests ({testCount})",
+            optTag,
         ], _reqTab, i => { _reqTab = i; RenderWorkspace(); });
-        reqTabs.Width = 420;
+        reqTabs.Width = 580;
         reqTabs.HorizontalAlignment = HorizontalAlignment.Left;
 
         UIElement reqBody = _reqTab switch
@@ -170,17 +401,21 @@ internal sealed class ApiClientPage : PageBase
             0 => KvEditor(req.Params, "Parameter query (key / value)"),
             1 => AuthEditor(req),
             2 => KvEditor(req.Headers, "Header HTTP (mis. Accept: application/json)"),
-            _ => BodyEditor(req),
+            3 => BodyEditor(req),
+            4 => TestsAndExtractorsEditor(req),
+            _ => OptionsEditor(req),
         };
-        var reqCard = Ui.Card(Ui.Rows("Auto,*", 10, reqTabs, new ScrollViewer { Content = reqBody, Height = 190, VerticalScrollBarVisibility = ScrollBarVisibility.Auto }), 12, 12);
+        var reqCard = Ui.Card(Ui.Rows("Auto,*", 10, reqTabs, new ScrollViewer { Content = reqBody, Height = 195, VerticalScrollBarVisibility = ScrollBarVisibility.Auto }), 12, 12);
 
-        // Panel Response
-        var respCard = ResponsePanel();
+        // 5. Panel Response
+        var respCard = ResponsePanel(req);
 
-        var root = Ui.Rows("Auto,Auto,Auto,*", 12, metaRow, urlRow, reqCard, respCard);
-        root.Padding = new Thickness(20, 16, 20, 16);
+        var root = Ui.Rows("Auto,Auto,Auto,Auto,*", 10, tabScroll, metaRow, urlRow, reqCard, respCard);
+        root.Padding = new Thickness(18, 12, 18, 14);
         _rightHost.Children.Add(root);
     }
+
+    // ---------------------------------------------------------------- Request Editors
 
     private UIElement KvEditor(List<ApiKv> list, string hint)
     {
@@ -243,52 +478,227 @@ internal sealed class ApiClientPage : PageBase
 
     private UIElement BodyEditor(ApiRequestItem req)
     {
-        var kinds = new[] { ("none", "None"), ("json", "JSON"), ("raw", "Raw Text"), ("form", "x-www-form-urlencoded") };
+        var kinds = new[] { ("none", "None"), ("json", "JSON"), ("raw", "Raw Text"), ("form", "x-www-form"), ("multipart", "multipart/form-data") };
         var idx = Array.FindIndex(kinds, x => x.Item1 == req.BodyKind);
         var seg = Ui.Segmented(kinds.Select(x => x.Item2).ToArray(), Math.Max(0, idx), i => { req.BodyKind = kinds[i].Item1; Persist(); RenderWorkspace(); });
         seg.HorizontalAlignment = HorizontalAlignment.Left;
 
         if (req.BodyKind == "none") return Ui.Col(8, seg, Ui.Secondary("Request tanpa body.", 12));
         if (req.BodyKind == "form") return Ui.Col(8, seg, KvEditor(req.FormFields, "Field form URL-encoded"));
+        if (req.BodyKind == "multipart") return Ui.Col(8, seg, MultipartEditor(req.MultipartFields));
 
         var tb = new TextBox
         {
             Text = req.BodyText, PlaceholderText = req.BodyKind == "json" ? "{\n  \"key\": \"value\"\n}" : "Isi body…",
-            AcceptsReturn = true, TextWrapping = TextWrapping.NoWrap, FontFamily = Theme.MonoFont, FontSize = 12, Height = 135, IsSpellCheckEnabled = false,
+            AcceptsReturn = true, TextWrapping = TextWrapping.NoWrap, FontFamily = Theme.MonoFont, FontSize = 12, Height = 138, IsSpellCheckEnabled = false,
         };
         tb.TextChanged += (_, _) => { req.BodyText = tb.Text; Persist(); };
         var fmt = req.BodyKind == "json" ? Ui.Secondary("Rapikan JSON", G.Sparkle, () => { var p = ApiClientEngine.PrettyJson(tb.Text); req.BodyText = p; tb.Text = p; Persist(); }) : null;
         return Ui.Col(8, Ui.Columns("*,Auto", 8, seg, fmt), tb);
     }
 
-    private UIElement ResponsePanel()
+    private UIElement MultipartEditor(List<ApiMultipartField> fields)
+    {
+        var col = Ui.Col(6);
+        foreach (var field in fields)
+        {
+            var f = field;
+            var en = new CheckBox { IsChecked = f.Enabled, MinWidth = 0 };
+            en.Checked += (_, _) => { f.Enabled = true; Persist(); };
+            en.Unchecked += (_, _) => { f.Enabled = false; Persist(); };
+            var k = Ui.Field("Nama field", f.Key, mono: true);
+            k.TextChanged += (_, _) => { f.Key = k.Text; Persist(); };
+            var kindPick = new ComboBox { Width = 86 };
+            kindPick.Items.Add("Teks");
+            kindPick.Items.Add("File");
+            kindPick.SelectedIndex = f.Kind == "file" ? 1 : 0;
+            kindPick.SelectionChanged += (_, _) => { f.Kind = kindPick.SelectedIndex == 1 ? "file" : "text"; Persist(); RenderWorkspace(); };
+            var v = Ui.Field(f.Kind == "file" ? "Path file lokal…" : "Nilai teks…", f.Value, mono: true);
+            v.TextChanged += (_, _) => { f.Value = v.Text; Persist(); };
+            UIElement? pickBtn = f.Kind == "file"
+                ? Ui.Secondary("Pilih File…", G.Folder, () => _ = PickMultipartFile(f))
+                : null;
+            var rm = Ui.IconBtn(G.Delete, "Hapus", () => { fields.Remove(f); Persist(); RenderWorkspace(); }, Theme.Brush("#E5484D"), size: 11);
+            col.Children.Add(Ui.Columns("Auto,160,Auto,*,Auto,Auto", 6, en, k, kindPick, v, pickBtn, rm));
+        }
+        var add = Ui.Secondary("Tambah field", G.Add, () => { fields.Add(new ApiMultipartField()); Persist(); RenderWorkspace(); });
+        col.Children.Add(Ui.Columns("Auto,*", 10, add, Ui.Secondary("Unggah file & teks sekaligus (multipart/form-data)", 11.5)));
+        return col;
+    }
+
+    private async Task PickMultipartFile(ApiMultipartField field)
+    {
+        var picker = new FileOpenPicker();
+        picker.FileTypeFilter.Add("*");
+        WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(App.Window!));
+        var file = await picker.PickSingleFileAsync();
+        if (file == null) return;
+        field.Value = file.Path;
+        Persist();
+        RenderWorkspace();
+    }
+
+    private UIElement TestsAndExtractorsEditor(ApiRequestItem req)
+    {
+        var col = Ui.Col(10);
+
+        // 1. Auto-ekstrak variabel dari JSON response (#5)
+        col.Children.Add(Ui.Caps("AUTO-EKSTRAK VARIABEL KE ENVIRONMENT AKTIF (SAAT 2xx)"));
+        foreach (var ex in req.Extractors)
+        {
+            var e = ex;
+            var en = new CheckBox { IsChecked = e.Enabled, MinWidth = 0 };
+            en.Checked += (_, _) => { e.Enabled = true; Persist(); };
+            en.Unchecked += (_, _) => { e.Enabled = false; Persist(); };
+            var jp = Ui.Field("JSON path (mis. data.token atau access_token)", e.JsonPath, mono: true);
+            jp.TextChanged += (_, _) => { e.JsonPath = jp.Text; Persist(); };
+            var vn = Ui.Field("Nama variabel (mis. token)", e.VarName, mono: true);
+            vn.TextChanged += (_, _) => { e.VarName = vn.Text; Persist(); };
+            var rm = Ui.IconBtn(G.Delete, "Hapus", () => { req.Extractors.Remove(e); Persist(); RenderWorkspace(); }, Theme.Brush("#E5484D"), size: 11);
+            col.Children.Add(Ui.Columns("Auto,*,*,Auto", 6, en, jp, vn, rm));
+        }
+        col.Children.Add(Ui.Secondary("Tambah Ekstraktor", G.Add, () => { req.Extractors.Add(new ApiExtractor { JsonPath = "access_token", VarName = "token" }); Persist(); RenderWorkspace(); }));
+
+        col.Children.Add(Ui.Divider());
+
+        // 2. Assertions / Test ringan (#11)
+        col.Children.Add(Ui.Caps("ASSERTIONS / TEST OTOMATIS"));
+        var aKinds = new[] { ("status", "Status =="), ("contains", "Body memuat"), ("json_exists", "JSON path ada"), ("json_eq", "JSON path ==") };
+        foreach (var asrt in req.Assertions)
+        {
+            var a = asrt;
+            var en = new CheckBox { IsChecked = a.Enabled, MinWidth = 0 };
+            en.Checked += (_, _) => { a.Enabled = true; Persist(); };
+            en.Unchecked += (_, _) => { a.Enabled = false; Persist(); };
+            var kPick = new ComboBox { Width = 135 };
+            foreach (var (_, lbl) in aKinds) kPick.Items.Add(lbl);
+            kPick.SelectedIndex = Math.Max(0, Array.FindIndex(aKinds, x => x.Item1 == a.Kind));
+            kPick.SelectionChanged += (_, _) => { a.Kind = aKinds[Math.Max(0, kPick.SelectedIndex)].Item1; Persist(); RenderWorkspace(); };
+            var tgt = a.Kind is "json_exists" or "json_eq" ? Ui.Field("JSON path (mis. data.ok)", a.Target, mono: true) : null;
+            if (tgt != null) tgt.TextChanged += (_, _) => { a.Target = tgt.Text; Persist(); };
+            var exp = a.Kind != "json_exists" ? Ui.Field("Nilai harapan", a.Expected, mono: true) : null;
+            if (exp != null) exp.TextChanged += (_, _) => { a.Expected = exp.Text; Persist(); };
+            var rm = Ui.IconBtn(G.Delete, "Hapus", () => { req.Assertions.Remove(a); Persist(); RenderWorkspace(); }, Theme.Brush("#E5484D"), size: 11);
+            col.Children.Add(Ui.Columns("Auto,Auto,*,*,Auto", 6, en, kPick, tgt, exp, rm));
+        }
+        col.Children.Add(Ui.Secondary("Tambah Assertion", G.Add, () => { req.Assertions.Add(new ApiAssertion { Kind = "status", Expected = "200" }); Persist(); RenderWorkspace(); }));
+        return col;
+    }
+
+    private UIElement OptionsEditor(ApiRequestItem req)
+    {
+        var col = Ui.Col(10);
+
+        // Timeout & SSL (#6)
+        var sslCb = new CheckBox { Content = "Abaikan verifikasi sertifikat SSL/TLS (khusus server internal / self-signed)", IsChecked = req.AllowInsecureSsl };
+        sslCb.Checked += (_, _) => { req.AllowInsecureSsl = true; Persist(); };
+        sslCb.Unchecked += (_, _) => { req.AllowInsecureSsl = false; Persist(); };
+
+        var toBox = Ui.Number(req.TimeoutSecs <= 0 ? 60 : req.TimeoutSecs, 5, 300, 90);
+        toBox.ValueChanged += (_, _) => { if (!double.IsNaN(toBox.Value)) { req.TimeoutSecs = (int)Math.Clamp(toBox.Value, 5, 300); Persist(); } };
+        var toRow = Ui.Row(10, Ui.Text("Batas waktu (detik):", 12.5), toBox, Ui.Secondary("(5 – 300 detik, bawaan 60)", 11.5));
+
+        // Proxy / Tunnel SSH GoShell (#7)
+        var proxyBox = Ui.Field("Contoh: socks5://127.0.0.1:1080 atau http://127.0.0.1:8080 (kosong = langsung)", req.ProxyUrl, mono: true);
+        proxyBox.TextChanged += (_, _) => { req.ProxyUrl = proxyBox.Text; Persist(); };
+
+        var dynForwards = M.Forwards.Where(f => f.Kind == ForwardKind.Dynamic).ToList();
+        UIElement? tunnelPick = null;
+        if (dynForwards.Count > 0)
+        {
+            var cb = new ComboBox { PlaceholderText = "Pakai Tunnel SOCKS GoShell…", Width = 240 };
+            foreach (var f in dynForwards)
+            {
+                var active = M.Tunnels.IsRunning(f.Id) ? "● Aktif" : "○ Mati";
+                cb.Items.Add($"{f.Label} ({f.BindAddress}:{f.BindPort} · {active})");
+            }
+            cb.SelectionChanged += (_, _) =>
+            {
+                if (cb.SelectedIndex < 0 || cb.SelectedIndex >= dynForwards.Count) return;
+                var f = dynForwards[cb.SelectedIndex];
+                var url = $"socks5://{f.BindAddress}:{f.BindPort}";
+                req.ProxyUrl = url;
+                proxyBox.Text = url;
+                Persist();
+                if (!M.Tunnels.IsRunning(f.Id))
+                    M.Flash($"Proxy diisi {url} — aktifkan tunnel \"{f.Label}\" di menu Port Forwarding sebelum mengirim.");
+            };
+            tunnelPick = cb;
+        }
+
+        col.Children.Add(sslCb);
+        col.Children.Add(toRow);
+        col.Children.Add(Ui.Caps("PROXY / TUNNEL SSH GOSHELL"));
+        col.Children.Add(Ui.Columns("*,Auto", 8, proxyBox, tunnelPick));
+        return col;
+    }
+
+    // ---------------------------------------------------------------- Response Panel (#9 Cookies, #10 Preview & Save, #11 Tests)
+
+    private UIElement ResponsePanel(ApiRequestItem req)
     {
         if (_sending)
             return Ui.Card(Ui.Col(10, new ProgressRing { IsActive = true, Width = 28, Height = 28 }, Ui.Secondary("Mengirim request…")).With(x => { x.HorizontalAlignment = HorizontalAlignment.Center; x.VerticalAlignment = VerticalAlignment.Center; }), 16, 12);
 
-        if (_response is not { } resp)
+        if (!_responses.TryGetValue(req.Id, out var resp))
             return Ui.Card(Ui.Secondary("Klik Kirim (atau tekan Enter di kolom URL) untuk melihat respons server.", 13).With(x => { x.HorizontalAlignment = HorizontalAlignment.Center; x.VerticalAlignment = VerticalAlignment.Center; }), 16, 12);
 
         if (resp.Error != null)
             return Ui.Card(Ui.Col(8, Ui.Row(8, Ui.Icon(G.Warning, 16, Theme.Brush(Theme.Orange)), Ui.Text(resp.Reason, 14, FontWeights.Bold)), Ui.Secondary(resp.Error, 12.5, true)), 16, 12);
 
         var stColor = resp.StatusCode is >= 200 and < 300 ? Theme.Green : resp.StatusCode is >= 300 and < 400 ? "#3B82F6" : "#EF4444";
-        var badges = Ui.Row(8,
+        var badges = Ui.Row(6,
             Ui.Badge($"{resp.StatusCode} {resp.Reason}", stColor),
             Ui.Pill($"{resp.ElapsedMs} ms"),
             Ui.Pill(Ui.Bytes((ulong)Math.Max(0, resp.SizeBytes))));
-        var tabs = Ui.Segmented(["Pretty", "Raw", $"Headers ({resp.Headers.Count})"], _respTab, i => { _respTab = i; RenderWorkspace(); });
-        tabs.Width = 280;
-        var copyResp = Ui.Secondary("Salin Body", G.Copy, () => { Ui.CopyText(resp.Body); M.Flash("Respons disalin"); });
-        var top = Ui.Columns("Auto,*,Auto,Auto", 8, tabs, new Border(), badges, copyResp);
+
+        var passCnt = resp.TestResults.Count(t => t.Passed);
+        var testLabel = resp.TestResults.Count > 0 ? $"Tests ({passCnt}/{resp.TestResults.Count})" : "Tests";
+        var tabs = Ui.Segmented(["Pretty", "Raw", "Preview", $"Headers ({resp.Headers.Count})", $"Cookies ({resp.Cookies.Count})", testLabel], _respTab, i => { _respTab = i; RenderWorkspace(); });
+        tabs.Width = 500;
+
+        var saveFileBtn = Ui.IconBtn(G.Download, "Simpan respons ke file…", () => _ = SaveResponseFile(resp));
+        var copyResp = Ui.Secondary("Salin", G.Copy, () => { Ui.CopyText(resp.Body); M.Flash("Respons disalin"); });
+        var top = Ui.Columns("Auto,*,Auto,Auto,Auto", 6, tabs, new Border(), badges, saveFileBtn, copyResp);
 
         UIElement bodyView;
         if (_respTab == 2)
+        {
+            bodyView = BuildPreview(resp);
+        }
+        else if (_respTab == 3)
         {
             var hc = Ui.Col(4);
             foreach (var (k, v) in resp.Headers)
                 hc.Children.Add(Ui.Columns("220,*", 10, Ui.Text(k, 12, FontWeights.SemiBold, mono: true), Ui.Text(v, 12, fg: Theme.Text2, mono: true, wrap: true).With(t => t.IsTextSelectionEnabled = true)));
             bodyView = new ScrollViewer { Content = hc, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        }
+        else if (_respTab == 4)
+        {
+            var cc = Ui.Col(6);
+            cc.Children.Add(Ui.Columns("*,Auto", 8,
+                Ui.Secondary("Cookie Jar aktif otomatis selama sesi GoShell (termasuk Set-Cookie dari server).", 11.5),
+                Ui.Secondary("Hapus Semua Cookies", G.Delete, () => { ApiClientEngine.ClearCookies(); M.Flash("Cookie Jar dikosongkan"); })));
+            if (resp.Cookies.Count == 0)
+                cc.Children.Add(Ui.Secondary("Tidak ada cookie untuk domain ini.", 12));
+            foreach (var (k, v) in resp.Cookies)
+                cc.Children.Add(Ui.Columns("200,*", 10, Ui.Text(k, 12, FontWeights.SemiBold, mono: true), Ui.Text(v, 12, fg: Theme.Text2, mono: true, wrap: true).With(t => t.IsTextSelectionEnabled = true)));
+            bodyView = new ScrollViewer { Content = cc, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        }
+        else if (_respTab == 5)
+        {
+            var tc = Ui.Col(6);
+            if (resp.ExtractedVars.Count > 0)
+            {
+                tc.Children.Add(Ui.Caps("VARIABEL DIEKSTRAK KE ENVIRONMENT"));
+                foreach (var (vn, vv) in resp.ExtractedVars)
+                    tc.Children.Add(Ui.Row(8, Ui.Badge($"{{{{{vn}}}}}", Theme.Accent), Ui.Text(vv.Length > 80 ? vv[..80] + "…" : vv, 12, mono: true, fg: Theme.Text2)));
+            }
+            if (resp.TestResults.Count == 0)
+                tc.Children.Add(Ui.Secondary("Belum ada assertion pada request ini. Tambahkan di tab Tests di atas.", 12));
+            foreach (var tr in resp.TestResults)
+                tc.Children.Add(Ui.Row(8, Ui.Badge(tr.Passed ? "PASS" : "FAIL", tr.Passed ? Theme.Green : "#EF4444"), Ui.Text(tr.Label, 12.5, FontWeights.SemiBold), Ui.Secondary(tr.Detail, 12)));
+            bodyView = new ScrollViewer { Content = tc, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         }
         else
         {
@@ -305,14 +715,127 @@ internal sealed class ApiClientPage : PageBase
         return Ui.Card(Ui.Rows("Auto,*", 10, top, bodyView), 12, 12);
     }
 
+    private static UIElement BuildPreview(ApiResponseResult resp)
+    {
+        if (ApiClientEngine.IsImage(resp.ContentType) && resp.RawBytes.Length > 0)
+        {
+            var img = new Image { Stretch = Stretch.Uniform, MaxHeight = 420 };
+            _ = LoadImageAsync(img, resp.RawBytes);
+            return new ScrollViewer { Content = img, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        }
+        if (ApiClientEngine.IsHtml(resp.ContentType))
+        {
+            var wv = new WebView2 { MinHeight = 220 };
+            wv.Loaded += async (_, _) =>
+            {
+                try { await wv.EnsureCoreWebView2Async(); wv.NavigateToString(resp.Body); } catch { }
+            };
+            return wv;
+        }
+        return Ui.Secondary($"Preview visual tersedia untuk respons gambar (image/*) dan HTML (text/html).\nContent-Type saat ini: {(string.IsNullOrEmpty(resp.ContentType) ? "(kosong)" : resp.ContentType)}\nGunakan tombol Simpan untuk mengunduh file biner (PDF, ZIP, dll.).", 12.5, true)
+            .With(x => { x.HorizontalAlignment = HorizontalAlignment.Center; x.VerticalAlignment = VerticalAlignment.Center; });
+    }
+
+    private static async Task LoadImageAsync(Image img, byte[] bytes)
+    {
+        try
+        {
+            var bmp = new BitmapImage();
+            using var ras = new InMemoryRandomAccessStream();
+            await ras.WriteAsync(bytes.AsBuffer());
+            ras.Seek(0);
+            await bmp.SetSourceAsync(ras);
+            img.Source = bmp;
+        }
+        catch { }
+    }
+
+    // ---------------------------------------------------------------- Actions (Send, Runner, Import/Export, Team Share)
+
     private async Task Send(ApiRequestItem req)
     {
         _sendCts?.Cancel();
         _sendCts = new CancellationTokenSource();
         _sending = true;
         RenderWorkspace();
-        try { _response = await ApiClientEngine.SendAsync(req, ActiveEnv, _sendCts.Token); }
-        finally { _sending = false; RenderWorkspace(); }
+        try
+        {
+            var resp = await ApiClientEngine.SendAsync(req, ActiveEnv, _sendCts.Token);
+            _responses[req.Id] = resp;
+            _store.History.Insert(0, new ApiHistoryEntry
+            {
+                TimestampMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                Method = req.Method,
+                Url = ApiClientEngine.BuildUrl(req, ActiveEnv),
+                StatusCode = resp.StatusCode,
+                ElapsedMs = resp.ElapsedMs,
+                Snapshot = ApiClientEngine.CloneRequest(req),
+            });
+            ApiClientEngine.Save(M, _store);
+            if (resp.ExtractedVars.Count > 0)
+                M.Flash($"Variabel diperbarui otomatis: {string.Join(", ", resp.ExtractedVars.Select(x => "{{" + x.VarName + "}}"))}");
+        }
+        finally
+        {
+            _sending = false;
+            Render();
+        }
+    }
+
+    private async Task RunCollectionDialog(string colName, List<ApiRequestItem> reqs)
+    {
+        var list = Ui.Col(6);
+        var statusTxt = Ui.Secondary($"Menjalankan {reqs.Count} request berurutan…", 12.5);
+        var content = Ui.Col(10, statusTxt, new ScrollViewer { Content = list, MaxHeight = 360 });
+        content.Width = 560;
+        var cts = new CancellationTokenSource();
+        var dlg = Ui.Dialog($"Collection Runner — {colName}", content, null, "Tutup");
+        dlg.Closed += (_, _) => cts.Cancel();
+
+        _ = Task.Run(async () =>
+        {
+            int okAll = 0, failAll = 0;
+            foreach (var r in reqs)
+            {
+                if (cts.IsCancellationRequested) break;
+                var resp = await ApiClientEngine.SendAsync(r, ActiveEnv, cts.Token);
+                _responses[r.Id] = resp;
+                var testsOk = resp.Error == null && (resp.TestResults.Count == 0 ? resp.StatusCode is >= 200 and < 400 : resp.TestResults.All(t => t.Passed));
+                if (testsOk) okAll++; else failAll++;
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    var badgeColor = testsOk ? Theme.Green : "#EF4444";
+                    var st = resp.Error != null ? "ERR" : $"{resp.StatusCode}";
+                    var detail = resp.TestResults.Count > 0 ? $"Tests {resp.TestResults.Count(t => t.Passed)}/{resp.TestResults.Count}" : $"{resp.ElapsedMs} ms";
+                    list.Children.Add(Ui.Columns("Auto,Auto,*,Auto", 8,
+                        Ui.Badge(st, badgeColor),
+                        Ui.Text(r.Method, 11, FontWeights.Bold, Theme.Brush(MethodColor(r.Method)), mono: true),
+                        Ui.Text(r.Name, 12.5),
+                        Ui.Secondary(detail, 11.5)));
+                    statusTxt.Text = $"Selesai {okAll + failAll}/{reqs.Count} · Lulus: {okAll} · Gagal: {failAll}";
+                });
+            }
+            DispatcherQueue.TryEnqueue(() => ApiClientEngine.Save(M, _store));
+        });
+
+        await dlg.ShowAsync();
+        RenderWorkspace();
+    }
+
+    private async Task SaveResponseFile(ApiResponseResult resp)
+    {
+        var picker = new FileSavePicker { SuggestedFileName = "response" };
+        var ext = resp.ContentType.Contains("json") ? ".json"
+            : resp.ContentType.Contains("pdf") ? ".pdf"
+            : resp.ContentType.Contains("png") ? ".png"
+            : resp.ContentType.Contains("jpeg") ? ".jpg"
+            : resp.ContentType.Contains("html") ? ".html" : ".bin";
+        picker.FileTypeChoices.Add("File Respons", [ext]);
+        WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(App.Window!));
+        var file = await picker.PickSaveFileAsync();
+        if (file == null) return;
+        await File.WriteAllBytesAsync(file.Path, resp.RawBytes);
+        M.Flash($"Respons disimpan ke {file.Name}");
     }
 
     private async Task ImportCurlDialog()
@@ -322,11 +845,65 @@ internal sealed class ApiClientPage : PageBase
         if (await d.ShowAsync() != ContentDialogResult.Primary || string.IsNullOrWhiteSpace(box.Text)) return;
         var item = ApiClientEngine.FromCurl(box.Text);
         _store.Requests.Insert(0, item);
-        _active = item;
-        _response = null;
-        Persist();
+        OpenInTab(item, readOnlyTeam: false);
+        ApiClientEngine.Save(M, _store);
         Render();
         M.Flash("Request berhasil diimpor dari cURL");
+    }
+
+    private async Task ImportCollectionFile()
+    {
+        var picker = new FileOpenPicker();
+        picker.FileTypeFilter.Add(".json");
+        WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(App.Window!));
+        var file = await picker.PickSingleFileAsync();
+        if (file == null) return;
+        try
+        {
+            var raw = await File.ReadAllTextAsync(file.Path);
+            var (reqs, kind) = ApiClientEngine.ImportCollectionJson(raw);
+            if (reqs.Count == 0) { M.Flash("Tidak ada request ditemukan di berkas JSON tersebut"); return; }
+            _store.Requests.InsertRange(0, reqs);
+            OpenInTab(reqs[0], readOnlyTeam: false);
+            ApiClientEngine.Save(M, _store);
+            Render();
+            M.Flash($"Berhasil mengimpor {reqs.Count} request ({kind})");
+        }
+        catch (Exception e)
+        {
+            M.Flash("Gagal impor: " + e.Message);
+        }
+    }
+
+    private async Task ExportCollectionFile(string colName, List<ApiRequestItem> reqs)
+    {
+        var picker = new FileSavePicker { SuggestedFileName = colName.Replace('/', '-').Replace(' ', '_') + ".postman_collection" };
+        picker.FileTypeChoices.Add("Postman Collection v2.1", [".json"]);
+        WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(App.Window!));
+        var file = await picker.PickSaveFileAsync();
+        if (file == null) return;
+        var json = ApiClientEngine.ExportPostmanV21(colName, reqs);
+        await File.WriteAllTextAsync(file.Path, json);
+        M.Flash($"Koleksi \"{colName}\" diekspor (Postman v2.1)");
+    }
+
+    private async Task ShareCollectionToTeamDialog(string colName, List<ApiRequestItem> reqs, List<TeamSummary> masterTeams)
+    {
+        var pick = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch };
+        foreach (var t in masterTeams) pick.Items.Add(t.Name);
+        pick.SelectedIndex = 0;
+        var stripCb = new CheckBox { Content = "Hapus rahasia (Bearer token, password Basic Auth, header Authorization/API-Key)", IsChecked = true };
+        var content = Ui.Col(10,
+            Ui.Secondary($"Bagikan koleksi \"{colName}\" ({reqs.Count} request) ke anggota team secara terenkripsi:", 12.5, true),
+            pick, stripCb);
+        content.Width = 460;
+        var d = Ui.Dialog("Bagikan Koleksi API ke Team", content, "Bagikan");
+        if (await d.ShowAsync() != ContentDialogResult.Primary || pick.SelectedIndex < 0) return;
+        var team = masterTeams[pick.SelectedIndex];
+        var json = ApiClientEngine.ExportPostmanV21(colName, reqs, stripSecrets: stripCb.IsChecked == true);
+        M.TeamSetApiShared(team.Id, json);
+        M.Flash($"Koleksi \"{colName}\" dibagikan ke team {team.Name} (akan tersinkron ke anggota)");
+        RenderSidebar();
     }
 
     private async Task EnvDialog()
@@ -353,7 +930,7 @@ internal sealed class ApiClientPage : PageBase
         {
             env.Name = string.IsNullOrWhiteSpace(nameBox.Text) ? "Default" : nameBox.Text.Trim();
             _store.ActiveEnvId = env.Id;
-            Persist();
+            ApiClientEngine.Save(M, _store);
             Render();
             M.Flash("Environment disimpan terenkripsi di vault");
         }

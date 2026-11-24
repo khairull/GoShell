@@ -1,6 +1,16 @@
-# Status Implementasi — GoShell v0.3.0
+# Status Implementasi — GoShell v0.3.1
 
 Diperbarui: 2026-11-24. Legenda: ✅ selesai & teruji · 🟡 terkompilasi, **belum diuji end-to-end** · ⬜ belum dikerjakan
+
+### Pembaruan v0.3.1 (Perbaikan HTTP 429 Nextcloud & API Client Lengkap ala Postman)
+| Item | Status | Catatan |
+|---|---|---|
+| Perbaikan Nextcloud WebDAV HTTP 429 (`TooManyRequests`) | ✅ diuji | Hash-diff skip untuk `data.goshell`/`member.goshell` (hemat `PUT` & 3× `MKCOL`), lazy fetch `keys/<hash>.json` hanya saat rotasi epoch, skip `/shares/pending` saat tidak ada anggota pending, tangani HTTP 429 + `Retry-After` (`CoreError::RateLimited`), hentikan retry saat 401/429 di `TeamSyncAll`, interval auto-sync 5 menit + jitter 0–30 detik, debounce simpan API Client 15 detik |
+| API Client: Impor/Ekspor Postman v2.1 & OpenAPI 3.0 (`.json`), Multi-Tab, Cari & Duplikat, Riwayat (50 entri) | 🟡 terkompilasi | Di `ApiClientModel.cs` & `ApiClientPage.cs` |
+| API Client: Body `multipart/form-data` (Upload File), Auto-ekstrak Variabel JSON Path → `{{var}}`, Opsi SSL/Timeout & Proxy/Tunnel SOCKS5 GoShell | 🟡 terkompilasi | SSL terverifikasi secara default (`AllowInsecureSsl = false`) |
+| API Client: Cookie Jar otomatis + Tab Cookies, Preview HTML/Gambar & Simpan File Biner, Assertions + Collection Runner, Generator Kode 6 bahasa (cURL/Python/JS/Go/C#/PHP), Bagikan Koleksi API ke Team | 🟡 terkompilasi | Terenkripsi E2E di bundle team (`team_set_api_shared` / `team_api_bundles`) dengan opsi hapus rahasia |
+
+---
 
 ### Pembaruan v0.3.0
 | Item | Status | Catatan |

@@ -161,6 +161,7 @@ internal static class Errors
         CoreException.KeyMismatch => "Salinan vault di cloud memakai master password lain",
         CoreException.VaultTooNew v => $"Vault ini dibuat oleh GoShell versi yang lebih baru (skema {v.found}, didukung {v.supported}). Perbarui GoShell.",
         CoreException.CloudAuth ca => $"Sesi login {ca.provider} berakhir — hubungkan ulang di Akun",
+        CoreException.RateLimited rl => $"{rl.provider} membatasi permintaan sementara (HTTP 429) — coba lagi dalam {Math.Ceiling(rl.retryAfterSecs / 60.0)} menit",
         CoreException.Cloud cl => $"Cloud: {cl.msg}",
         CoreException.SyncConflict => "Salinan vault di cloud baru saja berubah dari perangkat lain — sync akan diulang",
         CoreException.HostKeyConflict hc => $"Ada lebih dari satu kunci tepercaya untuk {hc.host}:{hc.port} ({hc.fingerprints}). Selesaikan di halaman Known Hosts.",
