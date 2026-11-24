@@ -417,10 +417,13 @@ internal sealed class AppModel
 
     public void Lock()
     {
+        Sftp.StopAllWatches();
+        SftpModel.CleanupStaleEditTemp();
         _ = Sftp.Disconnect();
         foreach (var s in Sessions) s.Terminate();
         Tunnels.StopAll();
         _syncCts?.Cancel();
+        _apiSyncCts?.Cancel();
         _autoSyncTimer?.Stop();
         _autoSyncTimer = null;
         Sessions.Clear();
@@ -440,6 +443,7 @@ internal sealed class AppModel
     private void Open(Vault v)
     {
         _vault = v;
+        SftpModel.CleanupStaleEditTemp();
         EnableAudit(v);
         try { _recordingKey = v.RecordingKey(); } catch { _recordingKey = null; }
         InitKnownHosts(v);

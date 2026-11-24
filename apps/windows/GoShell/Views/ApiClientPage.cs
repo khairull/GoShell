@@ -489,9 +489,10 @@ internal sealed class ApiClientPage : PageBase
 
         var tb = new TextBox
         {
-            Text = req.BodyText, PlaceholderText = req.BodyKind == "json" ? "{\n  \"key\": \"value\"\n}" : "Isi body…",
             AcceptsReturn = true, TextWrapping = TextWrapping.NoWrap, FontFamily = Theme.MonoFont, FontSize = 12, Height = 138, IsSpellCheckEnabled = false,
+            PlaceholderText = req.BodyKind == "json" ? "{\n  \"key\": \"value\"\n}" : "Isi body…",
         };
+        tb.Text = req.BodyText;
         tb.TextChanged += (_, _) => { req.BodyText = tb.Text; Persist(); };
         var fmt = req.BodyKind == "json" ? Ui.Secondary("Rapikan JSON", G.Sparkle, () => { var p = ApiClientEngine.PrettyJson(tb.Text); req.BodyText = p; tb.Text = p; Persist(); }) : null;
         return Ui.Col(8, Ui.Columns("*,Auto", 8, seg, fmt), tb);
@@ -703,11 +704,13 @@ internal sealed class ApiClientPage : PageBase
         else
         {
             var txt = _respTab == 0 ? ApiClientEngine.PrettyJson(resp.Body) : resp.Body;
-            bodyView = new TextBox
+            var tb = new TextBox
             {
-                Text = txt, IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.NoWrap,
+                IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.NoWrap,
                 FontFamily = Theme.MonoFont, FontSize = 12,
             };
+            tb.Text = txt.Replace("\r\n", "\n").Replace("\r", "\n").Replace("\n", "\r\n");
+            bodyView = tb;
             ScrollViewer.SetVerticalScrollBarVisibility(bodyView, ScrollBarVisibility.Auto);
             ScrollViewer.SetHorizontalScrollBarVisibility(bodyView, ScrollBarVisibility.Auto);
         }
@@ -728,7 +731,25 @@ internal sealed class ApiClientPage : PageBase
             var wv = new WebView2 { MinHeight = 220 };
             wv.Loaded += async (_, _) =>
             {
-                try { await wv.EnsureCoreWebView2Async(); wv.NavigateToString(resp.Body); } catch { }
+                try
+                {
+                    await wv.EnsureCoreWebView2Async();
+                    var s = wv.CoreWebView2.Settings;
+                    s.IsScriptEnabled = false;
+                    s.AreDefaultScriptDialogsEnabled = false;
+                    s.AreDevToolsEnabled = false;
+                    s.AreDefaultContextMenusEnabled = false;
+                    s.IsPasswordAutosaveEnabled = false;
+                    s.IsGeneralAutofillEnabled = false;
+                    wv.CoreWebView2.NewWindowRequested += (_, a) => a.Handled = true;
+                    wv.CoreWebView2.NavigationStarting += (_, a) =>
+                    {
+                        if (a.Uri != null && !a.Uri.StartsWith("data:", StringComparison.OrdinalIgnoreCase) && a.Uri != "about:blank")
+                            a.Cancel = true;
+                    };
+                    wv.NavigateToString(resp.Body);
+                }
+                catch { }
             };
             return wv;
         }
@@ -769,7 +790,7 @@ internal sealed class ApiClientPage : PageBase
                 Url = ApiClientEngine.BuildUrl(req, ActiveEnv),
                 StatusCode = resp.StatusCode,
                 ElapsedMs = resp.ElapsedMs,
-                Snapshot = ApiClientEngine.CloneRequest(req),
+                Snapshot = ApiClientEngine.CreateHistorySnapshot(req),
             });
             ApiClientEngine.Save(M, _store);
             if (resp.ExtractedVars.Count > 0)

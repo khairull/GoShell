@@ -1253,6 +1253,14 @@ fn apply_master_bundle(d: &mut VaultData, team_id: &str, bundle: TeamBundle) -> 
     // 4. Port Forwards
     let incoming_fwd_ids: HashSet<String> = bundle.forwards.iter().map(|f| f.id.clone()).collect();
     for mut f in bundle.forwards {
+        if !f.deleted {
+            if !f.bind_address.trim().is_empty() {
+                validate::check_hostname("bind_address", &f.bind_address)?;
+            }
+            if f.kind != crate::model::ForwardKind::Dynamic && !f.dest_host.trim().is_empty() {
+                validate::check_hostname("dest_host", &f.dest_host)?;
+            }
+        }
         f.team_id = Some(team_id.to_string());
         f.proposed_team_id = None;
         if let Some(local) = d.forwards.iter_mut().find(|x| x.id == f.id) {
@@ -1273,6 +1281,9 @@ fn apply_master_bundle(d: &mut VaultData, team_id: &str, bundle: TeamBundle) -> 
     // 5. Databases
     let incoming_db_ids: HashSet<String> = bundle.databases.iter().map(|c| c.id.clone()).collect();
     for mut c in bundle.databases {
+        if !c.deleted && c.engine != crate::model::DbEngine::Sqlite && !c.host.trim().is_empty() {
+            validate::check_hostname("host database", &c.host)?;
+        }
         c.team_id = Some(team_id.to_string());
         c.proposed_team_id = None;
         if let Some(local) = d.databases.iter_mut().find(|x| x.id == c.id) {
@@ -1699,6 +1710,12 @@ impl Vault {
                     }
                     TeamRecordKind::PortForward => {
                         let mut f = snap.bundle.forwards.iter().find(|x| x.id == record_id).ok_or(CoreError::NotFound)?.clone();
+                        if !f.bind_address.trim().is_empty() {
+                            validate::check_hostname("bind_address", &f.bind_address)?;
+                        }
+                        if f.kind != crate::model::ForwardKind::Dynamic && !f.dest_host.trim().is_empty() {
+                            validate::check_hostname("dest_host", &f.dest_host)?;
+                        }
                         item_label = f.label.clone();
                         rec_updated = f.updated_at;
                         f.team_id = Some(team_id.clone());
@@ -1709,6 +1726,9 @@ impl Vault {
                     }
                     TeamRecordKind::Database => {
                         let mut c = snap.bundle.databases.iter().find(|x| x.id == record_id).ok_or(CoreError::NotFound)?.clone();
+                        if c.engine != crate::model::DbEngine::Sqlite && !c.host.trim().is_empty() {
+                            validate::check_hostname("host database", &c.host)?;
+                        }
                         item_label = c.label.clone();
                         rec_updated = c.updated_at;
                         c.team_id = Some(team_id.clone());

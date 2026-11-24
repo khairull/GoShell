@@ -302,18 +302,23 @@ internal sealed class SftpPage : PageBase
         {
             var origText = await System.IO.File.ReadAllTextAsync(localFile);
             var usesCrlf = origText.Contains("\r\n");
+            // Normalisasi ke CRLF untuk tampilan TextBox WinUI 3, dan pastikan AcceptsReturn=true diset SEBELUM Text
+            // (jika Text diset saat AcceptsReturn masih false, WinUI 3 memotong semua baris setelah baris pertama!).
+            var displayText = origText.Replace("\r\n", "\n").Replace("\r", "\n").Replace("\n", "\r\n");
+            var lineCount = displayText.Length == 0 ? 1 : displayText.Split("\r\n").Length;
             var remoteDir = item.Path.TrimEnd('/').LastIndexOf('/') is var idx && idx > 0 ? item.Path[..idx] : "/";
-            var status = Ui.Secondary($"{item.Path}  ·  {origText.Length:N0} karakter", 11.5);
+            var status = Ui.Secondary($"{item.Path}  ·  {lineCount:N0} baris  ·  {origText.Length:N0} karakter", 11.5);
             var findBox = Ui.Field("Cari teks…", width: 220);
             var editor = new TextBox
             {
-                Text = origText,
                 AcceptsReturn = true,
                 TextWrapping = TextWrapping.NoWrap,
                 FontFamily = Theme.MonoFont,
                 FontSize = 12.5,
                 Height = 460,
+                IsSpellCheckEnabled = false,
             };
+            editor.Text = displayText;
             ScrollViewer.SetVerticalScrollBarVisibility(editor, ScrollBarVisibility.Auto);
             ScrollViewer.SetHorizontalScrollBarVisibility(editor, ScrollBarVisibility.Auto);
 
@@ -334,11 +339,12 @@ internal sealed class SftpPage : PageBase
             {
                 try
                 {
-                    var text = editor.Text;
-                    if (!usesCrlf) text = text.Replace("\r\n", "\n").Replace("\r", "\n");
-                    await System.IO.File.WriteAllTextAsync(localFile, text);
+                    var text = editor.Text.Replace("\r\n", "\n").Replace("\r", "\n");
+                    var lines = text.Length == 0 ? 1 : text.Split('\n').Length;
+                    if (usesCrlf) text = text.Replace("\n", "\r\n");
+                    await System.IO.File.WriteAllTextAsync(localFile, text, new System.Text.UTF8Encoding(false));
                     await S.UploadEditedFileAsync(localFile, remoteDir);
-                    status.Text = $"Tersimpan ke server ({DateTime.Now:HH:mm:ss}) · {text.Length:N0} karakter";
+                    status.Text = $"Tersimpan ke server ({DateTime.Now:HH:mm:ss}) · {lines:N0} baris · {text.Length:N0} karakter";
                     M.Flash($"“{item.Name}” disimpan ke server");
                     return true;
                 }

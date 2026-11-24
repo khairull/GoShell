@@ -548,9 +548,10 @@ internal sealed class DatabasePage : PageBase
     {
         var box = new TextBox
         {
-            Text = ws.Query, PlaceholderText = ws.Conn.Engine.Placeholder(), AcceptsReturn = true, TextWrapping = TextWrapping.Wrap,
+            AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, PlaceholderText = ws.Conn.Engine.Placeholder(),
             FontFamily = Theme.MonoFont, FontSize = 13, Height = 130, IsSpellCheckEnabled = false
         };
+        box.Text = ws.Query;
         box.TextChanged += (_, _) => ws.Query = box.Text;
         var run = new Microsoft.UI.Xaml.Input.KeyboardAccelerator { Key = Windows.System.VirtualKey.Enter, Modifiers = Windows.System.VirtualKeyModifiers.Control };
         run.Invoked += (s, e) => { e.Handled = true; _ = ws.Run(); };
@@ -698,7 +699,8 @@ internal sealed class DatabasePage : PageBase
         try
         {
             var ddl = await ws.TableDdlAsync(t);
-            var box = new TextBox { Text = ddl, IsReadOnly = true, AcceptsReturn = true, FontFamily = Theme.MonoFont, FontSize = 12, Height = 320, Width = 580 };
+            var box = new TextBox { IsReadOnly = true, AcceptsReturn = true, FontFamily = Theme.MonoFont, FontSize = 12, Height = 320, Width = 580 };
+            box.Text = ddl.Replace("\r\n", "\n").Replace("\r", "\n").Replace("\n", "\r\n");
             var d = Ui.Dialog($"DDL — {t.Name}", box, "Salin DDL", "Tutup");
             if (await d.ShowAsync() == ContentDialogResult.Primary) { Ui.CopyText(ddl); M.Flash("DDL disalin"); }
         }

@@ -371,17 +371,42 @@ internal sealed class SftpModel
 
         try
         {
-            if (openWithDialog)
+            var ext = System.IO.Path.GetExtension(localFile).ToLowerInvariant();
+            var isExecutable = DangerousExtensions.Contains(ext);
+            if (openWithDialog || isExecutable)
+            {
                 System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("rundll32.exe", $"shell32.dll,OpenAs_RunDLL \"{localFile}\"") { UseShellExecute = true });
+                _model.Flash(isExecutable && !openWithDialog
+                    ? $"File “{item.Name}” berpotensi dapat dieksekusi ({ext}) — dialihkan ke dialog 'Buka dengan…' demi keamanan"
+                    : $"Membuka “{item.Name}” — perubahan akan otomatis diunggah saat disimpan");
+            }
             else
+            {
                 System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(localFile) { UseShellExecute = true });
-            _model.Flash($"Membuka “{item.Name}” — perubahan akan otomatis diunggah saat disimpan");
+                _model.Flash($"Membuka “{item.Name}” — perubahan akan otomatis diunggah saat disimpan");
+            }
         }
         catch (Exception ex)
         {
             StopWatch(localFile);
             throw new Exception($"Gagal membuka aplikasi eksternal: {ex.Message}");
         }
+    }
+
+    private static readonly HashSet<string> DangerousExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".exe", ".msi", ".msp", ".bat", ".cmd", ".ps1", ".psm1", ".vbs", ".vbe", ".js", ".jse",
+        ".wsf", ".wsh", ".scr", ".com", ".pif", ".hta", ".cpl", ".msc", ".jar", ".reg", ".lnk", ".url",
+    };
+
+    public static void CleanupStaleEditTemp()
+    {
+        try
+        {
+            var root = System.IO.Path.Combine(Config.LocalDir, "sftp-edit");
+            if (Directory.Exists(root)) Directory.Delete(root, true);
+        }
+        catch { }
     }
 
     public void StopWatch(string localPath)

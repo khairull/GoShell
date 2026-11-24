@@ -157,6 +157,15 @@ internal static class ApiClientEngine
         return copy;
     }
 
+    /// <summary>Snapshot ringkas untuk riwayat (memangkas body > 8 KB agar ukuran vault tidak membengkak).</summary>
+    public static ApiRequestItem CreateHistorySnapshot(ApiRequestItem src)
+    {
+        var copy = CloneRequest(src);
+        if (copy.BodyText.Length > 8192)
+            copy.BodyText = copy.BodyText[..8192] + "\n/* ... dipotong di riwayat (> 8 KB) ... */";
+        return copy;
+    }
+
     public static ApiRequestItem StripSecrets(ApiRequestItem src)
     {
         var copy = CloneRequest(src);

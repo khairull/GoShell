@@ -1,6 +1,17 @@
-# Status Implementasi — GoShell v0.3.1
+# Status Implementasi — GoShell v0.3.2
 
 Diperbarui: 2026-11-24. Legenda: ✅ selesai & teruji · 🟡 terkompilasi, **belum diuji end-to-end** · ⬜ belum dikerjakan
+
+### Pembaruan v0.3.2 (Perbaikan Editor SFTP & Penguatan Keamanan hasil Audit)
+| Item | Status | Catatan |
+|---|---|---|
+| Perbaikan Editor SFTP bawaan hanya menampilkan baris pertama | ✅ selesai | Set `AcceptsReturn = true` sebelum `editor.Text` + normalisasi newline CRLF untuk `TextBox` WinUI 3 (`SftpPage.cs`, `ApiClientPage.cs`, `DatabasePage.cs`) |
+| Proteksi eksekusi file remote pada SFTP "Buka (Aplikasi Bawaan)" & pembersihan `sftp-edit` | ✅ selesai | Ekstensi executable/script berbahaya (`.exe`, `.bat`, `.ps1`, `.vbs`, `.msi`, dll.) dialihkan ke dialog `Buka dengan…`; folder sementara `sftp-edit` dibersihkan otomatis saat `Open` & `Lock` |
+| Hardening WebView2 Preview HTML di API Client & pembatasan ukuran snapshot Riwayat | ✅ selesai | `IsScriptEnabled = false`, blokir popup/navigasi eksternal di `ApiClientPage.cs`; pangkas body > 8 KB pada snapshot riwayat di `ApiClientModel.cs` |
+| Validasi hostname pada `PortForward` & `DbConnection` di bundle Team (`core/src/team.rs`) | ✅ diuji | `validate::check_hostname` pada `apply_master_bundle` & `team_decide_proposal` |
+| Cache lokal hasil Cek Update Paket Server (`host-updates.json`) | ✅ selesai | Badge jumlah paket tetap tampil saat aplikasi dibuka kembali (`HostUpdates.cs`) |
+
+---
 
 ### Pembaruan v0.3.1 (Perbaikan HTTP 429 Nextcloud & API Client Lengkap ala Postman)
 | Item | Status | Catatan |
