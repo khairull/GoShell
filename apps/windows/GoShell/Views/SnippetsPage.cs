@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
+using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
@@ -8,6 +10,64 @@ using Microsoft.UI.Xaml.Controls;
 using uniffi.goshell_core;
 
 namespace GoShell.Views;
+
+/// <summary>Penyimpanan cakupan server per snippet (kosong = Global, terisi = khusus server tertentu).</summary>
+internal static class SnippetScopes
+{
+    private static string StorePath => Path.Combine(Config.DataDir, "snippet-scopes.json");
+    private static Dictionary<string, List<string>>? _cache;
+
+    private static Dictionary<string, List<string>> Map()
+    {
+        if (_cache != null) return _cache;
+        try
+        {
+            if (File.Exists(StorePath))
+                _cache = JsonSerializer.Deserialize<Dictionary<string, List<string>>>(File.ReadAllText(StorePath)) ?? [];
+            else _cache = [];
+        }
+        catch { _cache = []; }
+        return _cache;
+    }
+
+    private static void Save()
+    {
+        try
+        {
+            Directory.CreateDirectory(Config.DataDir);
+            File.WriteAllText(StorePath, JsonSerializer.Serialize(Map(), new JsonSerializerOptions { WriteIndented = true }));
+        }
+        catch { }
+    }
+
+    public static IReadOnlyList<string> GetHosts(string snippetId) =>
+        !string.IsNullOrEmpty(snippetId) && Map().TryGetValue(snippetId, out var list) ? list : [];
+
+    public static bool IsGlobal(string snippetId) => GetHosts(snippetId).Count == 0;
+
+    public static bool MatchesHost(string snippetId, string? hostId)
+    {
+        var list = GetHosts(snippetId);
+        if (list.Count == 0) return true;
+        return !string.IsNullOrEmpty(hostId) && list.Contains(hostId);
+    }
+
+    public static void SetHosts(string snippetId, IEnumerable<string>? hostIds)
+    {
+        if (string.IsNullOrEmpty(snippetId)) return;
+        var clean = (hostIds ?? []).Where(x => !string.IsNullOrWhiteSpace(x)).Distinct().ToList();
+        var map = Map();
+        if (clean.Count == 0) map.Remove(snippetId);
+        else map[snippetId] = clean;
+        Save();
+    }
+
+    public static void Remove(string snippetId)
+    {
+        if (string.IsNullOrEmpty(snippetId)) return;
+        if (Map().Remove(snippetId)) Save();
+    }
+}
 
 /// <summary>Perintah tersimpan: jalankan di tab aktif atau di banyak host sekaligus.</summary>
 internal sealed class SnippetsPage : PageBase
@@ -65,7 +125,21 @@ internal sealed class SnippetsPage : PageBase
             Child = Ui.Text(s.Command, 12, fg: Theme.Text2, mono: true)
         };
         var isMemberRo = M.IsMemberTeamRecord(s.TeamId);
-        var info = Ui.Col(5, Ui.Row(8, Ui.Text(s.Label, 14, FontWeights.SemiBold), TeamUi.Badge(s.TeamId, s.ProposedTeamId)), cmd);
+        var scopedIds = SnippetScopes.GetHosts(s.Id);
+        UIElement scopeBadge;
+        if (scopedIds.Count == 0)
+        {
+            scopeBadge = Ui.Badge("Global", Theme.Accent);
+            ToolTipService.SetToolTip(scopeBadge, "Aktif di semua server");
+        }
+        else
+        {
+            var hostNames = scopedIds.Select(id => M.HostById(id)?.Title()).Where(n => !string.IsNullOrEmpty(n)).ToList();
+            var labelText = hostNames.Count == 1 ? hostNames[0]! : $"{scopedIds.Count} server";
+            scopeBadge = Ui.Badge(labelText, Theme.Accent2);
+            ToolTipService.SetToolTip(scopeBadge, hostNames.Count > 0 ? "Khusus server: " + string.Join(", ", hostNames) : $"Khusus {scopedIds.Count} server tertentu");
+        }
+        var info = Ui.Col(5, Ui.Row(8, Ui.Text(s.Label, 14, FontWeights.SemiBold), scopeBadge, TeamUi.Badge(s.TeamId, s.ProposedTeamId)), cmd);
         var active = M.ActiveSession;
         var inTab = Ui.Secondary("Tab aktif", G.Terminal, async () =>
         {
@@ -81,7 +155,7 @@ internal sealed class SnippetsPage : PageBase
         var actions = Ui.Row(4, inTab, run,
             Ui.IconBtn(G.Copy, "Salin perintah", () => { Ui.CopyText(s.Command); M.Flash("Perintah disalin"); }),
             Ui.IconBtn(G.Edit, isMemberRo ? "Lihat" : "Edit", () => _ = Editor(s)),
-            isMemberRo ? null : Ui.IconBtn(G.Delete, "Hapus", async () => { if (await Ui.Confirm($"Hapus “{s.Label}”?", "Snippet akan dihapus dari semua perangkat.")) M.Delete(s); }, Theme.Brush("#E5484D")));
+            isMemberRo ? null : Ui.IconBtn(G.Delete, "Hapus", async () => { if (await Ui.Confirm($"Hapus “{s.Label}”?", "Snippet akan dihapus dari semua perangkat.")) { SnippetScopes.Remove(s.Id); M.Delete(s); } }, Theme.Brush("#E5484D")));
         return Ui.HoverCard(Ui.Columns("Auto,*,Auto", 14, icon, info, actions), 14);
     }
 
@@ -136,20 +210,75 @@ internal sealed class SnippetsPage : PageBase
         ContentDialog? d = null;
         var (teamCard, isRo) = TeamUi.ScopePicker(TeamRecordKind.Snippet, s.Id, tid, pid, false, false,
             (t, p, _) => { tid = t; pid = p; }, () => d?.Hide());
-        var content = Ui.Col(10, teamCard, label, cmd, paramHint);
-        content.Width = 440;
-        d = Ui.Dialog(string.IsNullOrEmpty(s.Id) ? "Snippet baru" : "Edit snippet", content, isRo ? null : "Simpan");
+
+        // Cakupan server: Global atau Server Tertentu
+        var selectedHosts = new HashSet<string>(SnippetScopes.GetHosts(s.Id));
+        bool specificMode = selectedHosts.Count > 0;
+        var hostChecklist = Ui.Col(4);
+        var hostPickerBox = new Border
+        {
+            Visibility = specificMode ? Visibility.Visible : Visibility.Collapsed,
+            Background = Theme.Card, BorderBrush = Theme.CardStroke, BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8), Padding = new Thickness(8),
+            Child = new ScrollViewer { Content = hostChecklist, MaxHeight = 140 },
+        };
+        void RenderHostChecks()
+        {
+            hostChecklist.Children.Clear();
+            if (M.Hosts.Length == 0)
+            {
+                hostChecklist.Children.Add(Ui.Secondary("Belum ada server tersimpan.", 11.5));
+                return;
+            }
+            foreach (var h in M.Hosts)
+            {
+                var hostId = h.Id;
+                var cb = new CheckBox
+                {
+                    Content = $"{h.Title()}" + (string.IsNullOrEmpty(h.Group) ? "" : $"  ·  {h.Group}"),
+                    IsChecked = selectedHosts.Contains(hostId),
+                    IsEnabled = !isRo,
+                    MinWidth = 0,
+                };
+                cb.Checked += (_, _) => selectedHosts.Add(hostId);
+                cb.Unchecked += (_, _) => selectedHosts.Remove(hostId);
+                hostChecklist.Children.Add(cb);
+            }
+        }
+        RenderHostChecks();
+        var scopeSeg = Ui.Segmented(["Global (Semua Server)", "Server Tertentu"], specificMode ? 1 : 0, i =>
+        {
+            specificMode = i == 1;
+            hostPickerBox.Visibility = specificMode ? Visibility.Visible : Visibility.Collapsed;
+        });
+        var scopeSection = Ui.Col(6, Ui.Caps("Aktif untuk"), scopeSeg, hostPickerBox);
+
+        var content = Ui.Col(10, teamCard, label, cmd, paramHint, scopeSection);
+        content.Width = 460;
+        d = Ui.Dialog(string.IsNullOrEmpty(s.Id) ? "Snippet baru" : "Edit snippet", new ScrollViewer { Content = content, MaxHeight = 520 }, isRo ? null : "Simpan");
         label.Loaded += (_, _) => label.Focus(FocusState.Programmatic);
         if (await d.ShowAsync() != ContentDialogResult.Primary || isRo) return;
         if (cmd.Text.Trim().Length == 0) return;
-        M.Save(s with { Label = label.Text.Trim().Length == 0 ? cmd.Text.Trim().Split('\n')[0] : label.Text.Trim(), Command = cmd.Text.TrimEnd().Replace("\r\n", "\n").Replace("\r", "\n"), TeamId = tid, ProposedTeamId = pid });
+
+        var finalLabel = label.Text.Trim().Length == 0 ? cmd.Text.Trim().Split('\n')[0] : label.Text.Trim();
+        var finalCmd = cmd.Text.TrimEnd().Replace("\r\n", "\n").Replace("\r", "\n");
+        var beforeIds = M.Snippets.Select(x => x.Id).ToHashSet();
+        M.Save(s with { Label = finalLabel, Command = finalCmd, TeamId = tid, ProposedTeamId = pid });
+        var savedId = !string.IsNullOrEmpty(s.Id)
+            ? s.Id
+            : M.Snippets.FirstOrDefault(x => !beforeIds.Contains(x.Id))?.Id ?? M.Snippets.LastOrDefault(x => x.Label == finalLabel && x.Command == finalCmd)?.Id;
+        if (!string.IsNullOrEmpty(savedId))
+        {
+            SnippetScopes.SetHosts(savedId, specificMode ? selectedHosts : null);
+            RenderListOnly();
+        }
     }
 
     /// <summary>Pilih host, lalu buka satu tab per host yang langsung menjalankan perintah.</summary>
     private async Task RunDialog(Snippet s)
     {
         if (M.Hosts.Length == 0) { M.Flash("Tambahkan host dulu"); return; }
-        var picked = new HashSet<string>();
+        var picked = new HashSet<string>(SnippetScopes.GetHosts(s.Id).Where(id => M.Hosts.Any(h => h.Id == id)));
         var list = Ui.Col(6);
         Button? runButton = null;
         ContentDialog? d = null;

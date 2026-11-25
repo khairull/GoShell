@@ -3,7 +3,7 @@
 #   powershell -ExecutionPolicy Bypass -File scripts\build-windows-installer.ps1 -Version 0.1.0 [-Arch ARM64,x64]
 # Hasil: dist\GoShell-<versi>-Windows-<arch>-Setup.exe
 param(
-    [string]$Version = "0.6.1",
+    [string]$Version = "0.6.2",
     # OAuth Client ID Google milik GoShell; default dari env GOSHELL_GOOGLE_CLIENT_ID (kosong = sync nonaktif)
     [string]$GoogleClientId = $env:GOSHELL_GOOGLE_CLIENT_ID,
     # Client secret OAuth tipe Desktop (pasangan client ID); default dari env GOSHELL_GOOGLE_CLIENT_SECRET

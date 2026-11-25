@@ -1,6 +1,14 @@
-# Status Implementasi — GoShell v0.6.1
+# Status Implementasi — GoShell v0.6.2
 
 Diperbarui: 2026-11-25. Legenda: ✅ selesai & teruji · 🟡 terkompilasi, **belum diuji end-to-end** · ⬜ belum dikerjakan
+
+### Pembaruan v0.6.2 (Cakupan Snippets Global/Per-Server & Perbaikan UI/UX)
+| Item | Status | Catatan |
+|---|---|---|
+| **Snippets Global / Server Tertentu** (`SnippetsPage.cs`, `ShellPage.cs`) | ✅ selesai | Editor snippet mendukung pilihan **Global (Semua Server)** atau **Server Tertentu**; menu `Snippet ▾` di terminal otomatis menampilkan snippet yang cocok dengan server aktif |
+| **Perbaikan UI/UX Sidebar, Tentang, Kamus CLI, Auto-Tutup Panel & Audit** | ✅ selesai | Hapus tombol `...` di footer Akun sidebar; modal Tentang tanpa judul `"Tentang"` & pengembang **`eLKhair Dev untuk Godigi`** tanpa link; perbaiki scrollbar horizontal Kamus CLI agar tidak menimpa chip kategori; auto-tutup panel **Kamus** & **Info Server** saat keluar dari tab terminal/host; tombol tutup `×` + **Hapus & Reset Log** pada banner Audit bermasalah |
+
+---
 
 ### Pembaruan v0.6.1 (Header Ikon Ringkas & Layout Responsif Anti-Terpotong)
 | Item | Status | Catatan |

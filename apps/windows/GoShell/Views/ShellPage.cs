@@ -125,7 +125,7 @@ internal sealed class ShellPage : Grid
         switch (what)
         {
             case "theme": Retheme(); break;
-            case "nav": RenderSidebar(); RenderTabs(); RenderContent(); break;
+            case "nav": RenderSidebar(); RenderTabs(); RenderContent(); RenderServerPanel(); RenderDictionaryPanel(); break;
             case "data": case "sync": case "update": RenderSidebar(); RenderTabs(); break;
             case "sessions": SyncTerminals(); RenderTabs(); RenderContent(); M.SyncServerStats(); RenderServerPanel(); RenderDictionaryPanel(); break;
             case "pane": LayoutTerminals(); RenderTabs(); M.SyncServerStats(); RenderServerPanel(); break;
@@ -317,18 +317,7 @@ internal sealed class ShellPage : Grid
         var failed = M.Sync is SyncKind.Failed or SyncKind.NeedsLogin or SyncKind.NeedsPassword;
         var status = Ui.Text(M.SyncStatusText, 11, fg: failed ? Theme.Brush(Theme.Orange) : Theme.Text2);
         var text = Ui.Col(1, Ui.Text(M.ProfileName ?? M.AccountEmail ?? "Tanpa akun", 12, FontWeights.Medium), status);
-        var menu = Ui.IconBtn(G.More, "Akun", () => { });
-        var f = new MenuFlyout();
-        void Item(string t, Action a) { var i = new MenuFlyoutItem { Text = t }; i.Click += (_, _) => a(); f.Items.Add(i); }
-        if (M.AccountEmail == null) Item("Hubungkan sync (GoCloud / Google)…", () => M.Navigate(Section.Account));
-        else if (M.Sync == SyncKind.NeedsLogin) Item("Masuk ulang sync…", () => M.Navigate(Section.Account));
-        else if (M.Sync == SyncKind.NeedsPassword) Item("Masukkan master password baru…", () => M.Navigate(Section.Account));
-        else { Item("Sinkronkan sekarang", M.SyncNow); Item("Atur sync…", () => M.Navigate(Section.Account)); }
-        f.Items.Add(new MenuFlyoutSeparator());
-        Item("Lihat profil", () => M.Navigate(Section.Account));
-        Item("Kunci vault", M.Lock);
-        menu.Flyout = f;
-        var row = Ui.Columns("Auto,*,Auto", 10, avatar, text, menu);
+        var row = Ui.Columns("Auto,*", 10, avatar, text);
         var card = Ui.Plain(row, () => M.Navigate(Section.Account), new Thickness(12));
         card.Background = Theme.Ink(0.03);
         card.CornerRadius = new CornerRadius(10);
@@ -379,18 +368,29 @@ internal sealed class ShellPage : Grid
             ToolTipService.SetToolTip(bc, M.Broadcast ? "Matikan broadcast" : "Kirim ketikan ke semua panel split / semua terminal yang tersambung");
             right.Children.Add(bc);
             right.Children.Add(AutocompleteMenu());
-            if (M.Snippets.Length > 0)
+            var activeHostId = M.ActiveSession?.IsLocal == false ? M.ActiveSession.Host.Id : null;
+            var matchingSnippets = M.Snippets.Where(s => SnippetScopes.MatchesHost(s.Id, activeHostId)).ToList();
+            if (matchingSnippets.Count > 0)
             {
                 var sn = new DropDownButton { Content = Ui.Row(6, Ui.Icon(G.Code, 12), Ui.Text("Snippet", 12)), Background = new SolidColorBrush(Colors.Transparent), BorderThickness = new Thickness(0) };
                 var f = new MenuFlyout();
-                foreach (var s in M.Snippets)
+                var specific = matchingSnippets.Where(s => !SnippetScopes.IsGlobal(s.Id)).ToList();
+                var global = matchingSnippets.Where(s => SnippetScopes.IsGlobal(s.Id)).ToList();
+                foreach (var s in specific)
+                {
+                    var item = new MenuFlyoutItem { Text = $"★ {s.Label}", Icon = new FontIcon { Glyph = G.Server } };
+                    item.Click += (_, _) => M.RunInActiveSession(s);
+                    f.Items.Add(item);
+                }
+                if (specific.Count > 0 && global.Count > 0) f.Items.Add(new MenuFlyoutSeparator());
+                foreach (var s in global)
                 {
                     var item = new MenuFlyoutItem { Text = s.Label };
                     item.Click += (_, _) => M.RunInActiveSession(s);
                     f.Items.Add(item);
                 }
                 sn.Flyout = f;
-                ToolTipService.SetToolTip(sn, "Jalankan snippet di tab ini");
+                ToolTipService.SetToolTip(sn, "Jalankan snippet di tab ini (Global & khusus server ini)");
                 right.Children.Add(sn);
             }
             // Akses cepat Kamus CLI & Shortcut di kanan atas terminal

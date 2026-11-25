@@ -38,7 +38,7 @@ internal sealed class CliDictionaryView : Grid
     private string _category = "all";
     private string _query = "";
 
-    private readonly StackPanel _catRow = new() { Orientation = Orientation.Horizontal, Spacing = 6 };
+    private readonly StackPanel _catRow = new() { Orientation = Orientation.Horizontal, Spacing = 6, Margin = new Thickness(0, 0, 0, 16) };
     private readonly StackPanel _listHost = new() { Spacing = 8 };
     private readonly TextBox _searchBox;
     private TextBlock? _countLabel;
@@ -113,7 +113,7 @@ internal sealed class CliDictionaryView : Grid
             VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
             HorizontalScrollMode = ScrollMode.Enabled,
             VerticalScrollMode = ScrollMode.Disabled,
-            Padding = new Thickness(0, 0, 0, 4),
+            Padding = new Thickness(0),
         };
 
         var entriesScroll = new ScrollViewer

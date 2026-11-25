@@ -50,14 +50,14 @@ internal static class AboutDialog
         var update = Row(G.Sparkle, Theme.Accent, "Pembaruan", updateValue);
 
         // Pengembang
-        var dev = Ui.Plain(Ui.Text("eLKhair Dev.", 12.5, FontWeights.SemiBold, Theme.Brush(Theme.Accent3)), () => Ui.Open("https://elkhair.my.id"), new Thickness(0));
-        ToolTipService.SetToolTip(dev, "https://elkhair.my.id");
+        var dev = Ui.Text("eLKhair Dev untuk Godigi", 12.5, FontWeights.SemiBold, Theme.Brush(Theme.Accent3));
         var developer = Row(G.Person, Theme.Accent3, "Pengembang", dev);
 
-        // Hanya logo + pembaruan, versi, pengembang
+        // Hanya logo + pembaruan, versi, pengembang (tanpa judul "Tentang")
         var body = Ui.Col(14, logo, update, version, developer);
         body.Width = 380;
-        d = Ui.Dialog("Tentang", body, null, "Tutup");
+        d = Ui.Dialog("", body, null, "Tutup");
+        d.Title = null;
         await d.ShowAsync();
     }
 }

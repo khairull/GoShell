@@ -1062,10 +1062,27 @@ internal sealed class AppModel
     {
         Section = s;
         ActiveSessionId = null;
+        CloseTerminalSidePanels();
         Raise("nav");
     }
 
-    public void ShowHome() { ActiveSessionId = null; Raise("nav"); }
+    public void ShowHome()
+    {
+        ActiveSessionId = null;
+        CloseTerminalSidePanels();
+        Raise("nav");
+    }
+
+    private void CloseTerminalSidePanels()
+    {
+        ShowDictionary = false;
+        if (ShowServerInfo || ServerStats != null)
+        {
+            ShowServerInfo = false;
+            ServerStats?.Stop();
+            ServerStats = null;
+        }
+    }
 
     public void Edit(Host? h) { EditingHost = h; Raise("editing"); }
 

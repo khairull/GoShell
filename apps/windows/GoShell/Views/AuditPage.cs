@@ -29,12 +29,13 @@ internal sealed class AuditPage : PageBase
     private int _range = 1, _kind;
     private string _query = "";
     private bool _failedOnly;
+    private bool _dismissedIntegrityWarn;
     private AuditReport? _report;
 
     public AuditPage() : base("data")
     {
         var export = Ui.Primary("Ekspor CSV", G.Export, () => _ = Export());
-        var refresh = Ui.IconBtn(G.Refresh, "Muat ulang", () => { Load(); M.Flash("Audit dimuat ulang"); }).With(b => b.Background = Theme.Ink(0.07));
+        var refresh = Ui.IconBtn(G.Refresh, "Muat ulang", () => { _dismissedIntegrityWarn = false; Load(); M.Flash("Audit dimuat ulang"); }).With(b => b.Background = Theme.Ink(0.07));
         var header = Ui.Header("Audit", "Jejak aktivitas di PC ini — terenkripsi, tahan ubah, tidak ikut sync", refresh, export);
 
         BuildRange();
@@ -77,10 +78,31 @@ internal sealed class AuditPage : PageBase
             _summary.Children.Add(new InfoBar { IsOpen = true, IsClosable = false, Severity = InfoBarSeverity.Warning, Title = "Audit log tidak tersedia", Message = "Buka kunci vault untuk membaca audit log." });
             return;
         }
-        var bar = _report.Verified
-            ? new InfoBar { IsOpen = true, IsClosable = false, Severity = InfoBarSeverity.Success, Title = "Integritas terverifikasi", Message = $"{_report.Entries.Length} kejadian dalam {Ranges[_range].Label} terakhir — rantai hash utuh, tidak ada baris yang diubah, dihapus, atau ditukar." }
-            : new InfoBar { IsOpen = true, IsClosable = false, Severity = InfoBarSeverity.Error, Title = "Integritas BERMASALAH", Message = string.Join("\n", _report.Problems.Take(6)) + (_report.Problems.Length > 6 ? $"\n… dan {_report.Problems.Length - 6} masalah lain" : "") };
-        _summary.Children.Add(bar);
+        if (_report.Verified)
+        {
+            var bar = new InfoBar
+            {
+                IsOpen = true, IsClosable = false, Severity = InfoBarSeverity.Success,
+                Title = "Integritas terverifikasi",
+                Message = $"{_report.Entries.Length} kejadian dalam {Ranges[_range].Label} terakhir — rantai hash utuh, tidak ada baris yang diubah, dihapus, atau ditukar."
+            };
+            _summary.Children.Add(bar);
+        }
+        else if (!_dismissedIntegrityWarn)
+        {
+            var resetBtn = Ui.Secondary("Hapus & Reset Log", G.Delete, () => _ = ResetAuditLogsAsync());
+            var bar = new InfoBar
+            {
+                IsOpen = true,
+                IsClosable = true,
+                Severity = InfoBarSeverity.Error,
+                Title = "Integritas BERMASALAH",
+                Message = string.Join("\n", _report.Problems.Take(6)) + (_report.Problems.Length > 6 ? $"\n… dan {_report.Problems.Length - 6} masalah lain" : ""),
+                ActionButton = resetBtn,
+            };
+            bar.Closed += (_, _) => _dismissedIntegrityWarn = true;
+            _summary.Children.Add(bar);
+        }
 
         // Ringkasan per kelompok
         var stats = new Grid { ColumnSpacing = 10 };
@@ -146,6 +168,28 @@ internal sealed class AuditPage : PageBase
             e.Detail.Length == 0 ? null : Ui.Text(e.Detail, 11.5, fg: Theme.Text2, mono: true).With(t => { t.TextTrimming = TextTrimming.CharacterEllipsis; t.IsTextSelectionEnabled = true; ToolTipService.SetToolTip(t, e.Detail); }));
         var status = Ui.Icon(e.Ok ? G.Check : G.Warning, 13, Theme.Brush(e.Ok ? Theme.Green : "#E5484D"));
         return Ui.HoverCard(Ui.Columns("Auto,Auto,*,Auto", 12, time, kind, info, status), 10);
+    }
+
+    private async Task ResetAuditLogsAsync()
+    {
+        if (!await Ui.Confirm(
+                "Hapus & reset audit log bermasalah?",
+                "Berkas audit log lama di PC ini (yang rusak atau dibuat dengan kunci vault sebelumnya) akan dihapus, lalu rantai audit baru akan dimulai ulang.",
+                "Hapus & Reset")) return;
+        try
+        {
+            if (System.IO.Directory.Exists(Config.AuditDir))
+            {
+                foreach (var f in System.IO.Directory.GetFiles(Config.AuditDir, "audit-*.log"))
+                    try { System.IO.File.Delete(f); } catch { }
+            }
+            M.ApplyAuditRetention();
+            M.Audit("audit.reset", "local", "Log audit bermasalah dibersihkan & rantai baru dimulai");
+            _dismissedIntegrityWarn = false;
+            Load();
+            M.Flash("Audit log bermasalah berhasil dihapus & dimulai ulang");
+        }
+        catch (Exception e) { M.Flash("Gagal mereset audit log: " + Errors.Text(e)); }
     }
 
     private async Task Export()
