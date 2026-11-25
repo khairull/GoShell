@@ -1,6 +1,15 @@
-# Status Implementasi — GoShell v0.5.1
+# Status Implementasi — GoShell v0.6.0
 
 Diperbarui: 2026-11-25. Legenda: ✅ selesai & teruji · 🟡 terkompilasi, **belum diuji end-to-end** · ⬜ belum dikerjakan
+
+### Pembaruan v0.6.0 (Multi-Tab Database 2 Lapis, Impor DBX/TablePlus/Navicat/DBeaver/URI & Fitur DBX)
+| Item | Status | Catatan |
+|---|---|---|
+| **Multi-Tab Database 2 Lapis** (`AppModel.DbWorkspaces` + `DbWorkspace.SubTabs`) | ✅ selesai | Lapis 1: buka banyak server/engine database sekaligus dalam tab sejajar + tombol `+ Koneksi` tanpa memutus tab aktif; Lapis 2: buka banyak tabel (`Ctrl+Klik` / klik kanan → *Buka di Tab Baru*) & banyak lembar `+ SQL` independen di dalam tiap koneksi |
+| **Impor & Ekspor Koneksi Database** (`DbConnectionImporter.cs`) | ✅ selesai | Impor dari **Navicat `.ncx`** (XML + dekripsi password Navicat v12+ AES-128-CBC & v11 + auto-link SSH Tunnel), **TablePlus** (`Connections.plist` / `.tableplusconnection`), **DBX (`t8y2/dbx`) JSON**, **DBeaver (`data-sources.json`)**, **Connection URI / `.env`**, **Auto-Scan klien DB lokal**, serta Ekspor JSON koneksi DB |
+| **Fitur Adopsi `t8y2/dbx`**: Destructive SQL Guard, Run Selected SQL, Visual `EXPLAIN` (+ deteksi *Full Table Scan*), Workspace Khusus Redis (`SCAN`, badge tipe, editor TTL & JSON), Impor Data CSV/JSON ke Tabel, Pratinjau File Lokal (`.csv`/`.json`/`.sqlite`), **Schema Diff Antar-Database** (+ generator `ALTER/CREATE`), Ekspor/Salin **Markdown Table & TSV (Excel)**, Inspektor **Indexes & Foreign Keys** di Struktur, serta **Inline Tambah Baris (Hijau)** | ✅ selesai | Terintegrasi di `DbWorkspace.cs`, `DatabasePage.cs`, dan `ResultGrid.cs` |
+
+---
 
 ### Pembaruan v0.5.1 (Perbaikan Peluncur VPN FortiClient & GlobalProtect)
 | Item | Status | Catatan |

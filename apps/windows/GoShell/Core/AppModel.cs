@@ -55,7 +55,9 @@ internal sealed class AppModel
     public SessionLog[] Logs { get; private set; } = [];
     public DbConnection[] Databases { get; private set; } = [];
     public TeamSummary[] Teams { get; private set; } = [];
-    public DbWorkspace? DbWorkspace { get; private set; }
+    public List<DbWorkspace> DbWorkspaces { get; } = [];
+    public Guid? ActiveDbWorkspaceId { get; private set; }
+    public DbWorkspace? DbWorkspace => ActiveDbWorkspaceId is { } id ? DbWorkspaces.FirstOrDefault(w => w.Id == id) : null;
 
     public string? AccountEmail { get; private set; }
     public string? PendingAccountEmail { get; set; }
@@ -442,7 +444,9 @@ internal sealed class AppModel
         _khWatcher?.Dispose(); _khWatcher = null;
         if (_recordingKey != null) { System.Security.Cryptography.CryptographicOperations.ZeroMemory(_recordingKey); _recordingKey = null; }
         Hosts = []; Keys = []; Snippets = []; Forwards = []; Logs = []; Databases = []; Teams = [];
-        DbWorkspace = null;
+        foreach (var w in DbWorkspaces) w.Dispose();
+        DbWorkspaces.Clear();
+        ActiveDbWorkspaceId = null;
         EditingHost = null;
         Selection.Clear();
         Raise("sessions");
@@ -1148,22 +1152,52 @@ internal sealed class AppModel
 
     public void Delete(DbConnection c)
     {
-        if (DbWorkspace?.Conn.Id == c.Id) DbWorkspace = null;
+        foreach (var w in DbWorkspaces.Where(x => x.Conn.Id == c.Id).ToList())
+            CloseDatabase(w);
         try { _vault?.DeleteDatabase(c.Id); } catch { }
         DataChanged();
     }
 
-    public async Task OpenDatabase(DbConnection c)
+    public async Task OpenDatabase(DbConnection c, bool forceNewTab = false)
     {
+        if (!forceNewTab && !string.IsNullOrEmpty(c.Id) && DbWorkspaces.FirstOrDefault(w => w.Conn.Id == c.Id) is { } existing)
+        {
+            ActiveDbWorkspaceId = existing.Id;
+            Section = Section.Database;
+            ActiveSessionId = null;
+            Raise("nav");
+            Raise("db");
+            return;
+        }
         var ws = new DbWorkspace(c);
-        DbWorkspace = ws;
+        DbWorkspaces.Add(ws);
+        ActiveDbWorkspaceId = ws.Id;
         Section = Section.Database;
         ActiveSessionId = null;
         Raise("nav");
+        Raise("db");
         await ws.Connect(SshTarget(c.SshHostId));
     }
 
-    public void CloseDatabase() { DbWorkspace = null; Raise("db"); }
+    public void ActivateDatabase(DbWorkspace? ws)
+    {
+        ActiveDbWorkspaceId = ws?.Id;
+        Section = Section.Database;
+        ActiveSessionId = null;
+        Raise("db");
+    }
+
+    public void CloseDatabase(DbWorkspace? target = null)
+    {
+        var ws = target ?? DbWorkspace;
+        if (ws == null) { ActiveDbWorkspaceId = null; Raise("db"); return; }
+        var idx = DbWorkspaces.IndexOf(ws);
+        ws.Dispose();
+        if (idx >= 0) DbWorkspaces.RemoveAt(idx);
+        if (ActiveDbWorkspaceId == ws.Id)
+            ActiveDbWorkspaceId = DbWorkspaces.Count == 0 ? null : DbWorkspaces[Math.Max(0, idx - 1)].Id;
+        Raise("db");
+    }
 
     /// <summary>Target SSH dari host tersimpan (untuk tunnel database & SFTP).</summary>
     public SshTarget? SshTarget(string? id)

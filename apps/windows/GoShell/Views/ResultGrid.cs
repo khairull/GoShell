@@ -72,8 +72,35 @@ internal sealed class ResultGrid : Grid
             Background = Theme.Dark ? Theme.Brush("#1B222C", 0.97) : Theme.Brush("#FFFFFF"), BorderBrush = Theme.Ink(0.1), BorderThickness = new Thickness(1)
         };
 
+        int stagedInsertCount = canEdit ? editableWs!.StagedInserts.Count : 0;
+        int totalDisplayRows = r.Rows.Length + stagedInsertCount;
+
         UIElement BuildRow(int i)
         {
+            // Baris baru inline (hijau ala DBX / TablePlus) ditampilkan di bagian bawah sebelum Commit
+            if (i >= r.Rows.Length && canEdit)
+            {
+                int insIdx = i - r.Rows.Length;
+                var insMap = editableWs!.StagedInserts[insIdx];
+                var ip = new StackPanel { Orientation = Orientation.Horizontal, Height = RowHeight, Background = Theme.Brush("#22C55E", 0.16) };
+                ip.Children.Add(Cell("+NEW", numWidth, Theme.Brush("#22C55E"), FontWeights.Bold, right: true, mono: true));
+                for (int c = 0; c < cols.Length; c++)
+                {
+                    var colName = cols[c];
+                    insMap.TryGetValue(colName, out var v);
+                    var tb = v == null
+                        ? Cell("DEFAULT", widths[c], Theme.Brush("#22C55E"), null, italic: true)
+                        : Cell(v.Replace('\n', ' ').Replace('\r', ' '), widths[c], Theme.Text, FontWeights.SemiBold, mono: true);
+                    var m = new MenuFlyout();
+                    var mRm = new MenuFlyoutItem { Text = "Hapus baris baru ini dari staging", Icon = new FontIcon { Glyph = G.Delete } };
+                    mRm.Click += (_, _) => editableWs.RemoveStagedInsert(insIdx);
+                    m.Items.Add(mRm);
+                    tb.ContextFlyout = m;
+                    ip.Children.Add(tb);
+                }
+                return ip;
+            }
+
             var row = r.Rows[i];
             bool rowDeleted = editableWs != null && editableWs.StagedDeletes.Contains(i);
             Brush rowBg = rowDeleted
@@ -171,7 +198,7 @@ internal sealed class ResultGrid : Grid
 
         var repeater = new ItemsRepeater
         {
-            ItemsSource = Enumerable.Range(0, r.Rows.Length).ToList(),
+            ItemsSource = Enumerable.Range(0, totalDisplayRows).ToList(),
             ItemTemplate = new RowFactory(BuildRow),
             Layout = new StackLayout { Orientation = Orientation.Vertical }
         };

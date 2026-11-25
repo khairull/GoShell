@@ -84,11 +84,52 @@ internal static class DbExt
     public static string? RowsText(this DbTable t) => t.Rows?.ToString("N0", new System.Globalization.CultureInfo("id-ID"));
 }
 
-/// <summary>Satu koneksi database yang sedang terbuka (tampilan ala phpMyAdmin) — padanan DbWorkspace di Swift.</summary>
-internal sealed class DbWorkspace
+/// <summary>Satu koneksi database yang sedang terbuka (multi-subtab tabel &amp; SQL ala TablePlus/Navicat/DBX).</summary>
+internal sealed class DbWorkspace : IDisposable
 {
     public enum Status { Connecting, Ready, Failed }
     public enum Tab { Overview, Browse, Structure, Search, Sql, Diagram }
+
+    public sealed class SubTab
+    {
+        public Guid Id { get; } = Guid.NewGuid();
+        public bool IsSqlOnly { get; init; }
+        public string Title { get; set; } = "Ringkasan";
+        public string? SelectedDb { get; set; }
+        public DbTable? SelectedTable { get; set; }
+        public Tab CurrentTab { get; set; } = Tab.Overview;
+
+        public QueryResult? Page { get; set; }
+        public uint PageSize { get; set; } = 100;
+        public ulong Offset { get; set; }
+        public ulong? TotalRows { get; set; }
+        public bool TotalIsEstimate { get; set; }
+        public string? SortColumn { get; set; }
+        public bool SortDesc { get; set; }
+
+        // Staging perubahan inline ala TablePlus & DBX (hijau = baru, kuning = edit, merah = hapus)
+        public Dictionary<(int Row, int Col), string?> StagedCells { get; } = [];
+        public HashSet<int> StagedDeletes { get; } = [];
+        public List<Dictionary<string, string?>> StagedInserts { get; } = [];
+
+        public QueryResult? Structure { get; set; }
+        public QueryResult? Indexes { get; set; }
+        public DbRelation[]? TableForeignKeys { get; set; }
+
+        public List<SearchField> SearchForm { get; set; } = [];
+        public DbFilter[] Filters { get; set; } = [];
+        public bool FilterAny { get; set; }
+        public string QuickSearch { get; set; } = "";
+
+        public string Query { get; set; } = "";
+        public QueryResult? Result { get; set; }
+        public QueryResult? ExplainResult { get; set; }
+        public bool ShowingExplain { get; set; }
+    }
+
+    public sealed record RedisKeyInfo(string Key, string Type, long Ttl, string ValuePreview, string FullValue);
+
+    public sealed record SchemaDiffItem(string Kind, string Table, string Detail, string Sql);
 
     public static string TabTitle(Tab t) => t switch { Tab.Overview => "Ringkasan", Tab.Browse => "Telusuri", Tab.Structure => "Struktur", Tab.Search => "Cari", Tab.Diagram => "Diagram (ERD/UML)", _ => "SQL" };
     public static string TabGlyph(Tab t) => t switch { Tab.Overview => G.Apps, Tab.Browse => G.Table, Tab.Structure => G.Structure, Tab.Search => G.Search, Tab.Diagram => G.Grid, _ => G.Code };
@@ -119,6 +160,7 @@ internal sealed class DbWorkspace
         public string[] Ops => IsTextual(Type) ? TextOps : ValueOps;
     }
 
+    public Guid Id { get; } = Guid.NewGuid();
     public DbConnection Conn { get; private set; }
     public Status State { get; private set; } = Status.Connecting;
     public string? FailMessage { get; private set; }
@@ -130,36 +172,49 @@ internal sealed class DbWorkspace
     public string? ActiveDatabase { get; private set; }
     public bool ShowSystem { get; set; }
 
-    public string? SelectedDb { get; private set; }
-    public DbTable? SelectedTable { get; private set; }
-    public Tab CurrentTab { get; set; } = Tab.Overview;
+    // Level 2: Multi Sub-Tab (Tabel & Lembar SQL) di dalam satu koneksi
+    public List<SubTab> SubTabs { get; } = [];
+    public SubTab ActiveSubTab { get; private set; }
+    private int _sqlTabSeq = 1;
 
-    public QueryResult? Page { get; private set; }
-    public uint PageSize { get; private set; } = 100;
-    public ulong Offset { get; private set; }
-    public ulong? TotalRows { get; private set; }
-    public bool TotalIsEstimate { get; private set; }
-    public string? SortColumn { get; private set; }
-    public bool SortDesc { get; private set; }
+    public string? SelectedDb { get => ActiveSubTab.SelectedDb; private set => ActiveSubTab.SelectedDb = value; }
+    public DbTable? SelectedTable { get => ActiveSubTab.SelectedTable; private set => ActiveSubTab.SelectedTable = value; }
+    public Tab CurrentTab { get => ActiveSubTab.CurrentTab; set => ActiveSubTab.CurrentTab = value; }
 
-    // Staging perubahan inline ala TablePlus (belum dieksekusi sampai klik Simpan Perubahan)
-    public Dictionary<(int Row, int Col), string?> StagedCells { get; } = [];
-    public HashSet<int> StagedDeletes { get; } = [];
-    public bool HasStagedChanges => StagedCells.Count > 0 || StagedDeletes.Count > 0;
-    public int StagedChangeCount => StagedCells.Count + StagedDeletes.Count;
+    public QueryResult? Page { get => ActiveSubTab.Page; private set => ActiveSubTab.Page = value; }
+    public uint PageSize { get => ActiveSubTab.PageSize; private set => ActiveSubTab.PageSize = value; }
+    public ulong Offset { get => ActiveSubTab.Offset; private set => ActiveSubTab.Offset = value; }
+    public ulong? TotalRows { get => ActiveSubTab.TotalRows; private set => ActiveSubTab.TotalRows = value; }
+    public bool TotalIsEstimate { get => ActiveSubTab.TotalIsEstimate; private set => ActiveSubTab.TotalIsEstimate = value; }
+    public string? SortColumn { get => ActiveSubTab.SortColumn; private set => ActiveSubTab.SortColumn = value; }
+    public bool SortDesc { get => ActiveSubTab.SortDesc; private set => ActiveSubTab.SortDesc = value; }
 
-    public QueryResult? Structure { get; private set; }
+    public Dictionary<(int Row, int Col), string?> StagedCells => ActiveSubTab.StagedCells;
+    public HashSet<int> StagedDeletes => ActiveSubTab.StagedDeletes;
+    public List<Dictionary<string, string?>> StagedInserts => ActiveSubTab.StagedInserts;
+    public bool HasStagedChanges => StagedCells.Count > 0 || StagedDeletes.Count > 0 || StagedInserts.Count > 0;
+    public int StagedChangeCount => StagedCells.Count + StagedDeletes.Count + StagedInserts.Count;
 
-    // Cari: syarat aktif di Telusuri (dari form "Cari" atau kotak cari cepat)
-    public List<SearchField> SearchForm { get; private set; } = [];
-    public DbFilter[] Filters { get; private set; } = [];
-    public bool FilterAny { get; private set; }
-    public string QuickSearch { get; set; } = "";
+    public QueryResult? Structure { get => ActiveSubTab.Structure; private set => ActiveSubTab.Structure = value; }
+    public QueryResult? Indexes { get => ActiveSubTab.Indexes; private set => ActiveSubTab.Indexes = value; }
+    public DbRelation[]? TableForeignKeys { get => ActiveSubTab.TableForeignKeys; private set => ActiveSubTab.TableForeignKeys = value; }
+
+    public List<SearchField> SearchForm { get => ActiveSubTab.SearchForm; private set => ActiveSubTab.SearchForm = value; }
+    public DbFilter[] Filters { get => ActiveSubTab.Filters; private set => ActiveSubTab.Filters = value; }
+    public bool FilterAny { get => ActiveSubTab.FilterAny; private set => ActiveSubTab.FilterAny = value; }
+    public string QuickSearch { get => ActiveSubTab.QuickSearch; set => ActiveSubTab.QuickSearch = value; }
     public bool IsFiltered => Filters.Length > 0;
 
-    public string Query { get; set; } = "";
-    public QueryResult? Result { get; private set; }
+    public string Query { get => ActiveSubTab.Query; set => ActiveSubTab.Query = value; }
+    public QueryResult? Result { get => ActiveSubTab.Result; private set => ActiveSubTab.Result = value; }
+    public QueryResult? ExplainResult { get => ActiveSubTab.ExplainResult; private set => ActiveSubTab.ExplainResult = value; }
+    public bool ShowingExplain { get => ActiveSubTab.ShowingExplain; set => ActiveSubTab.ShowingExplain = value; }
     public List<string> History { get; } = [];
+
+    // State khusus Redis Workspace (ala DBX)
+    public string RedisPattern { get; set; } = "*";
+    public List<string> RedisKeys { get; private set; } = [];
+    public RedisKeyInfo? SelectedRedisKey { get; private set; }
 
     public bool Running { get; private set; }
     public string? Error { get; set; }
@@ -169,16 +224,87 @@ internal sealed class DbWorkspace
     private DbSession? _session;
     private SshTarget? _ssh;
 
-    public DbWorkspace(DbConnection conn) { Conn = conn; }
+    public DbWorkspace(DbConnection conn)
+    {
+        Conn = conn;
+        ActiveSubTab = new SubTab { Title = "Ringkasan" };
+        SubTabs.Add(ActiveSubTab);
+    }
+
+    public void Dispose()
+    {
+        try { _session?.Dispose(); } catch { }
+        _session = null;
+    }
+
+    public async Task SwitchSubTab(SubTab tab)
+    {
+        if (!SubTabs.Contains(tab)) return;
+        ActiveSubTab = tab;
+        Error = null;
+        if (tab.SelectedDb is { } db && ActiveDatabase != db && Conn.Engine != DbEngine.Sqlite)
+        {
+            try { await UseDatabase(db); } catch (Exception e) { Error = Errors.Text(e); }
+        }
+        Raise();
+    }
+
+    public async Task OpenTableInNewTab(DbTable t, string db)
+    {
+        var existing = SubTabs.FirstOrDefault(x => !x.IsSqlOnly && x.SelectedDb == db && x.SelectedTable?.Name == t.Name && x.SelectedTable?.Schema == t.Schema);
+        if (existing != null)
+        {
+            await SwitchSubTab(existing);
+            return;
+        }
+        var sub = new SubTab { Title = t.Name, SelectedDb = db, SelectedTable = t, CurrentTab = Tab.Browse };
+        SubTabs.Add(sub);
+        ActiveSubTab = sub;
+        await OpenTable(t, db);
+    }
+
+    public SubTab NewSqlTab(string? initialSql = null, string? title = null)
+    {
+        var sub = new SubTab
+        {
+            IsSqlOnly = true,
+            Title = title ?? $"SQL #{_sqlTabSeq++}",
+            SelectedDb = SelectedDb ?? ActiveDatabase,
+            CurrentTab = Tab.Sql,
+            Query = initialSql ?? "",
+        };
+        SubTabs.Add(sub);
+        ActiveSubTab = sub;
+        Error = null;
+        Raise();
+        return sub;
+    }
+
+    public void CloseSubTab(SubTab tab)
+    {
+        var idx = SubTabs.IndexOf(tab);
+        if (idx < 0) return;
+        if (SubTabs.Count == 1)
+        {
+            ShowServer();
+            return;
+        }
+        SubTabs.RemoveAt(idx);
+        if (ActiveSubTab == tab)
+            ActiveSubTab = SubTabs[Math.Max(0, idx - 1)];
+        Raise();
+    }
 
     private void Raise() => Changed?.Invoke();
 
     public List<string> UserDatabases => Databases.Where(d => !Conn.Engine.SystemDatabases().Contains(d)).ToList();
     public List<string> SystemDbs => Databases.Where(d => Conn.Engine.SystemDatabases().Contains(d)).ToList();
 
-    public Tab[] AvailableTabs => SelectedTable != null
-        ? (Conn.Engine.SupportsStructure() ? [Tab.Browse, Tab.Structure, Tab.Search, Tab.Sql, Tab.Diagram] : [Tab.Browse, Tab.Sql])
-        : (SelectedDb != null && Conn.Engine.IsSql() ? [Tab.Overview, Tab.Diagram, Tab.Sql] : [Tab.Overview, Tab.Sql]);
+    public Tab[] AvailableTabs => ActiveSubTab.IsSqlOnly
+        ? [Tab.Sql]
+        : (SelectedTable != null
+            ? (Conn.Engine.SupportsStructure() ? [Tab.Browse, Tab.Structure, Tab.Search, Tab.Sql, Tab.Diagram] : [Tab.Browse, Tab.Sql])
+            : (SelectedDb != null && Conn.Engine.IsSql() ? [Tab.Overview, Tab.Diagram, Tab.Sql] : [Tab.Overview, Tab.Sql]));
 
     public List<Views.DbDiagramView.TableSchema>? DiagramTables { get; private set; }
     public List<Views.DbDiagramView.Relation>? DiagramRelations { get; private set; }
@@ -358,6 +484,7 @@ internal sealed class DbWorkspace
     /// <summary>Breadcrumb "Server": tampilkan semua database.</summary>
     public void ShowServer()
     {
+        ActiveSubTab.Title = "Ringkasan";
         SelectedDb = null;
         SelectedTable = null;
         CurrentTab = Tab.Overview;
@@ -367,6 +494,7 @@ internal sealed class DbWorkspace
 
     public async Task SelectDatabase(string db)
     {
+        ActiveSubTab.Title = db;
         SelectedDb = db;
         SelectedTable = null;
         CurrentTab = Tab.Overview;
@@ -376,6 +504,7 @@ internal sealed class DbWorkspace
         {
             try { await UseDatabase(db); } catch (Exception e) { Error = Errors.Text(e); Raise(); }
         }
+        if (Conn.Engine == DbEngine.Redis) await RedisScanAsync(RedisPattern);
         if (!Expanded.Contains(db) || !DbTables.ContainsKey(db)) await Toggle(db, true);
     }
 
@@ -385,16 +514,20 @@ internal sealed class DbWorkspace
         {
             try { await UseDatabase(db); } catch (Exception e) { Error = Errors.Text(e); Raise(); return; }
         }
+        ActiveSubTab.Title = t.Name;
         SelectedDb = db;
         SelectedTable = t;
         if (CurrentTab == Tab.Overview || (!Conn.Engine.SupportsStructure() && CurrentTab is Tab.Structure or Tab.Search)) CurrentTab = Tab.Browse;
         Offset = 0;
         Page = null;
         Structure = null;
+        Indexes = null;
+        TableForeignKeys = null;
         SortColumn = null;
         SortDesc = false;
         StagedCells.Clear();
         StagedDeletes.Clear();
+        StagedInserts.Clear();
         SearchForm = [];
         Filters = [];
         QuickSearch = "";
@@ -508,6 +641,7 @@ internal sealed class DbWorkspace
         Running = true; Error = null;
         StagedCells.Clear();
         StagedDeletes.Clear();
+        StagedInserts.Clear();
         Raise();
         try
         {
@@ -579,10 +713,26 @@ internal sealed class DbWorkspace
         Raise();
     }
 
+    public void StageInsertRow(Dictionary<string, string?> values)
+    {
+        StagedInserts.Add(values);
+        Raise();
+    }
+
+    public void RemoveStagedInsert(int index)
+    {
+        if (index >= 0 && index < StagedInserts.Count)
+        {
+            StagedInserts.RemoveAt(index);
+            Raise();
+        }
+    }
+
     public void DiscardStaged()
     {
         StagedCells.Clear();
         StagedDeletes.Clear();
+        StagedInserts.Clear();
         Raise();
     }
 
@@ -621,6 +771,20 @@ internal sealed class DbWorkspace
         var tbl = QualTable(t.Schema, t.Name);
         var limitOne = pkCols.Count == 0 && Conn.Engine is DbEngine.Mysql or DbEngine.Mariadb ? " LIMIT 1" : "";
 
+        // 0. INSERT untuk baris baru inline (hijau ala DBX / TablePlus)
+        foreach (var ins in StagedInserts)
+        {
+            var cols = new List<string>();
+            var vals = new List<string>();
+            foreach (var (col, val) in ins)
+            {
+                cols.Add(QuoteIdent(col));
+                vals.Add(SqlLiteral(val));
+            }
+            if (cols.Count > 0)
+                statements.Add($"INSERT INTO {tbl} ({string.Join(", ", cols)}) VALUES ({string.Join(", ", vals)});");
+        }
+
         // 1. UPDATE per baris yang diedit (kecuali yang ikut dihapus)
         foreach (var grp in StagedCells.GroupBy(kv => kv.Key.Row).OrderBy(g => g.Key))
         {
@@ -656,6 +820,7 @@ internal sealed class DbWorkspace
             }
             StagedCells.Clear();
             StagedDeletes.Clear();
+            StagedInserts.Clear();
             await LoadPage(t);
         }
         catch (Exception e)
@@ -741,7 +906,36 @@ internal sealed class DbWorkspace
     {
         if (_session == null) return;
         Running = true; Error = null; Raise();
-        try { Structure = await _session.Columns(t.Schema, t.Name); }
+        try
+        {
+            Structure = await _session.Columns(t.Schema, t.Name);
+            // Muat Indexes & Foreign Keys tabel (ala DBX Schema Inspector)
+            try
+            {
+                var idxSql = Conn.Engine switch
+                {
+                    DbEngine.Postgres => $"SELECT indexname AS nama_indeks, indexdef AS definisi FROM pg_indexes WHERE schemaname = '{(string.IsNullOrEmpty(t.Schema) ? "public" : t.Schema).Replace("'", "''")}' AND tablename = '{t.Name.Replace("'", "''")}' ORDER BY indexname;",
+                    DbEngine.Mysql or DbEngine.Mariadb => $"SHOW INDEX FROM {QualTable(t.Schema, t.Name)};",
+                    DbEngine.Sqlite => $"PRAGMA index_list({QuoteIdent(t.Name)});",
+                    DbEngine.Sqlserver => $"SELECT i.name AS nama_indeks, i.type_desc AS tipe, i.is_unique AS unik, i.is_primary_key AS primary_key FROM sys.indexes i JOIN sys.tables tb ON i.object_id = tb.object_id WHERE tb.name = '{t.Name.Replace("'", "''")}' AND i.name IS NOT NULL;",
+                    _ => null,
+                };
+                Indexes = idxSql != null ? await _session.Run(idxSql) : null;
+            }
+            catch { Indexes = null; }
+
+            try
+            {
+                if (SelectedDb is { } db)
+                {
+                    var allFk = await _session.ForeignKeys(db);
+                    TableForeignKeys = allFk.Where(f =>
+                        f.FromTable.Equals(t.Name, StringComparison.OrdinalIgnoreCase) ||
+                        f.ToTable.Equals(t.Name, StringComparison.OrdinalIgnoreCase)).ToArray();
+                }
+            }
+            catch { TableForeignKeys = []; }
+        }
         catch (Exception e) { Error = Errors.Text(e); }
         Running = false; Raise();
     }
@@ -760,11 +954,88 @@ internal sealed class DbWorkspace
         if (SelectedTable is { } t) await LoadPage(t);
     }
 
+    /// <summary>
+    /// Deteksi perintah SQL destruktif (DROP / TRUNCATE / ALTER / DELETE atau UPDATE tanpa WHERE) ala DBX.
+    /// Mengembalikan alasan peringatan atau null jika aman.
+    /// </summary>
+    public static string? AnalyzeDestructiveSql(string sql)
+    {
+        if (string.IsNullOrWhiteSpace(sql)) return null;
+        // Hapus komentar SQL (-- ... dan /* ... */) serta literal string '...' agar tidak memicu false positive
+        var cleaned = Regex.Replace(sql, @"/\*[\s\S]*?\*/", " ");
+        cleaned = Regex.Replace(cleaned, @"--[^\r\n]*", " ");
+        cleaned = Regex.Replace(cleaned, @"'(?:''|[^'])*'", "''");
+
+        if (Regex.IsMatch(cleaned, @"\bDROP\s+(TABLE|DATABASE|SCHEMA|VIEW|INDEX|TRIGGER|FUNCTION|PROCEDURE)\b", RegexOptions.IgnoreCase))
+            return "Kueri mengandung perintah DROP yang akan menghapus struktur/data secara permanen.";
+        if (Regex.IsMatch(cleaned, @"\bTRUNCATE\s+", RegexOptions.IgnoreCase))
+            return "Kueri mengandung perintah TRUNCATE yang akan mengosongkan seluruh isi tabel.";
+        if (Regex.IsMatch(cleaned, @"\bALTER\s+(TABLE|DATABASE|SCHEMA)\b", RegexOptions.IgnoreCase))
+            return "Kueri mengandung perintah ALTER yang mengubah struktur skema database.";
+
+        foreach (var stmt in cleaned.Split(';', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var s = stmt.Trim();
+            if (Regex.IsMatch(s, @"^\s*DELETE\s+FROM\b", RegexOptions.IgnoreCase) && !Regex.IsMatch(s, @"\bWHERE\b", RegexOptions.IgnoreCase))
+                return "Perintah DELETE tidak memiliki klausa WHERE — seluruh baris tabel akan terhapus!";
+            if (Regex.IsMatch(s, @"^\s*UPDATE\s+\S+\s+SET\b", RegexOptions.IgnoreCase) && !Regex.IsMatch(s, @"\bWHERE\b", RegexOptions.IgnoreCase))
+                return "Perintah UPDATE tidak memiliki klausa WHERE — seluruh baris tabel akan tertimpa!";
+        }
+        return null;
+    }
+
+    /// <summary>Jalankan visual EXPLAIN / EXPLAIN ANALYZE untuk analisis performa kueri (ala DBX).</summary>
+    public async Task RunExplainAsync(string? sql = null)
+    {
+        var text = (sql ?? Query).Trim().TrimEnd(';');
+        if (_session == null || text.Length == 0 || Running || !Conn.Engine.IsSql()) return;
+        Running = true; Error = null; ShowingExplain = true; Raise();
+        try
+        {
+            var explainSql = Conn.Engine switch
+            {
+                DbEngine.Postgres => $"EXPLAIN (ANALYZE, BUFFERS) {text}",
+                DbEngine.Mysql or DbEngine.Mariadb => $"EXPLAIN {text}",
+                DbEngine.Sqlite => $"EXPLAIN QUERY PLAN {text}",
+                DbEngine.Clickhouse => $"EXPLAIN {text}",
+                _ => $"EXPLAIN {text}",
+            };
+            try
+            {
+                ExplainResult = await _session.Run(explainSql);
+            }
+            catch when (Conn.Engine == DbEngine.Postgres)
+            {
+                ExplainResult = await _session.Run($"EXPLAIN {text}");
+            }
+        }
+        catch (Exception e) { Error = Errors.Text(e); }
+        Running = false;
+        Raise();
+    }
+
+    public static bool HasFullTableScan(QueryResult? r)
+    {
+        if (r == null) return false;
+        foreach (var row in r.Rows)
+        {
+            foreach (var cell in row)
+            {
+                if (cell == null) continue;
+                if (cell.Contains("Seq Scan", StringComparison.OrdinalIgnoreCase) ||
+                    cell.Contains("SCAN ", StringComparison.OrdinalIgnoreCase) ||
+                    cell.Equals("ALL", StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+        }
+        return false;
+    }
+
     public async Task Run(string? sql = null)
     {
         var text = (sql ?? Query).Trim();
         if (_session == null || text.Length == 0 || Running) return;
-        Running = true; Error = null; Raise();
+        Running = true; Error = null; ShowingExplain = false; Raise();
         try
         {
             Result = await _session.Run(text);
@@ -776,6 +1047,7 @@ internal sealed class DbWorkspace
                 Running = false;
                 await Refresh();
                 Structure = null;
+                Indexes = null;
             }
             else if (Regex.IsMatch(text, @"^\s*(insert|update|delete|replace)", RegexOptions.IgnoreCase)) Page = null;
         }
@@ -784,7 +1056,13 @@ internal sealed class DbWorkspace
         Raise();
     }
 
-    public QueryResult? ShownResult => CurrentTab switch { Tab.Browse => Page, Tab.Structure => Structure, Tab.Sql => Result, _ => null };
+    public QueryResult? ShownResult => CurrentTab switch
+    {
+        Tab.Browse => Page,
+        Tab.Structure => Structure,
+        Tab.Sql => ShowingExplain ? ExplainResult : Result,
+        _ => null,
+    };
 
     public static string ToCsv(QueryResult r)
     {
@@ -793,5 +1071,308 @@ internal sealed class DbWorkspace
         sb.AppendLine(string.Join(",", r.Columns.Select(Esc)));
         foreach (var row in r.Rows) sb.AppendLine(string.Join(",", row.Select(Esc)));
         return sb.ToString();
+    }
+
+    /// <summary>Ekspor / salin hasil sebagai tabel Markdown (ala DBX — cocok untuk laporan CSIRT &amp; GitLab).</summary>
+    public static string ToMarkdown(QueryResult r)
+    {
+        static string Esc(string? v) => (v ?? "NULL").Replace("|", "\\|").Replace("\r", "").Replace("\n", " ");
+        var sb = new StringBuilder();
+        sb.AppendLine("| " + string.Join(" | ", r.Columns.Select(Esc)) + " |");
+        sb.AppendLine("| " + string.Join(" | ", r.Columns.Select(_ => "---")) + " |");
+        foreach (var row in r.Rows)
+        {
+            var cells = Enumerable.Range(0, r.Columns.Length).Select(i => Esc(i < row.Length ? row[i] : null));
+            sb.AppendLine("| " + string.Join(" | ", cells) + " |");
+        }
+        return sb.ToString();
+    }
+
+    /// <summary>Ekspor / salin hasil sebagai TSV (Tab-Separated Values — langsung paste rapi ke Excel / Google Sheets).</summary>
+    public static string ToTsv(QueryResult r)
+    {
+        static string Esc(string? v) => (v ?? "").Replace("\t", " ").Replace("\r", "").Replace("\n", " ");
+        var sb = new StringBuilder();
+        sb.AppendLine(string.Join("\t", r.Columns.Select(Esc)));
+        foreach (var row in r.Rows)
+        {
+            var cells = Enumerable.Range(0, r.Columns.Length).Select(i => Esc(i < row.Length ? row[i] : null));
+            sb.AppendLine(string.Join("\t", cells));
+        }
+        return sb.ToString();
+    }
+
+    // MARK: CSV / JSON Parser & Table Importer (ala DBX)
+
+    public static QueryResult ParseCsvToResult(string csvText)
+    {
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var rows = new List<string?[]>();
+        var current = new List<string?>();
+        var sb = new StringBuilder();
+        bool inQuotes = false;
+
+        for (int i = 0; i < csvText.Length; i++)
+        {
+            var ch = csvText[i];
+            if (inQuotes)
+            {
+                if (ch == '"' && i + 1 < csvText.Length && csvText[i + 1] == '"') { sb.Append('"'); i++; }
+                else if (ch == '"') inQuotes = false;
+                else sb.Append(ch);
+            }
+            else
+            {
+                if (ch == '"') inQuotes = true;
+                else if (ch == ',') { current.Add(sb.ToString()); sb.Clear(); }
+                else if (ch == '\r') { }
+                else if (ch == '\n')
+                {
+                    current.Add(sb.ToString()); sb.Clear();
+                    if (current.Any(x => !string.IsNullOrEmpty(x))) rows.Add(current.ToArray());
+                    current.Clear();
+                }
+                else sb.Append(ch);
+            }
+        }
+        if (sb.Length > 0 || current.Count > 0)
+        {
+            current.Add(sb.ToString());
+            if (current.Any(x => !string.IsNullOrEmpty(x))) rows.Add(current.ToArray());
+        }
+
+        if (rows.Count == 0) return new QueryResult([], [], null, (ulong)sw.ElapsedMilliseconds, false);
+        var cols = rows[0].Select((c, idx) => string.IsNullOrWhiteSpace(c) ? $"col_{idx + 1}" : c.Trim()).ToArray();
+        var data = rows.Skip(1).Take(5000).ToArray();
+        return new QueryResult(cols, data, null, (ulong)sw.ElapsedMilliseconds, rows.Count - 1 > 5000);
+    }
+
+    public static QueryResult ParseJsonToResult(string jsonText)
+    {
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        using var doc = System.Text.Json.JsonDocument.Parse(jsonText);
+        var items = doc.RootElement.ValueKind == System.Text.Json.JsonValueKind.Array
+            ? doc.RootElement.EnumerateArray().ToList()
+            : [doc.RootElement];
+
+        var colSet = new List<string>();
+        foreach (var item in items.Take(500))
+        {
+            if (item.ValueKind != System.Text.Json.JsonValueKind.Object) continue;
+            foreach (var p in item.EnumerateObject())
+                if (!colSet.Contains(p.Name)) colSet.Add(p.Name);
+        }
+        if (colSet.Count == 0)
+        {
+            var rawRows = items.Take(5000).Select(x => new string?[] { x.ToString() }).ToArray();
+            return new QueryResult(["value"], rawRows, null, (ulong)sw.ElapsedMilliseconds, items.Count > 5000);
+        }
+
+        var rows = new List<string?[]>();
+        foreach (var item in items.Take(5000))
+        {
+            var r = new string?[colSet.Count];
+            if (item.ValueKind == System.Text.Json.JsonValueKind.Object)
+            {
+                for (int i = 0; i < colSet.Count; i++)
+                {
+                    if (item.TryGetProperty(colSet[i], out var v))
+                        r[i] = v.ValueKind == System.Text.Json.JsonValueKind.Null ? null : (v.ValueKind == System.Text.Json.JsonValueKind.String ? v.GetString() : v.GetRawText());
+                }
+            }
+            rows.Add(r);
+        }
+        return new QueryResult(colSet.ToArray(), rows.ToArray(), null, (ulong)sw.ElapsedMilliseconds, items.Count > 5000);
+    }
+
+    public async Task<int> ImportResultIntoTableAsync(DbTable t, QueryResult data)
+    {
+        if (_session == null || data.Columns.Length == 0 || data.Rows.Length == 0) return 0;
+        var tbl = QualTable(t.Schema, t.Name);
+        var cols = string.Join(", ", data.Columns.Select(QuoteIdent));
+        int inserted = 0;
+        foreach (var row in data.Rows)
+        {
+            var vals = Enumerable.Range(0, data.Columns.Length)
+                .Select(i => SqlLiteral(i < row.Length ? row[i] : null));
+            await _session.Run($"INSERT INTO {tbl} ({cols}) VALUES ({string.Join(", ", vals)});");
+            inserted++;
+        }
+        await LoadPage(t);
+        return inserted;
+    }
+
+    // MARK: Schema Diff antar 2 Workspace Database (ala DBX)
+
+    public async Task<(List<SchemaDiffItem> Diffs, string MigrationSql)> CompareSchemaWithAsync(DbWorkspace target)
+    {
+        var diffs = new List<SchemaDiffItem>();
+        var sqlSb = new StringBuilder();
+        sqlSb.AppendLine($"-- Schema Diff: {Conn.Title()} ({SelectedDb ?? ActiveDatabase})  →  {target.Conn.Title()} ({target.SelectedDb ?? target.ActiveDatabase})");
+        sqlSb.AppendLine($"-- Dibuat: {DateTime.Now:yyyy-MM-dd HH:mm:ss}");
+        sqlSb.AppendLine();
+
+        var srcDb = SelectedDb ?? ActiveDatabase ?? UserDatabases.FirstOrDefault() ?? "";
+        var dstDb = target.SelectedDb ?? target.ActiveDatabase ?? target.UserDatabases.FirstOrDefault() ?? "";
+        if (!DbTables.TryGetValue(srcDb, out var srcTbls)) { await LoadTables(srcDb); DbTables.TryGetValue(srcDb, out srcTbls); }
+        if (!target.DbTables.TryGetValue(dstDb, out var dstTbls)) { await target.LoadTables(dstDb); target.DbTables.TryGetValue(dstDb, out dstTbls); }
+        srcTbls ??= [];
+        dstTbls ??= [];
+
+        var srcMap = srcTbls.Where(x => !x.IsView).ToDictionary(x => x.Name, StringComparer.OrdinalIgnoreCase);
+        var dstMap = dstTbls.Where(x => !x.IsView).ToDictionary(x => x.Name, StringComparer.OrdinalIgnoreCase);
+
+        foreach (var (name, sTbl) in srcMap.OrderBy(k => k.Key))
+        {
+            if (!dstMap.TryGetValue(name, out var dTbl))
+            {
+                var ddl = "";
+                try { ddl = (await TableDdlAsync(sTbl)).Trim(); } catch { }
+                if (string.IsNullOrEmpty(ddl)) ddl = $"-- CREATE TABLE {target.QuoteIdent(name)} (...);";
+                if (!ddl.EndsWith(';')) ddl += ";";
+                diffs.Add(new SchemaDiffItem("+", name, "Tabel ada di sumber, belum ada di target", ddl));
+                sqlSb.AppendLine(ddl);
+                sqlSb.AppendLine();
+                continue;
+            }
+
+            if (_session == null || target._session == null) continue;
+            var sColsRes = await _session.Columns(sTbl.Schema, sTbl.Name);
+            var dColsRes = await target._session.Columns(dTbl.Schema, dTbl.Name);
+            var sCols = sColsRes.Rows.Where(r => r.Length > 0 && !string.IsNullOrEmpty(r[0])).ToDictionary(r => r[0]!, r => r.Length > 1 ? r[1] ?? "TEXT" : "TEXT", StringComparer.OrdinalIgnoreCase);
+            var dCols = dColsRes.Rows.Where(r => r.Length > 0 && !string.IsNullOrEmpty(r[0])).ToDictionary(r => r[0]!, r => r.Length > 1 ? r[1] ?? "TEXT" : "TEXT", StringComparer.OrdinalIgnoreCase);
+
+            foreach (var (col, typ) in sCols)
+            {
+                if (!dCols.TryGetValue(col, out var dTyp))
+                {
+                    var stmt = $"ALTER TABLE {target.QualTable(dTbl.Schema, dTbl.Name)} ADD COLUMN {target.QuoteIdent(col)} {typ};";
+                    diffs.Add(new SchemaDiffItem("~", name, $"Kolom baru `{col}` ({typ}) belum ada di target", stmt));
+                    sqlSb.AppendLine(stmt);
+                }
+                else if (!typ.Equals(dTyp, StringComparison.OrdinalIgnoreCase))
+                {
+                    var stmt = $"-- Ubah tipe kolom `{col}`: target `{dTyp}` → sumber `{typ}`\nALTER TABLE {target.QualTable(dTbl.Schema, dTbl.Name)} MODIFY COLUMN {target.QuoteIdent(col)} {typ};";
+                    diffs.Add(new SchemaDiffItem("~", name, $"Tipe kolom `{col}` berbeda: sumber `{typ}` vs target `{dTyp}`", stmt));
+                    sqlSb.AppendLine(stmt);
+                }
+            }
+            foreach (var (col, dTyp) in dCols)
+            {
+                if (!sCols.ContainsKey(col))
+                {
+                    var stmt = $"-- Kolom `{col}` ({dTyp}) hanya ada di target\n-- ALTER TABLE {target.QualTable(dTbl.Schema, dTbl.Name)} DROP COLUMN {target.QuoteIdent(col)};";
+                    diffs.Add(new SchemaDiffItem("-", name, $"Kolom `{col}` ({dTyp}) hanya ada di target", stmt));
+                    sqlSb.AppendLine(stmt);
+                }
+            }
+        }
+
+        foreach (var (name, _) in dstMap.OrderBy(k => k.Key))
+        {
+            if (!srcMap.ContainsKey(name))
+            {
+                var stmt = $"-- Tabel `{name}` hanya ada di target (tidak ada di sumber)\n-- DROP TABLE {target.QuoteIdent(name)};";
+                diffs.Add(new SchemaDiffItem("-", name, "Tabel hanya ada di target", stmt));
+                sqlSb.AppendLine(stmt);
+            }
+        }
+
+        return (diffs, sqlSb.ToString());
+    }
+
+    // MARK: Workspace Khusus Redis (SCAN + TYPE + TTL + CRUD ala DBX)
+
+    private static string QuoteRedisArg(string s) => s.Any(ch => char.IsWhiteSpace(ch) || ch == '"') ? "\"" + s.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"" : s;
+
+    public async Task RedisScanAsync(string? pattern = null)
+    {
+        if (_session == null || Conn.Engine != DbEngine.Redis) return;
+        RedisPattern = string.IsNullOrWhiteSpace(pattern) ? "*" : pattern.Trim();
+        Running = true; Error = null; Raise();
+        try
+        {
+            var res = await _session.Run($"SCAN 0 MATCH {QuoteRedisArg(RedisPattern)} COUNT 250");
+            var keys = new List<string>();
+            foreach (var row in res.Rows)
+            {
+                foreach (var cell in row)
+                {
+                    if (string.IsNullOrWhiteSpace(cell)) continue;
+                    // Baris pertama SCAN biasanya kursor ("0"), sisanya key
+                    if (keys.Count == 0 && long.TryParse(cell.Trim(), out _) && res.Rows.Length > 1) continue;
+                    foreach (var line in cell.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
+                    {
+                        var k = line.Trim();
+                        if (k.Length > 0 && k != "0") keys.Add(k);
+                    }
+                }
+            }
+            RedisKeys = keys.Distinct().OrderBy(k => k, StringComparer.OrdinalIgnoreCase).ToList();
+        }
+        catch (Exception e) { Error = Errors.Text(e); }
+        Running = false;
+        Raise();
+    }
+
+    public async Task RedisInspectKeyAsync(string key)
+    {
+        if (_session == null || Conn.Engine != DbEngine.Redis) return;
+        Running = true; Error = null; Raise();
+        try
+        {
+            var qk = QuoteRedisArg(key);
+            var typeRes = await _session.Run($"TYPE {qk}");
+            var type = typeRes.Rows.FirstOrDefault()?.FirstOrDefault()?.Trim().ToUpperInvariant() ?? "STRING";
+            var ttlRes = await _session.Run($"TTL {qk}");
+            long ttl = long.TryParse(ttlRes.Rows.FirstOrDefault()?.FirstOrDefault()?.Trim(), out var tv) ? tv : -1;
+
+            var valCmd = type switch
+            {
+                "HASH" => $"HGETALL {qk}",
+                "LIST" => $"LRANGE {qk} 0 200",
+                "SET" => $"SMEMBERS {qk}",
+                "ZSET" => $"ZRANGE {qk} 0 200 WITHSCORES",
+                "STREAM" => $"XRANGE {qk} - + COUNT 100",
+                _ => $"GET {qk}",
+            };
+            var valRes = await _session.Run(valCmd);
+            var raw = string.Join("\n", valRes.Rows.Select(r => string.Join("\t", r.Select(c => c ?? ""))));
+            var formatted = raw;
+            if (type == "STRING" && (raw.TrimStart().StartsWith('{') || raw.TrimStart().StartsWith('[')))
+            {
+                try
+                {
+                    using var doc = System.Text.Json.JsonDocument.Parse(raw);
+                    formatted = System.Text.Json.JsonSerializer.Serialize(doc, new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
+                }
+                catch { }
+            }
+            SelectedRedisKey = new RedisKeyInfo(key, type, ttl, raw.Length > 80 ? raw[..80] + "…" : raw, formatted);
+        }
+        catch (Exception e) { Error = Errors.Text(e); }
+        Running = false;
+        Raise();
+    }
+
+    public async Task RedisSetStringAsync(string key, string value, long? ttlSeconds = null)
+    {
+        if (_session == null || Conn.Engine != DbEngine.Redis) return;
+        await _session.Run($"SET {QuoteRedisArg(key)} {QuoteRedisArg(value)}");
+        if (ttlSeconds is { } t)
+        {
+            if (t > 0) await _session.Run($"EXPIRE {QuoteRedisArg(key)} {t}");
+            else if (t < 0) await _session.Run($"PERSIST {QuoteRedisArg(key)}");
+        }
+        await RedisScanAsync(RedisPattern);
+        await RedisInspectKeyAsync(key);
+    }
+
+    public async Task RedisDeleteKeyAsync(string key)
+    {
+        if (_session == null || Conn.Engine != DbEngine.Redis) return;
+        await _session.Run($"DEL {QuoteRedisArg(key)}");
+        if (SelectedRedisKey?.Key == key) SelectedRedisKey = null;
+        await RedisScanAsync(RedisPattern);
     }
 }

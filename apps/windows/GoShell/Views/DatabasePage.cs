@@ -40,6 +40,79 @@ internal sealed class DatabasePage : PageBase
         if (_ws == null) RenderList(); else RenderWorkspace();
     }
 
+    /// <summary>Lapis 1: Baris Tab Koneksi Database di atas halaman (bisa buka banyak server/engine sekaligus).</summary>
+    private UIElement? BuildConnectionTabBar()
+    {
+        if (M.DbWorkspaces.Count == 0) return null;
+        var row = Ui.Row(4);
+        foreach (var w in M.DbWorkspaces)
+        {
+            var wsItem = w;
+            var active = M.ActiveDbWorkspaceId == wsItem.Id;
+            var preset = DbPreset.Find(wsItem.Conn);
+            var dotColor = wsItem.State switch
+            {
+                DbWorkspace.Status.Ready => Theme.Green,
+                DbWorkspace.Status.Failed => "#E5484D",
+                _ => Theme.Orange,
+            };
+            var dot = new Border { Width = 7, Height = 7, CornerRadius = new CornerRadius(4), Background = Theme.Brush(dotColor) };
+            var badge = new Border
+            {
+                Background = Theme.Brush(preset.Color, 0.2), CornerRadius = new CornerRadius(4), Padding = new Thickness(4, 1, 4, 1),
+                Child = Ui.Text(preset.Abbr, 9.5, FontWeights.Bold, Theme.Brush(preset.Color))
+            };
+            var title = Ui.Text(wsItem.Conn.Title(), 12, active ? FontWeights.SemiBold : FontWeights.Normal, active ? Theme.Text : Theme.Text2)
+                .With(t => { t.MaxWidth = 170; t.TextTrimming = TextTrimming.CharacterEllipsis; });
+            var close = Ui.IconBtn(G.Close, "Tutup koneksi database ini", () => M.CloseDatabase(wsItem), size: 9);
+            close.Padding = new Thickness(4, 2, 4, 2);
+
+            var tabBtn = Ui.Plain(Ui.Row(6, dot, badge, title), () => M.ActivateDatabase(wsItem), new Thickness(8, 5, 4, 5));
+            var pill = new Border
+            {
+                Background = active ? Theme.Card : Theme.Ink(0.04),
+                BorderBrush = active ? Theme.AccentBrush : Theme.Ink(0.08),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(8),
+                Child = Ui.Row(2, tabBtn, close),
+            };
+            row.Children.Add(pill);
+        }
+
+        // Tombol '+' kembali ke daftar kartu koneksi tanpa menutup tab yang sudah terbuka
+        bool onList = M.ActiveDbWorkspaceId == null;
+        var addTab = Ui.Plain(Ui.Row(5, Ui.Icon(G.Add, 11, onList ? Theme.AccentBrush : Theme.Text2), Ui.Text("Koneksi", 11.5, onList ? FontWeights.SemiBold : FontWeights.Normal, onList ? Theme.Text : Theme.Text2)),
+            () => M.ActivateDatabase(null), new Thickness(8, 5, 8, 5));
+        addTab.Background = onList ? Theme.Brush(Theme.Accent, 0.14) : Theme.Ink(0.04);
+        addTab.CornerRadius = new CornerRadius(8);
+        ToolTipService.SetToolTip(addTab, "Buka daftar koneksi database untuk menambah tab koneksi lain");
+        row.Children.Add(addTab);
+
+        var sqlWorkspaces = M.DbWorkspaces.Where(w => w.State == DbWorkspace.Status.Ready && w.Conn.Engine.IsSql()).ToList();
+        UIElement? diffBtn = sqlWorkspaces.Count >= 1
+            ? Ui.Secondary("Schema Diff", G.Structure, () => _ = SchemaDiffDialog(sqlWorkspaces))
+            : null;
+        if (diffBtn is Button db) db.Padding = new Thickness(9, 4, 9, 5);
+
+        var scroller = new ScrollViewer
+        {
+            Content = row,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollMode = ScrollMode.Auto,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            VerticalScrollMode = ScrollMode.Disabled,
+        };
+        var bar = Ui.Columns("*,Auto", 8, scroller, diffBtn);
+        bar.Padding = new Thickness(14, 7, 14, 7);
+        return new Border
+        {
+            Child = bar,
+            Background = Theme.Panel,
+            BorderBrush = Theme.Ink(0.08),
+            BorderThickness = new Thickness(0, 0, 0, 1),
+        };
+    }
+
     // MARK: Daftar koneksi
 
     private static Border EngineBadge(DbPreset p, double size = 40) => new()
@@ -51,13 +124,37 @@ internal sealed class DatabasePage : PageBase
     private void RenderList()
     {
         Children.Clear();
-        var header = Ui.Header("Database", "PostgreSQL, MySQL, SQL Server, SQLite, Redis, MongoDB, ClickHouse — langsung atau lewat tunnel SSH.",
+        var impMenu = new MenuFlyout();
+        void AddImp(string text, string glyph, Action act)
+        {
+            var mi = new MenuFlyoutItem { Text = text, Icon = new FontIcon { Glyph = glyph } };
+            mi.Click += (_, _) => act();
+            impMenu.Items.Add(mi);
+        }
+        AddImp("Pindai Klien Lokal (TablePlus / DBeaver / DBX)…", G.Search, () => _ = ScanLocalDbClientsDialog());
+        AddImp("Tempel Connection URI / .env (postgres://, mysql://, redis://)…", G.Globe, () => _ = ImportUriDialog());
+        impMenu.Items.Add(new MenuFlyoutSeparator());
+        AddImp("Impor dari Navicat (.ncx XML + dekripsi password)…", G.Upload, () => _ = ImportDbFileDialog("Navicat (.ncx)", [".ncx", ".xml"]));
+        AddImp("Impor dari TablePlus (Connections.plist / .tableplusconnection)…", G.Upload, () => _ = ImportDbFileDialog("TablePlus", [".plist", ".tableplusconnection", ".xml"]));
+        AddImp("Impor dari DBX / DBeaver / JSON…", G.Upload, () => _ = ImportDbFileDialog("DBX / DBeaver / JSON", [".json"]));
+        impMenu.Items.Add(new MenuFlyoutSeparator());
+        AddImp("Ekspor Daftar Koneksi (JSON)…", G.Download, () => _ = ExportDbConnectionsDialog());
+
+        var importBtn = Ui.Secondary("Impor ▾", G.Upload, () => { });
+        importBtn.Flyout = impMenu;
+
+        var previewBtn = Ui.Secondary("Pratinjau File", G.Document, () => _ = PreviewLocalDataFileDialog());
+        ToolTipService.SetToolTip(previewBtn, "Buka & pratinjau cepat file .csv, .json, atau .sqlite lokal (ala DBX)");
+
+        var header = Ui.Header("Database", "PostgreSQL, MySQL, SQL Server, SQLite, Redis, MongoDB, ClickHouse — multi-tab, langsung atau lewat tunnel SSH.",
             TeamUi.ScopeFilter(_scopeFilter, i => { _scopeFilter = i; RenderList(); }),
+            previewBtn,
+            importBtn,
             Ui.Primary("Koneksi Baru", G.Add, () => _ = PickEngine()));
         var col = Ui.Col(22, header);
         var dbs = M.Databases.Where(c => TeamUi.MatchScope(_scopeFilter, c.TeamId)).ToArray();
         if (M.Databases.Length == 0)
-            col.Children.Add(Ui.EmptyState(G.Database, "Belum ada koneksi database", "Simpan koneksi database (password ikut terenkripsi di vault), lalu jelajahi tabelnya seperti phpMyAdmin.",
+            col.Children.Add(Ui.EmptyState(G.Database, "Belum ada koneksi database", "Simpan koneksi database (password ikut terenkripsi di vault), atau impor langsung dari Navicat, TablePlus, DBX, DBeaver, maupun Connection URI.",
                 Ui.Primary("Koneksi Baru", G.Add, () => _ = PickEngine())));
         else if (dbs.Length == 0)
             col.Children.Add(Ui.Secondary("Tidak ada koneksi database pada filter ini.").With(t => { t.HorizontalAlignment = HorizontalAlignment.Center; t.Margin = new Thickness(0, 60, 0, 0); }));
@@ -71,7 +168,11 @@ internal sealed class DatabasePage : PageBase
             };
             col.Children.Add(rep);
         }
-        Children.Add(Ui.Scroll(col));
+        var scroll = Ui.Scroll(col);
+        if (BuildConnectionTabBar() is { } tabBar)
+            Children.Add(Ui.Rows("Auto,*", 0, tabBar, scroll));
+        else
+            Children.Add(scroll);
     }
 
     private FrameworkElement Card(DbConnection c, int index)
@@ -89,8 +190,9 @@ internal sealed class DatabasePage : PageBase
             return t;
         }
         static Grid Line(string glyph, TextBlock text) => Ui.Columns("Auto,*", 6, Ui.Icon(glyph, 11, Theme.Text3), Fit(text));
+        bool isOpen = M.DbWorkspaces.Any(w => w.Conn.Id == c.Id);
         var info = Ui.Col(3,
-            Ui.Row(6, Fit(Ui.Text(c.Title(), 15, FontWeights.SemiBold)), TeamUi.Badge(c.TeamId, c.ProposedTeamId, c.StripSecrets)),
+            Ui.Row(6, Fit(Ui.Text(c.Title(), 15, FontWeights.SemiBold)), isOpen ? Ui.Badge("Terbuka", Theme.Green) : null, TeamUi.Badge(c.TeamId, c.ProposedTeamId, c.StripSecrets)),
             Fit(Ui.Text(p.Name, 11.5, fg: Theme.Text2)));
         var isMemberRo = M.IsMemberTeamRecord(c.TeamId);
         var top = Ui.Columns("Auto,*,Auto", 12, EngineBadge(p), info, Ui.Row(2,
@@ -100,9 +202,11 @@ internal sealed class DatabasePage : PageBase
             Line(c.Engine == DbEngine.Sqlite ? G.Document : G.Globe, Ui.Text(where, 11.5, fg: Theme.Text2, mono: true)),
             tunnel != null ? Line(G.Forward, Ui.Text($"Tunnel SSH lewat {tunnel.Title()}", 11.5, fg: Theme.Text2)) : null,
             string.IsNullOrEmpty(c.Database) ? null : Line(G.Database, Ui.Text(c.Database, 11.5, fg: Theme.Text2)));
-        var open = Ui.Primary("Buka", G.Bolt, () => _ = M.OpenDatabase(c)).With(b => b.HorizontalAlignment = HorizontalAlignment.Stretch);
+        var open = Ui.Primary(isOpen ? "Buka Tab Aktif" : "Buka", G.Bolt, () => _ = M.OpenDatabase(c)).With(b => b.HorizontalAlignment = HorizontalAlignment.Stretch);
+        var openNew = isOpen ? Ui.IconBtn(G.Add, "Buka di tab koneksi baru", () => _ = M.OpenDatabase(c, forceNewTab: true)) : null;
+        var foot = openNew != null ? (UIElement)Ui.Columns("*,Auto", 6, open, openNew) : open;
         // Tombol "Buka" selalu di dasar kartu walau baris meta lebih sedikit
-        var card = Ui.HoverCard(Ui.Rows("Auto,*,Auto", 12, top, meta, open), 16, 16);
+        var card = Ui.HoverCard(Ui.Rows("Auto,*,Auto", 12, top, meta, foot), 16, 16);
         card.DoubleTapped += (_, _) => _ = M.OpenDatabase(c);
         Ui.HoverLift(card);
         Ui.StaggerIn(card, index);
@@ -274,36 +378,37 @@ internal sealed class DatabasePage : PageBase
         var ws = _ws;
         if (ws == null) { RenderList(); return; }
         Children.Clear();
+        var topBar = BuildConnectionTabBar();
+        UIElement body;
         if (ws.State == DbWorkspace.Status.Connecting)
         {
-            Children.Add(Ui.Col(12, new ProgressRing { IsActive = true, Width = 34, Height = 34 }, Ui.Secondary($"Menyambung ke {ws.Conn.Title()}…"))
-                .With(c => { c.HorizontalAlignment = HorizontalAlignment.Center; c.VerticalAlignment = VerticalAlignment.Center; }));
-            return;
+            body = Ui.Col(12, new ProgressRing { IsActive = true, Width = 34, Height = 34 }, Ui.Secondary($"Menyambung ke {ws.Conn.Title()}…"))
+                .With(c => { c.HorizontalAlignment = HorizontalAlignment.Center; c.VerticalAlignment = VerticalAlignment.Center; });
         }
-        if (ws.State == DbWorkspace.Status.Failed)
+        else if (ws.State == DbWorkspace.Status.Failed)
         {
-            var col = Ui.Col(12,
+            body = Ui.Col(12,
                 Ui.Icon(G.Warning, 34, Theme.Brush(Theme.Orange)).With(i => i.HorizontalAlignment = HorizontalAlignment.Center),
                 Ui.Text("Gagal tersambung", 18, FontWeights.Bold).With(t => t.HorizontalAlignment = HorizontalAlignment.Center),
                 Ui.Secondary(ws.FailMessage ?? "", 13, true).With(t => { t.MaxWidth = 480; t.TextAlignment = TextAlignment.Center; t.HorizontalAlignment = HorizontalAlignment.Center; }),
-                Ui.Row(8, Ui.Primary("Coba lagi", G.Refresh, () => _ = ws.Connect(M.SshTarget(ws.Conn.SshHostId))), Ui.Secondary("Kembali", null, M.CloseDatabase))
-                    .With(r => r.HorizontalAlignment = HorizontalAlignment.Center));
-            col.HorizontalAlignment = HorizontalAlignment.Center;
-            col.VerticalAlignment = VerticalAlignment.Center;
-            Children.Add(col);
-            return;
+                Ui.Row(8, Ui.Primary("Coba lagi", G.Refresh, () => _ = ws.Connect(M.SshTarget(ws.Conn.SshHostId))), Ui.Secondary("Tutup Tab", null, () => M.CloseDatabase(ws)))
+                    .With(r => r.HorizontalAlignment = HorizontalAlignment.Center))
+                .With(c => { c.HorizontalAlignment = HorizontalAlignment.Center; c.VerticalAlignment = VerticalAlignment.Center; });
         }
-        var main = Main(ws);
-        // Daftar database & tabel di kiri bisa disembunyikan (diingat antar sesi)
-        var g = Settings.Bool(Settings.DbShowTree, true) ? Ui.Columns("268,*", 0, Tree(ws), main) : Ui.Columns("*", 0, main);
-        Children.Add(g);
+        else
+        {
+            var main = Main(ws);
+            // Daftar database & tabel di kiri bisa disembunyikan (diingat antar sesi)
+            body = Settings.Bool(Settings.DbShowTree, true) ? Ui.Columns("268,*", 0, Tree(ws), main) : Ui.Columns("*", 0, main);
+        }
+        Children.Add(topBar != null ? Ui.Rows("Auto,*", 0, topBar, body) : body);
     }
 
     private UIElement Tree(DbWorkspace ws)
     {
         var p = DbPreset.Find(ws.Conn);
         var head = Ui.Columns("Auto,*,Auto", 10, EngineBadge(p, 30), Ui.Col(1, Ui.Text(ws.Conn.Title(), 13, FontWeights.SemiBold), Ui.Text(p.Name, 10.5, fg: Theme.Text2)),
-            Ui.IconBtn(G.Close, "Tutup koneksi", M.CloseDatabase, size: 10));
+            Ui.IconBtn(G.Close, "Tutup koneksi", () => M.CloseDatabase(ws), size: 10));
         var list = Ui.Col(1);
         var search = new TextBox { PlaceholderText = "Cari tabel…", Text = _treeFilter };
         search.TextChanged += (_, _) => { _treeFilter = search.Text; RefreshTreeList(ws, list); };
@@ -358,9 +463,25 @@ internal sealed class DatabasePage : PageBase
             var row = Ui.Columns("Auto,*,Auto", 7, Ui.Icon(table.IsView ? G.Eye : G.Table, 11, sel ? Theme.AccentBrush : Theme.Text2),
                 Ui.Text(table.Name, 12, sel ? FontWeights.SemiBold : FontWeights.Normal, sel ? Theme.Text : Theme.Text2),
                 table.RowsText() is { } rt ? Ui.Text(rt, 10, fg: Theme.Text3) : null);
-            var b = Ui.Plain(row, () => _ = ws.OpenTable(table, db), new Thickness(30, 4, 8, 4));
+            var b = Ui.Plain(row, () =>
+            {
+                var ctrl = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(Windows.System.VirtualKey.Control).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+                _ = ctrl ? ws.OpenTableInNewTab(table, db) : ws.OpenTable(table, db);
+            }, new Thickness(30, 4, 8, 4));
             b.HorizontalAlignment = HorizontalAlignment.Stretch;
             b.Background = sel ? Theme.Brush(Theme.Accent, 0.12) : new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+            var tm = new MenuFlyout();
+            var mNew = new MenuFlyoutItem { Text = "Buka di Tab Baru", Icon = new FontIcon { Glyph = G.Add } };
+            mNew.Click += (_, _) => _ = ws.OpenTableInNewTab(table, db);
+            tm.Items.Add(mNew);
+            if (!table.IsView && ws.Conn.Engine.IsSql())
+            {
+                var mDdl = new MenuFlyoutItem { Text = "Lihat DDL…", Icon = new FontIcon { Glyph = G.Code } };
+                mDdl.Click += (_, _) => _ = ShowDdl(ws, table);
+                tm.Items.Add(mDdl);
+            }
+            b.ContextFlyout = tm;
+            ToolTipService.SetToolTip(b, "Klik untuk buka · Ctrl+Klik atau klik kanan untuk Tab Baru");
             list.Children.Add(b);
         }
     }
@@ -388,7 +509,7 @@ internal sealed class DatabasePage : PageBase
         treeBtn.KeyboardAcceleratorPlacementMode = Microsoft.UI.Xaml.Input.KeyboardAcceleratorPlacementMode.Hidden;
         crumbs.Children.Insert(0, treeBtn);
         // Tombol tutup koneksi ada di kepala daftar tabel; saat daftar disembunyikan, tampilkan di sini
-        if (!showTree) crumbs.Children.Insert(0, Ui.IconBtn(G.Back, "Tutup koneksi", M.CloseDatabase));
+        if (!showTree) crumbs.Children.Insert(0, Ui.IconBtn(G.Back, "Tutup koneksi", () => M.CloseDatabase(ws)));
         var exportBtn = ws.ShownResult is { Columns.Length: > 0 } ? ExportMenu(ws) : null;
         var ddlBtn = ws.SelectedTable is { IsView: false } && ws.Conn.Engine.IsSql()
             ? Ui.Secondary("DDL", G.Code, () => _ = ShowDdl(ws)) : null;
@@ -399,7 +520,42 @@ internal sealed class DatabasePage : PageBase
             exportBtn);
         var top = Ui.Columns("*,Auto", 8, crumbs, actions);
 
-        // Tab
+        // Lapis 2: Baris Sub-Tab (multi tabel & multi lembar SQL dalam 1 koneksi)
+        var subRow = Ui.Row(4);
+        foreach (var sub in ws.SubTabs)
+        {
+            var s = sub;
+            var on = ws.ActiveSubTab == s;
+            var glyph = s.IsSqlOnly ? G.Code : (s.SelectedTable != null ? (s.SelectedTable.IsView ? G.Eye : G.Table) : G.Database);
+            var stBtn = Ui.Plain(Ui.Row(5, Ui.Icon(glyph, 11, on ? Theme.AccentBrush : Theme.Text2),
+                Ui.Text(s.Title, 11.5, on ? FontWeights.SemiBold : FontWeights.Normal, on ? Theme.Text : Theme.Text2)),
+                () => _ = ws.SwitchSubTab(s), new Thickness(8, 4, 4, 4));
+            var sClose = ws.SubTabs.Count > 1 ? Ui.IconBtn(G.Close, "Tutup sub-tab", () => ws.CloseSubTab(s), size: 8.5).With(x => x.Padding = new Thickness(3, 1, 4, 1)) : null;
+            subRow.Children.Add(new Border
+            {
+                Background = on ? Theme.Brush(Theme.Accent, 0.14) : Theme.Ink(0.04),
+                BorderBrush = on ? Theme.Brush(Theme.Accent, 0.4) : Theme.Ink(0.06),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(7),
+                Child = sClose != null ? (UIElement)Ui.Row(1, stBtn, sClose) : stBtn,
+            });
+        }
+        var newSqlTabBtn = Ui.Plain(Ui.Row(4, Ui.Icon(G.Add, 10, Theme.AccentBrush), Ui.Text("SQL", 11.5, FontWeights.SemiBold, Theme.AccentBrush)),
+            () => ws.NewSqlTab(), new Thickness(8, 4, 8, 4));
+        newSqlTabBtn.Background = Theme.Brush(Theme.Accent, 0.08);
+        newSqlTabBtn.CornerRadius = new CornerRadius(7);
+        ToolTipService.SetToolTip(newSqlTabBtn, "Buka lembar kueri SQL baru di tab terpisah");
+        subRow.Children.Add(newSqlTabBtn);
+        var subBar = new ScrollViewer
+        {
+            Content = subRow,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollMode = ScrollMode.Auto,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            VerticalScrollMode = ScrollMode.Disabled,
+        };
+
+        // Tab mode dalam sub-tab (Ringkasan / Telusuri / Struktur / Cari / SQL / Diagram)
         var tabs = Ui.Row(4);
         foreach (var t in ws.AvailableTabs)
         {
@@ -413,15 +569,17 @@ internal sealed class DatabasePage : PageBase
         UIElement content = ws.CurrentTab switch
         {
             DbWorkspace.Tab.Browse => Browse(ws),
-            DbWorkspace.Tab.Structure => ws.Structure is { } s ? new ResultGrid(s, 0, "Kunci") : Loading(ws),
+            DbWorkspace.Tab.Structure => StructureView(ws),
             DbWorkspace.Tab.Search => SearchForm(ws),
             DbWorkspace.Tab.Sql => Sql(ws),
             DbWorkspace.Tab.Diagram => Diagram(ws),
-            _ => ws.SelectedDb == null ? ServerOverview(ws) : DbOverview(ws),
+            _ => ws.Conn.Engine == DbEngine.Redis
+                ? RedisWorkspaceView(ws)
+                : (ws.SelectedDb == null ? ServerOverview(ws) : DbOverview(ws)),
         };
         var error = ws.Error is { } e ? new InfoBar { Severity = InfoBarSeverity.Error, Message = e, IsOpen = true, IsClosable = true }.With(i => i.Closed += (_, _) => ws.Error = null) : null;
-        var root = Ui.Rows("Auto,Auto,Auto,*", 10, top, tabs, error, content);
-        root.Padding = new Thickness(20, 14, 20, 16);
+        var root = Ui.Rows("Auto,Auto,Auto,Auto,*", 8, top, subBar, tabs, error, content);
+        root.Padding = new Thickness(20, 12, 20, 16);
         return root;
     }
 
@@ -465,6 +623,10 @@ internal sealed class DatabasePage : PageBase
             var previewBtn = Ui.Secondary("Pratinjau SQL", G.Code, () => _ = PreviewStagedSqlDialog(ws));
             var discardBtn = Ui.Secondary("Batalkan", G.Close, ws.DiscardStaged);
             var commitBtn = Ui.Primary("Simpan Perubahan (Ctrl+S)", G.Save, () => _ = CommitStaged(ws));
+            var stagedParts = new List<string>();
+            if (ws.StagedInserts.Count > 0) stagedParts.Add($"+{ws.StagedInserts.Count} baris baru");
+            if (ws.StagedCells.Count > 0) stagedParts.Add($"{ws.StagedCells.Count} sel diedit");
+            if (ws.StagedDeletes.Count > 0) stagedParts.Add($"{ws.StagedDeletes.Count} baris hapus");
             stagingBar = new Border
             {
                 Background = Theme.Brush("#F59E0B", 0.14),
@@ -474,7 +636,7 @@ internal sealed class DatabasePage : PageBase
                 Padding = new Thickness(12, 8, 12, 8),
                 Child = Ui.Columns("*,Auto,Auto,Auto", 8,
                     Ui.Row(8, Ui.Icon(G.Edit, 13, Theme.Brush("#F59E0B")),
-                        Ui.Text($"{ws.StagedCells.Count} sel diedit · {ws.StagedDeletes.Count} baris ditandai hapus (belum dieksekusi)", 12.5, FontWeights.SemiBold)),
+                        Ui.Text($"{string.Join(" · ", stagedParts)} (belum dieksekusi)", 12.5, FontWeights.SemiBold)),
                     previewBtn, discardBtn, commitBtn),
             };
         }
@@ -533,9 +695,11 @@ internal sealed class DatabasePage : PageBase
         }
         var perColumn = Ui.Plain(Ui.Row(6, Ui.Icon(G.Search, 12, Theme.Text2), Ui.Text("Cari per kolom", 12.5, fg: Theme.Text2)),
             () => _ = ws.SetTab(DbWorkspace.Tab.Search), new Thickness(6, 4, 6, 4));
+        var importDataBtn = ws.SelectedTable is { IsView: false }
+            ? Ui.Secondary("Impor CSV/JSON", G.Upload, () => _ = ImportTableDataDialog(ws)) : null;
         var addRowBtn = ws.SelectedTable is { IsView: false }
             ? Ui.Primary("Tambah Baris", G.Add, () => _ = InsertRowDialog(ws)) : null;
-        return Ui.Columns("*,Auto,Auto", 10, left, perColumn, addRowBtn);
+        return Ui.Columns("*,Auto,Auto,Auto", 8, left, perColumn, importDataBtn, addRowBtn);
     }
 
     /// <summary>Tab "Cari" ala phpMyAdmin: satu baris per kolom — operator & nilai — lalu Kirim.</summary>
@@ -602,8 +766,9 @@ internal sealed class DatabasePage : PageBase
         };
         box.Text = ws.Query;
         box.TextChanged += (_, _) => ws.Query = box.Text;
+        string GetTargetSql() => box.SelectionLength > 0 ? box.SelectedText : box.Text;
         var run = new Microsoft.UI.Xaml.Input.KeyboardAccelerator { Key = Windows.System.VirtualKey.Enter, Modifiers = Windows.System.VirtualKeyModifiers.Control };
-        run.Invoked += (s, e) => { e.Handled = true; _ = ws.Run(); };
+        run.Invoked += (s, e) => { e.Handled = true; _ = RunSqlWithGuardAsync(ws, GetTargetSql()); };
         box.KeyboardAccelerators.Add(run);
         _sqlBox = box;
         var hist = new DropDownButton { Content = Ui.Row(6, Ui.Icon(G.History, 12), Ui.Text("Riwayat", 12.5)), IsEnabled = ws.History.Count > 0 };
@@ -681,16 +846,34 @@ internal sealed class DatabasePage : PageBase
             var f = await picker.PickSingleFileAsync();
             if (f != null) { var txt = await File.ReadAllTextAsync(f.Path); ws.Query = txt; box.Text = txt.Replace("\r\n", "\n").Replace("\r", "\n").Replace("\n", "\r\n"); M.Flash($"Dimuat: {f.Name}"); }
         });
-        var runBtn = Ui.Primary("Jalankan", G.Play, () => _ = ws.Run());
-        ToolTipService.SetToolTip(runBtn, "Ctrl+Enter");
+        var explainBtn = ws.Conn.Engine.IsSql()
+            ? Ui.Secondary("Explain", G.Search, () => _ = ws.RunExplainAsync(GetTargetSql())).With(b => { b.IsEnabled = !ws.Running; ToolTipService.SetToolTip(b, "Analisis rencana eksekusi kueri (EXPLAIN / EXPLAIN ANALYZE)"); })
+            : null;
+        var runBtn = Ui.Primary("Jalankan", G.Play, () => _ = RunSqlWithGuardAsync(ws, GetTargetSql()));
+        ToolTipService.SetToolTip(runBtn, "Ctrl+Enter · blok sebagian teks untuk menjalankan kueri terpilih saja");
         runBtn.IsEnabled = !ws.Running;
-        UIElement status = ws.Result is { } r
-            ? Ui.Row(6, Ui.Text(r.Columns.Length == 0 ? (r.Affected is { } a ? $"{a} baris terpengaruh" : "Selesai") : $"{r.Rows.Length:N0} baris" + (r.Truncated ? " (dipotong)" : ""), 12.5, FontWeights.Medium),
+        var activeRes = ws.ShowingExplain ? ws.ExplainResult : ws.Result;
+        UIElement status = activeRes is { } r
+            ? Ui.Row(6,
+                ws.ShowingExplain ? Ui.Badge("EXPLAIN", Theme.Accent2) : null,
+                Ui.Text(r.Columns.Length == 0 ? (r.Affected is { } a ? $"{a} baris terpengaruh" : "Selesai") : $"{r.Rows.Length:N0} baris" + (r.Truncated ? " (dipotong)" : ""), 12.5, FontWeights.Medium),
                 Ui.Text($"· {r.ElapsedMs} ms", 12, fg: Theme.Text2))
-            : Ui.Text("Tulis query lalu tekan Jalankan", 12, fg: Theme.Text2);
-        var bar = Ui.Columns("*,Auto,Auto,Auto,Auto,Auto,Auto", 6, status, tblMenuBtn, savedBtn, importSqlBtn, fmtBtn, hist, runBtn);
-        UIElement result = ws.Result is { } res ? new ResultGrid(res) : new Border();
-        return Ui.Rows("Auto,Auto,*", 10, box, bar, result);
+            : Ui.Text("Tulis query lalu tekan Jalankan (blok sebagian teks untuk Run Selected)", 12, fg: Theme.Text2);
+        var bar = Ui.Columns("*,Auto,Auto,Auto,Auto,Auto,Auto,Auto", 6, status, tblMenuBtn, savedBtn, importSqlBtn, fmtBtn, hist, explainBtn, runBtn);
+        UIElement? explainWarn = ws.ShowingExplain && DbWorkspace.HasFullTableScan(ws.ExplainResult)
+            ? new InfoBar
+            {
+                Severity = InfoBarSeverity.Warning,
+                IsOpen = true,
+                IsClosable = false,
+                Title = "Terdeteksi Full Table Scan",
+                Message = "Rencana eksekusi menunjukkan pemindaian penuh tabel (Seq Scan / ALL / SCAN). Pertimbangkan menambahkan indeks pada kolom filter/JOIN.",
+            }
+            : null;
+        UIElement result = activeRes is { } res ? new ResultGrid(res) : new Border();
+        return explainWarn != null
+            ? Ui.Rows("Auto,Auto,Auto,*", 8, box, bar, explainWarn, result)
+            : Ui.Rows("Auto,Auto,*", 10, box, bar, result);
     }
 
     private UIElement ServerOverview(DbWorkspace ws)
@@ -794,7 +977,10 @@ internal sealed class DatabasePage : PageBase
         Add("Ekspor CSV…", G.Table, () => ExportCsv(ws));
         Add("Ekspor JSON…", G.Code, () => ExportFile(ws, ".json", "JSON", r => DbWorkspace.ToJson(r)));
         Add("Ekspor SQL INSERT…", G.Database, () => ExportFile(ws, ".sql", "SQL", r => DbWorkspace.ToSqlInserts(r, ws.SelectedTable?.Name ?? "tabel")));
+        Add("Ekspor Markdown Table (.md)…", G.Document, () => ExportFile(ws, ".md", "Markdown", r => DbWorkspace.ToMarkdown(r)));
         f.Items.Add(new MenuFlyoutSeparator());
+        Add("Salin sebagai Markdown Table", G.Copy, () => { if (ws.ShownResult is { } r) { Ui.CopyText(DbWorkspace.ToMarkdown(r)); M.Flash("Tabel Markdown disalin"); } return Task.CompletedTask; });
+        Add("Salin sebagai TSV (Excel / Sheets)", G.Copy, () => { if (ws.ShownResult is { } r) { Ui.CopyText(DbWorkspace.ToTsv(r)); M.Flash("TSV disalin — siap paste ke Excel"); } return Task.CompletedTask; });
         Add("Salin sebagai JSON", G.Copy, () => { if (ws.ShownResult is { } r) { Ui.CopyText(DbWorkspace.ToJson(r)); M.Flash("JSON disalin"); } return Task.CompletedTask; });
         Add("Salin sebagai SQL INSERT", G.Copy, () => { if (ws.ShownResult is { } r) { Ui.CopyText(DbWorkspace.ToSqlInserts(r, ws.SelectedTable?.Name ?? "tabel")); M.Flash("SQL INSERT disalin"); } return Task.CompletedTask; });
         b.Flyout = f;
@@ -813,9 +999,10 @@ internal sealed class DatabasePage : PageBase
         M.Flash($"Disimpan ke {f.Name}");
     }
 
-    private async Task ShowDdl(DbWorkspace ws)
+    private async Task ShowDdl(DbWorkspace ws, DbTable? tableOverride = null)
     {
-        if (ws.SelectedTable is not { } t) return;
+        var t = tableOverride ?? ws.SelectedTable;
+        if (t == null) return;
         try
         {
             var ddl = await ws.TableDdlAsync(t);
@@ -865,7 +1052,22 @@ internal sealed class DatabasePage : PageBase
         var content = Ui.Col(10, new ScrollViewer { Content = list, MaxHeight = 320 }, Ui.Caps("Pratinjau SQL"), preview);
         content.Width = 540;
         var d = Ui.Dialog($"Tambah Baris — {t.Name}", content, "Eksekusi INSERT");
-        if (await d.ShowAsync() != ContentDialogResult.Primary) return;
+        d.SecondaryButtonText = "+ Ke Staging (Hijau)";
+        var res = await d.ShowAsync();
+        if (res == ContentDialogResult.None) return;
+        if (res == ContentDialogResult.Secondary)
+        {
+            var map = new Dictionary<string, string?>();
+            foreach (var (c, b) in inputs)
+            {
+                if (string.IsNullOrEmpty(b.Text)) continue;
+                map[c] = b.Text.Equals("NULL", StringComparison.OrdinalIgnoreCase) ? null : b.Text;
+            }
+            if (map.Count == 0) return;
+            ws.StageInsertRow(map);
+            M.Flash("Baris baru ditambahkan ke staging (hijau) — tekan Ctrl+S untuk menyimpan");
+            return;
+        }
         var sql = BuildInsert();
         if (sql.StartsWith("--")) return;
         try
@@ -896,5 +1098,327 @@ internal sealed class DatabasePage : PageBase
         if (f == null) return;
         await File.WriteAllTextAsync(f.Path, DbWorkspace.ToCsv(r), new System.Text.UTF8Encoding(true));
         M.Flash($"Disimpan ke {f.Name}");
+    }
+
+    // MARK: Fitur Adopsi DBX — Guard SQL Destruktif, Struktur (Indexes+FK), Redis Workspace, Impor & Schema Diff
+
+    private async Task RunSqlWithGuardAsync(DbWorkspace ws, string sql)
+    {
+        if (string.IsNullOrWhiteSpace(sql)) return;
+        if (DbWorkspace.AnalyzeDestructiveSql(sql) is { } reason)
+        {
+            var preview = new TextBox { IsReadOnly = true, AcceptsReturn = true, FontFamily = Theme.MonoFont, FontSize = 12, MaxHeight = 140, Width = 480 };
+            preview.Text = sql.Trim().Replace("\r\n", "\n").Replace("\r", "\n").Replace("\n", "\r\n");
+            var warn = Ui.Col(10,
+                new InfoBar { Severity = InfoBarSeverity.Warning, IsOpen = true, IsClosable = false, Title = "Konfirmasi Kueri Berbahaya", Message = reason },
+                Ui.Secondary($"Target: {ws.Conn.Title()} ({ws.SelectedDb ?? ws.ActiveDatabase ?? "-"})", 12),
+                preview);
+            var dlg = Ui.Dialog("Peringatan Kueri Destruktif", warn, "Tetap Jalankan", "Batal");
+            if (await dlg.ShowAsync() != ContentDialogResult.Primary) return;
+        }
+        await ws.Run(sql);
+    }
+
+    private UIElement StructureView(DbWorkspace ws)
+    {
+        if (ws.Structure is not { } s) return Loading(ws);
+        var col = Ui.Col(14,
+            Ui.Col(6, Ui.Caps($"Kolom ({s.Rows.Length})"), new ResultGrid(s, 0, "Kunci").With(g => g.MaxHeight = 360)));
+
+        if (ws.Indexes is { Columns.Length: > 0, Rows.Length: > 0 } idx)
+            col.Children.Add(Ui.Col(6, Ui.Caps($"Indexes ({idx.Rows.Length})"), new ResultGrid(idx).With(g => g.MaxHeight = 220)));
+
+        if (ws.TableForeignKeys is { Length: > 0 } fks)
+        {
+            var fkCols = new[] { "Constraint", "Tabel Asal", "Kolom Asal", "Tabel Tujuan", "Kolom Tujuan" };
+            var fkRows = fks.Select(f => new string?[] { f.ConstraintName, f.FromTable, f.FromColumn, f.ToTable, f.ToColumn }).ToArray();
+            col.Children.Add(Ui.Col(6, Ui.Caps($"Foreign Keys ({fks.Length})"), new ResultGrid(new QueryResult(fkCols, fkRows, null, 0, false)).With(g => g.MaxHeight = 200)));
+        }
+        return new ScrollViewer { Content = col, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+    }
+
+    private UIElement RedisWorkspaceView(DbWorkspace ws)
+    {
+        var patBox = new TextBox { PlaceholderText = "Pola key SCAN (mis. user:*, session:*, *)", Text = ws.RedisPattern, Width = 280, FontFamily = Theme.MonoFont };
+        patBox.KeyDown += (_, e) => { if (e.Key == Windows.System.VirtualKey.Enter) { e.Handled = true; _ = ws.RedisScanAsync(patBox.Text); } };
+        var scanBtn = Ui.Primary("SCAN", G.Search, () => _ = ws.RedisScanAsync(patBox.Text));
+        var addKeyBtn = Ui.Secondary("+ Key Baru", G.Add, () => _ = RedisAddKeyDialog(ws));
+        var topBar = Ui.Columns("Auto,Auto,*,Auto", 8, patBox, scanBtn, Ui.Text($"{ws.RedisKeys.Count} key ditemukan", 12, fg: Theme.Text2).With(t => t.VerticalAlignment = VerticalAlignment.Center), addKeyBtn);
+
+        var keyList = Ui.Col(2);
+        foreach (var k in ws.RedisKeys.Take(400))
+        {
+            var keyName = k;
+            var sel = ws.SelectedRedisKey?.Key == keyName;
+            var b = Ui.Plain(Ui.Row(6, Ui.Icon(G.Key, 11, sel ? Theme.AccentBrush : Theme.Text3),
+                Ui.Text(keyName, 12, sel ? FontWeights.SemiBold : FontWeights.Normal, sel ? Theme.Text : Theme.Text2, mono: true).With(t => t.TextTrimming = TextTrimming.CharacterEllipsis)),
+                () => _ = ws.RedisInspectKeyAsync(keyName), new Thickness(8, 5, 8, 5));
+            b.HorizontalAlignment = HorizontalAlignment.Stretch;
+            b.Background = sel ? Theme.Brush(Theme.Accent, 0.14) : new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+            keyList.Children.Add(b);
+        }
+        if (ws.RedisKeys.Count == 0)
+            keyList.Children.Add(Ui.Secondary("Klik SCAN untuk memuat key dengan aman (non-blocking).", 12, true).With(t => t.Margin = new Thickness(8)));
+        var leftCard = Ui.Card(new ScrollViewer { Content = keyList, VerticalScrollBarVisibility = ScrollBarVisibility.Auto }, 10, 6);
+
+        UIElement rightPanel;
+        if (ws.SelectedRedisKey is { } info)
+        {
+            var typeColor = info.Type switch
+            {
+                "STRING" => "#3B82F6", "HASH" => "#8B5CF6", "LIST" => "#10B981", "SET" => "#F59E0B", "ZSET" => "#EC4899", _ => "#64748B",
+            };
+            var ttlBox = Ui.Field("TTL detik (-1 = permanen)", info.Ttl.ToString(), mono: true);
+            ttlBox.Width = 140;
+            var valBox = new TextBox
+            {
+                AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, FontFamily = Theme.MonoFont, FontSize = 12.5,
+                IsReadOnly = info.Type != "STRING",
+            };
+            valBox.Text = info.FullValue.Replace("\r\n", "\n").Replace("\r", "\n").Replace("\n", "\r\n");
+            var saveBtn = info.Type == "STRING"
+                ? Ui.Primary("Simpan", G.Save, async () =>
+                {
+                    long? ttl = long.TryParse(ttlBox.Text.Trim(), out var tv) ? tv : null;
+                    await ws.RedisSetStringAsync(info.Key, valBox.Text.Replace("\r\n", "\n"), ttl);
+                    M.Flash($"Key “{info.Key}” disimpan");
+                })
+                : null;
+            var delBtn = Ui.Secondary("Hapus Key", G.Delete, async () =>
+            {
+                if (!await Ui.Confirm($"Hapus Redis key “{info.Key}”?", "Key akan langsung dihapus dari server Redis.")) return;
+                await ws.RedisDeleteKeyAsync(info.Key);
+                M.Flash($"Key “{info.Key}” dihapus");
+            });
+            var detailHead = Ui.Columns("Auto,*,Auto,Auto,Auto", 8,
+                Ui.Badge(info.Type, typeColor),
+                Ui.Text(info.Key, 13.5, FontWeights.SemiBold, mono: true).With(t => { t.VerticalAlignment = VerticalAlignment.Center; t.TextTrimming = TextTrimming.CharacterEllipsis; }),
+                ttlBox, saveBtn, delBtn);
+            rightPanel = Ui.Card(Ui.Rows("Auto,*", 10, detailHead, valBox), 10, 12);
+        }
+        else
+        {
+            rightPanel = Ui.Card(Ui.Secondary("Pilih key di sebelah kiri untuk melihat tipe, TTL, dan isi nilai (JSON otomatis dirapikan).").With(t => { t.HorizontalAlignment = HorizontalAlignment.Center; t.VerticalAlignment = VerticalAlignment.Center; }), 10, 16);
+        }
+
+        return Ui.Rows("Auto,*", 10, topBar, Ui.Columns("300,*", 10, leftCard, rightPanel));
+    }
+
+    private async Task RedisAddKeyDialog(DbWorkspace ws)
+    {
+        var kBox = Ui.Field("Nama key (mis. app:config:mode)", mono: true);
+        var vBox = new TextBox { PlaceholderText = "Nilai string / JSON…", AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, FontFamily = Theme.MonoFont, Height = 120 };
+        var ttlBox = Ui.Field("TTL detik (opsional, kosong = permanen)", mono: true);
+        var col = Ui.Col(8, kBox, vBox, ttlBox);
+        col.Width = 440;
+        var dlg = Ui.Dialog("Tambah Redis Key (STRING)", col, "Simpan");
+        if (await dlg.ShowAsync() != ContentDialogResult.Primary || string.IsNullOrWhiteSpace(kBox.Text)) return;
+        long? ttl = long.TryParse(ttlBox.Text.Trim(), out var tv) ? tv : null;
+        await ws.RedisSetStringAsync(kBox.Text.Trim(), vBox.Text.Replace("\r\n", "\n"), ttl);
+        M.Flash($"Key “{kBox.Text.Trim()}” ditambahkan");
+    }
+
+    private async Task ScanLocalDbClientsDialog()
+    {
+        var found = DbConnectionImporter.ScanLocalClients();
+        if (found.Count == 0)
+        {
+            M.Flash("Tidak ditemukan konfigurasi lokal TablePlus, DBeaver, atau DBX di PC ini — gunakan menu Impor file");
+            return;
+        }
+        var checks = new List<(DbConnectionImporter.DiscoveredSource Src, CheckBox Cb)>();
+        var list = Ui.Col(8, Ui.Secondary("Klien database berikut terdeteksi di PC ini. Centang sumber yang ingin diimpor ke Vault GoShell:", 12.5, true));
+        foreach (var src in found)
+        {
+            var cb = new CheckBox { Content = $"{src.ToolName}  —  {src.FilePath}", IsChecked = true };
+            checks.Add((src, cb));
+            list.Children.Add(cb);
+        }
+        list.Width = 520;
+        var dlg = Ui.Dialog("Pindai Otomatis Klien Database Lokal", list, "Impor Terpilih");
+        if (await dlg.ShowAsync() != ContentDialogResult.Primary) return;
+
+        int totalAdd = 0, totalSkip = 0, totalSsh = 0;
+        foreach (var (src, cb) in checks.Where(x => x.Cb.IsChecked == true))
+        {
+            try
+            {
+                var parsed = DbConnectionImporter.ParseFile(src.FilePath, await File.ReadAllTextAsync(src.FilePath));
+                var (a, s, ssh) = DbConnectionImporter.ImportToModel(M, parsed);
+                totalAdd += a; totalSkip += s; totalSsh += ssh;
+            }
+            catch { }
+        }
+        M.Flash($"Impor selesai: {totalAdd} koneksi DB baru" + (totalSsh > 0 ? $", {totalSsh} host SSH tunnel" : "") + (totalSkip > 0 ? $" ({totalSkip} dilewati)" : ""));
+    }
+
+    private async Task ImportUriDialog()
+    {
+        var box = new TextBox
+        {
+            AcceptsReturn = true, TextWrapping = TextWrapping.NoWrap, FontFamily = Theme.MonoFont, FontSize = 12, Height = 150, Width = 520,
+            PlaceholderText = "Tempel 1 atau banyak Connection URI (atau baris .env):\npostgres://user:pass@10.10.1.5:5432/prod?sslmode=require\nDATABASE_URL=mysql://root:secret@127.0.0.1:3306/app\nredis://:pass@10.10.1.8:6379/0",
+        };
+        var dlg = Ui.Dialog("Impor dari Connection URI / .env", box, "Impor");
+        if (await dlg.ShowAsync() != ContentDialogResult.Primary || string.IsNullOrWhiteSpace(box.Text)) return;
+        var parsed = DbConnectionImporter.ParseUriLines(box.Text);
+        if (parsed.Count == 0) { M.Flash("Tidak ada URI database yang valid terdeteksi"); return; }
+        var (a, s, _) = DbConnectionImporter.ImportToModel(M, parsed);
+        M.Flash($"Impor URI selesai: {a} koneksi DB ditambahkan" + (s > 0 ? $" ({s} duplikat dilewati)" : ""));
+    }
+
+    private async Task ImportDbFileDialog(string label, string[] extensions)
+    {
+        var picker = new Windows.Storage.Pickers.FileOpenPicker();
+        WinRT.Interop.InitializeWithWindow.Initialize(picker, App.Window!.Hwnd);
+        foreach (var ext in extensions) picker.FileTypeFilter.Add(ext);
+        picker.FileTypeFilter.Add("*");
+        var file = await picker.PickSingleFileAsync();
+        if (file == null) return;
+        try
+        {
+            var txt = await File.ReadAllTextAsync(file.Path);
+            var parsed = DbConnectionImporter.ParseFile(file.Path, txt);
+            if (parsed.Count == 0) { M.Flash($"Tidak ada profil koneksi ditemukan di {file.Name}"); return; }
+            var (a, s, ssh) = DbConnectionImporter.ImportToModel(M, parsed);
+            M.Flash($"Impor {label}: {a} koneksi DB baru" + (ssh > 0 ? $", {ssh} host SSH tunnel" : "") + (s > 0 ? $" ({s} dilewati)" : ""));
+        }
+        catch (Exception e) { M.Flash($"Gagal impor {label}: {Errors.Text(e)}"); }
+    }
+
+    private async Task ExportDbConnectionsDialog()
+    {
+        if (M.Databases.Length == 0) { M.Flash("Belum ada koneksi database untuk diekspor"); return; }
+        var includePw = new CheckBox { Content = "Sertakan password (hati-hati: file JSON tidak terenkripsi)", IsChecked = false };
+        var dlg = Ui.Dialog("Ekspor Daftar Koneksi Database (JSON)", Ui.Col(8, Ui.Secondary($"Mengekspor {M.Databases.Length} koneksi database ke format JSON yang kompatibel dengan GoShell & DBX.", 12.5, true), includePw), "Ekspor…");
+        if (await dlg.ShowAsync() != ContentDialogResult.Primary) return;
+
+        var picker = new Windows.Storage.Pickers.FileSavePicker { SuggestedFileName = $"goshell-databases-{DateTime.Now:yyyyMMdd}" };
+        WinRT.Interop.InitializeWithWindow.Initialize(picker, App.Window!.Hwnd);
+        picker.FileTypeChoices.Add("JSON", [".json"]);
+        var file = await picker.PickSaveFileAsync();
+        if (file == null) return;
+        await File.WriteAllTextAsync(file.Path, DbConnectionImporter.ExportToJson(M.Databases, includePw.IsChecked == true), new System.Text.UTF8Encoding(false));
+        M.Flash($"Daftar koneksi diekspor ke {file.Name}");
+    }
+
+    private async Task PreviewLocalDataFileDialog()
+    {
+        var picker = new Windows.Storage.Pickers.FileOpenPicker();
+        WinRT.Interop.InitializeWithWindow.Initialize(picker, App.Window!.Hwnd);
+        foreach (var e in new[] { ".csv", ".json", ".sqlite", ".sqlite3", ".db" }) picker.FileTypeFilter.Add(e);
+        var file = await picker.PickSingleFileAsync();
+        if (file == null) return;
+        var ext = Path.GetExtension(file.Path).ToLowerInvariant();
+        if (ext is ".sqlite" or ".sqlite3" or ".db")
+        {
+            var tempConn = DbExt.Blank(DbPreset.ForEngine(DbEngine.Sqlite)) with { Label = file.Name, FilePath = file.Path };
+            await M.OpenDatabase(tempConn, forceNewTab: true);
+            return;
+        }
+        try
+        {
+            var txt = await File.ReadAllTextAsync(file.Path);
+            var res = ext == ".json" ? DbWorkspace.ParseJsonToResult(txt) : DbWorkspace.ParseCsvToResult(txt);
+            var grid = new ResultGrid(res) { Height = 440, Width = 780 };
+            var copyMd = Ui.Secondary("Salin Markdown", G.Copy, () => { Ui.CopyText(DbWorkspace.ToMarkdown(res)); M.Flash("Tabel Markdown disalin"); });
+            var info = Ui.Columns("*,Auto", 8, Ui.Secondary($"{res.Rows.Length:N0} baris · {res.Columns.Length} kolom · {file.Path}", 12), copyMd);
+            var dlg = Ui.Dialog($"Pratinjau File — {file.Name}", Ui.Col(10, info, grid), null, "Tutup");
+            dlg.Resources["ContentDialogMaxWidth"] = 860.0;
+            await dlg.ShowAsync();
+        }
+        catch (Exception e) { M.Flash("Gagal pratinjau file: " + Errors.Text(e)); }
+    }
+
+    private async Task ImportTableDataDialog(DbWorkspace ws)
+    {
+        if (ws.SelectedTable is not { } t) return;
+        var picker = new Windows.Storage.Pickers.FileOpenPicker();
+        WinRT.Interop.InitializeWithWindow.Initialize(picker, App.Window!.Hwnd);
+        picker.FileTypeFilter.Add(".csv");
+        picker.FileTypeFilter.Add(".json");
+        var file = await picker.PickSingleFileAsync();
+        if (file == null) return;
+        try
+        {
+            var txt = await File.ReadAllTextAsync(file.Path);
+            var parsed = Path.GetExtension(file.Path).Equals(".json", StringComparison.OrdinalIgnoreCase)
+                ? DbWorkspace.ParseJsonToResult(txt)
+                : DbWorkspace.ParseCsvToResult(txt);
+            if (parsed.Columns.Length == 0 || parsed.Rows.Length == 0) { M.Flash("File tidak berisi baris data"); return; }
+
+            var previewGrid = new ResultGrid(new QueryResult(parsed.Columns, parsed.Rows.Take(50).ToArray(), null, 0, parsed.Rows.Length > 50)) { Height = 300, Width = 660 };
+            var col = Ui.Col(10,
+                Ui.Secondary($"Akan menyisipkan {parsed.Rows.Length:N0} baris ({parsed.Columns.Length} kolom: {string.Join(", ", parsed.Columns)}) ke tabel “{t.Name}”.", 12.5, true),
+                previewGrid);
+            var dlg = Ui.Dialog($"Impor {file.Name} → {t.Name}", col, $"Impor {parsed.Rows.Length:N0} Baris");
+            dlg.Resources["ContentDialogMaxWidth"] = 740.0;
+            if (await dlg.ShowAsync() != ContentDialogResult.Primary) return;
+
+            M.Flash($"Mengimpor {parsed.Rows.Length:N0} baris ke {t.Name}…");
+            var n = await ws.ImportResultIntoTableAsync(t, parsed);
+            M.Flash($"Berhasil mengimpor {n:N0} baris ke tabel “{t.Name}”");
+        }
+        catch (Exception e) { M.Flash("Impor data gagal: " + Errors.Text(e)); }
+    }
+
+    private async Task SchemaDiffDialog(List<DbWorkspace> sqlWorkspaces)
+    {
+        if (sqlWorkspaces.Count < 2)
+        {
+            M.Flash("Buka minimal 2 koneksi database SQL dalam tab (mis. Staging & Produksi) untuk membandingkan Schema Diff");
+            return;
+        }
+        var srcBox = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch };
+        var dstBox = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch };
+        foreach (var w in sqlWorkspaces)
+        {
+            var lbl = $"{w.Conn.Title()} ({w.SelectedDb ?? w.ActiveDatabase ?? "-"})";
+            srcBox.Items.Add(new ComboBoxItem { Content = lbl, Tag = w });
+            dstBox.Items.Add(new ComboBoxItem { Content = lbl, Tag = w });
+        }
+        srcBox.SelectedIndex = 0;
+        dstBox.SelectedIndex = 1;
+
+        var diffList = Ui.Col(4);
+        var sqlOut = new TextBox { IsReadOnly = true, AcceptsReturn = true, FontFamily = Theme.MonoFont, FontSize = 11.5, Height = 180 };
+        var busy = new ProgressRing { Width = 16, Height = 16, IsActive = false };
+        var summary = Ui.Secondary("Pilih Database Sumber (acuan) & Target, lalu klik Bandingkan.", 12);
+
+        var runDiffBtn = Ui.Primary("Bandingkan", G.Structure, async () =>
+        {
+            if ((srcBox.SelectedItem as ComboBoxItem)?.Tag is not DbWorkspace s || (dstBox.SelectedItem as ComboBoxItem)?.Tag is not DbWorkspace d) return;
+            if (s == d) { summary.Text = "Pilih dua tab database yang berbeda."; return; }
+            busy.IsActive = true;
+            diffList.Children.Clear();
+            try
+            {
+                var (diffs, migSql) = await s.CompareSchemaWithAsync(d);
+                summary.Text = diffs.Count == 0 ? "Skema identik — tidak ada perbedaan tabel/kolom." : $"Ditemukan {diffs.Count} perbedaan struktur:";
+                foreach (var item in diffs.Take(200))
+                {
+                    var clr = item.Kind == "+" ? Theme.Green : item.Kind == "~" ? Theme.Orange : "#E5484D";
+                    diffList.Children.Add(Ui.Row(8, Ui.Badge(item.Kind, clr), Ui.Text(item.Table, 12, FontWeights.SemiBold, mono: true), Ui.Text(item.Detail, 12, fg: Theme.Text2)));
+                }
+                sqlOut.Text = migSql.Replace("\r\n", "\n").Replace("\r", "\n").Replace("\n", "\r\n");
+            }
+            catch (Exception e) { summary.Text = "Gagal membandingkan: " + Errors.Text(e); }
+            busy.IsActive = false;
+        });
+
+        var body = Ui.Col(10,
+            Ui.Columns("*,Auto,*", 8, Ui.Col(4, Ui.Caps("Sumber (Acuan)"), srcBox), Ui.Icon(G.Forward, 14, Theme.Text3).With(i => i.VerticalAlignment = VerticalAlignment.Bottom), Ui.Col(4, Ui.Caps("Target (Dibandingkan)"), dstBox)),
+            Ui.Row(8, runDiffBtn, busy, summary),
+            new ScrollViewer { Content = diffList, MaxHeight = 170 },
+            Ui.Caps("Draf SQL Migrasi (ALTER / CREATE)"),
+            sqlOut);
+        body.Width = 680;
+        var dlg = Ui.Dialog("Schema Diff Antar-Database", body, "Salin SQL Migrasi", "Tutup");
+        dlg.Resources["ContentDialogMaxWidth"] = 760.0;
+        if (await dlg.ShowAsync() == ContentDialogResult.Primary && !string.IsNullOrWhiteSpace(sqlOut.Text))
+        {
+            Ui.CopyText(sqlOut.Text);
+            M.Flash("Skrip SQL Migrasi disalin ke clipboard");
+        }
     }
 }
