@@ -201,6 +201,7 @@
     if (e.ctrlKey && e.shiftKey && (e.key === 'W' || e.key === 'w')) { e.preventDefault(); post({ t: 'key', k: 'close' }); return false; }
     if (e.ctrlKey && e.shiftKey && (e.key === 'L' || e.key === 'l')) { e.preventDefault(); post({ t: 'key', k: 'lock' }); return false; }
     if (e.ctrlKey && e.shiftKey && (e.key === 'B' || e.key === 'b')) { e.preventDefault(); post({ t: 'key', k: 'sidebar' }); return false; }
+    if (e.ctrlKey && e.shiftKey && (e.key === 'K' || e.key === 'k')) { e.preventDefault(); post({ t: 'key', k: 'dictionary' }); return false; }
     if (e.ctrlKey && (e.key === '=' || e.key === '+')) { e.preventDefault(); zoom(1); return false; }
     if (e.ctrlKey && e.key === '-') { e.preventDefault(); zoom(-1); return false; }
     if (e.ctrlKey && e.key === '0') { e.preventDefault(); zoom(0); return false; }

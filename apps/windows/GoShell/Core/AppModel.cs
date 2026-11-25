@@ -12,33 +12,33 @@ namespace GoShell;
 
 internal enum Phase { Welcome, CreatePassword, Restore, Locked, Main }
 
-internal enum Section { Hosts, Keychain, Forwarding, Sftp, Database, Snippets, ApiClient, KnownHosts, Logs, Audit, Team, About, Account }
+internal enum Section { Hosts, Keychain, Forwarding, Sftp, Database, Snippets, Dictionary, ApiClient, KnownHosts, Logs, Audit, Team, About, Account }
 
 internal enum SyncKind { Off, Idle, Syncing, Synced, Failed, NeedsLogin, NeedsPassword }
 
 internal static class SectionInfo
 {
-    public static readonly Section[] Main = [Section.Hosts, Section.Keychain, Section.Forwarding, Section.Sftp, Section.Database, Section.Snippets, Section.ApiClient, Section.KnownHosts, Section.Logs, Section.Audit, Section.Team];
+    public static readonly Section[] Main = [Section.Hosts, Section.Keychain, Section.Forwarding, Section.Sftp, Section.Database, Section.Snippets, Section.Dictionary, Section.ApiClient, Section.KnownHosts, Section.Logs, Section.Audit, Section.Team];
     public static readonly Section[] Community = [Section.About];
 
     public static string Title(this Section s) => s switch
     {
         Section.Hosts => "Hosts", Section.Keychain => "Keychain", Section.Forwarding => "Port Forwarding", Section.Sftp => "SFTP",
-        Section.Database => "Database", Section.Snippets => "Snippets", Section.ApiClient => "API Client", Section.KnownHosts => "Known Hosts", Section.Logs => "Logs",
+        Section.Database => "Database", Section.Snippets => "Snippets", Section.Dictionary => "Kamus CLI", Section.ApiClient => "API Client", Section.KnownHosts => "Known Hosts", Section.Logs => "Logs",
         Section.Audit => "Audit", Section.Team => "Team", Section.About => "Tentang", _ => "Akun",
     };
 
     public static string Glyph(this Section s) => s switch
     {
         Section.Hosts => G.Server, Section.Keychain => G.Key, Section.Forwarding => G.Forward, Section.Sftp => G.Folder,
-        Section.Database => G.Database, Section.Snippets => G.Code, Section.ApiClient => G.Globe, Section.KnownHosts => G.Fingerprint, Section.Logs => G.History,
+        Section.Database => G.Database, Section.Snippets => G.Code, Section.Dictionary => "\uE82D", Section.ApiClient => G.Globe, Section.KnownHosts => G.Fingerprint, Section.Logs => G.History,
         Section.Audit => G.Shield, Section.Team => G.Team, Section.About => G.Info, _ => G.Person,
     };
 
     public static string Tint(this Section s) => s switch
     {
         Section.Hosts => "#3B82F6", Section.Keychain => "#F59E0B", Section.Forwarding => "#10B981", Section.Sftp => "#06B6D4",
-        Section.Database => "#F97316", Section.Snippets => "#8B5CF6", Section.ApiClient => "#EC4899", Section.KnownHosts => "#F43F5E", Section.Logs => "#64748B",
+        Section.Database => "#F97316", Section.Snippets => "#8B5CF6", Section.Dictionary => "#14B8A6", Section.ApiClient => "#EC4899", Section.KnownHosts => "#F43F5E", Section.Logs => "#64748B",
         Section.Audit => "#0EA5E9", Section.Team => "#A855F7", Section.About => "#6366F1", _ => "#14B8A6",
     };
 }
@@ -68,6 +68,15 @@ internal sealed class AppModel
     /// <summary>Panel Info server (spesifikasi & grafik) untuk host di tab aktif.</summary>
     public bool ShowServerInfo { get; private set; }
     public ServerStats? ServerStats { get; private set; }
+
+    /// <summary>Panel cepat Kamus CLI & Shortcut di sisi kanan terminal aktif.</summary>
+    public bool ShowDictionary { get; private set; }
+
+    public void ToggleDictionary(bool? show = null)
+    {
+        ShowDictionary = show ?? !ShowDictionary;
+        Raise("dictionary");
+    }
 
     public void ToggleServerInfo(bool? show = null)
     {
@@ -1508,6 +1517,7 @@ internal sealed class AppModel
             case "close": CloseActive(); break;
             case "lock": Lock(); break;
             case "sidebar": SidebarToggleRequested?.Invoke(); break;
+            case "dictionary": ToggleDictionary(); break;
             default:
                 if (k.StartsWith("tab") && int.TryParse(k[3..], out var n)) FocusTab(n);
                 break;

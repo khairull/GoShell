@@ -191,6 +191,25 @@ pub fn known_hosts_trust(host: String, port: u16, key_line: String) -> Result<()
     Ok(())
 }
 
+/// Simpan kode OTP/MFA sekali pakai dari dialog UI untuk percobaan koneksi core berikutnya (berlaku 45 detik, langsung dihapus setelah dibaca).
+static PENDING_OTP: std::sync::Mutex<Option<(std::time::Instant, zeroize::Zeroizing<String>)>> = std::sync::Mutex::new(None);
+
+#[uniffi::export]
+pub fn supply_next_otp(otp: String) {
+    let clean = otp.trim().to_string();
+    if clean.is_empty() {
+        *PENDING_OTP.lock().unwrap() = None;
+    } else {
+        *PENDING_OTP.lock().unwrap() = Some((std::time::Instant::now(), zeroize::Zeroizing::new(clean)));
+    }
+}
+
+fn take_pending_otp() -> Option<zeroize::Zeroizing<String>> {
+    let mut slot = PENDING_OTP.lock().unwrap();
+    let (ts, val) = slot.take()?;
+    if ts.elapsed() <= Duration::from_secs(45) { Some(val) } else { None }
+}
+
 /// Fingerprint SHA256 dari baris kunci OpenSSH (untuk halaman Known Hosts & dialog).
 #[uniffi::export]
 pub fn key_fingerprint(key_line: String) -> Result<String, CoreError> {
@@ -318,25 +337,41 @@ async fn connect_inner(t: &SshTarget) -> Result<Handle<Client>, CoreError> {
         }
     }
 
-    // 3. Password, lalu keyboard-interactive dengan password yang sama
-    if let Some(pw) = t.password.as_deref().filter(|p| !p.is_empty()) {
+    // 3. Password (bila ada), lalu keyboard-interactive (mendukung password + MFA/OTP bertahap seperti JumpServer Koko)
+    let pw_opt = t.password.as_deref().filter(|p| !p.is_empty());
+    if let Some(pw) = pw_opt {
         if h.authenticate_password(&user, pw).await.map_err(ssh_err)?.success() {
             return Ok(h);
         }
+    }
+    {
         use russh::client::KeyboardInteractiveAuthResponse as K;
-        let mut resp = h.authenticate_keyboard_interactive_start(&user, None::<String>).await.map_err(ssh_err)?;
-        for _ in 0..3 {
-            match resp {
-                K::Success => return Ok(h),
-                K::Failure { .. } => break,
-                K::InfoRequest { prompts, .. } => {
-                    // Hanya jawab prompt password tersembunyi. Prompt lain (OTP, kode 2FA, pertanyaan)
-                    // tidak boleh dijawab dengan password tersimpan.
-                    if let Some(p) = prompts.iter().find(|p| p.echo || !looks_like_password_prompt(&p.prompt)) {
-                        return Err(CoreError::InteractiveAuth { prompt: p.prompt.trim().to_string() });
+        if let Ok(mut resp) = h.authenticate_keyboard_interactive_start(&user, None::<String>).await {
+            for _ in 0..4 {
+                match resp {
+                    K::Success => return Ok(h),
+                    K::Failure { .. } => break,
+                    K::InfoRequest { prompts, .. } => {
+                        if prompts.is_empty() {
+                            resp = h.authenticate_keyboard_interactive_respond(Vec::new()).await.map_err(ssh_err)?;
+                            continue;
+                        }
+                        let mut answers = Vec::with_capacity(prompts.len());
+                        for p in &prompts {
+                            if !p.echo && looks_like_password_prompt(&p.prompt) {
+                                if let Some(pw) = pw_opt {
+                                    answers.push(pw.to_string());
+                                    continue;
+                                }
+                            }
+                            if let Some(otp) = take_pending_otp() {
+                                answers.push(otp.to_string());
+                                continue;
+                            }
+                            return Err(CoreError::InteractiveAuth { prompt: p.prompt.trim().to_string() });
+                        }
+                        resp = h.authenticate_keyboard_interactive_respond(answers).await.map_err(ssh_err)?;
                     }
-                    let answers = prompts.iter().map(|_| pw.to_string()).collect();
-                    resp = h.authenticate_keyboard_interactive_respond(answers).await.map_err(ssh_err)?;
                 }
             }
         }
@@ -348,7 +383,7 @@ async fn connect_inner(t: &SshTarget) -> Result<Handle<Client>, CoreError> {
 fn looks_like_password_prompt(p: &str) -> bool {
     let p = p.to_lowercase();
     ["password", "passphrase", "kata sandi"].iter().any(|w| p.contains(w))
-        && !["otp", "token", "code", "kode", "verification", "one-time"].iter().any(|w| p.contains(w))
+        && !["otp", "token", "code", "kode", "verification", "one-time", "mfa", "authenticator", "2fa"].iter().any(|w| p.contains(w))
 }
 
 #[cfg(test)]

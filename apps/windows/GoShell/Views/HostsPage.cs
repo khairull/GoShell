@@ -76,6 +76,11 @@ internal sealed class HostsPage : PageBase
         ToolTipService.SetToolTip(checkUpd, "Periksa paket yang perlu diperbarui di seluruh server (baca-saja via SSH)");
 
         var impMenu = new MenuFlyout();
+        var mJms = new MenuFlyoutItem { Text = "Sinkron / Impor dari JumpServer (Gateway Koko)…", Icon = new FontIcon { Glyph = G.Shield } };
+        mJms.Click += (_, _) => _ = ImportJumpServerDialog();
+        impMenu.Items.Add(mJms);
+        impMenu.Items.Add(new MenuFlyoutSeparator());
+
         var mDefCfg = new MenuFlyoutItem { Text = "Impor otomatis ~/.ssh/config", Icon = new FontIcon { Glyph = G.Terminal } };
         mDefCfg.Click += async (_, _) =>
         {
@@ -117,7 +122,8 @@ internal sealed class HostsPage : PageBase
         UIElement? scopeSeg = M.Teams.Length > 0
             ? Ui.Segmented(["Semua", "Pribadi", "Team"], _scopeFilter, i => { _scopeFilter = i; Render(); }).With(s => s.Width = 175)
             : null;
-        var right = Ui.Row(8, scopeSeg, grouping, layout, eye, refresh, checkUpd, importBtn, search, add);
+        var vpnBadge = BuildVpnBadge();
+        var right = Ui.Row(8, vpnBadge, scopeSeg, grouping, layout, eye, refresh, checkUpd, importBtn, search, add);
         return Ui.Columns("*,Auto", 12, left, right).With(g => g.Name = "header");
     }
 
@@ -429,9 +435,172 @@ internal sealed class HostsPage : PageBase
         ToolTipService.SetToolTip(dot, r == null ? text : $"{text} — {r.Detail}");
     }
 
-    /// <summary>Connect: bila host sudah punya sesi terbuka, tanya dulu — buka sesi aktif atau buat sesi baru.</summary>
+    /// <summary>Indikator live VPN FortiClient / GlobalProtect di header Hosts.</summary>
+    private UIElement? BuildVpnBadge()
+    {
+        var vpn = VpnDetector.Detect();
+        if (vpn.IsConnected)
+        {
+            var pill = Ui.Plain(
+                Ui.Row(6,
+                    new Border { Width = 7, Height = 7, CornerRadius = new CornerRadius(4), Background = Theme.Brush(Theme.Green) },
+                    Ui.Text($"{vpn.ActiveProvider} · {vpn.TunnelIp}", 11.5, FontWeights.SemiBold, Theme.Brush(Theme.Green), mono: true)),
+                RerenderHeader, new Thickness(10, 5, 10, 5));
+            pill.Background = Theme.Brush(Theme.Green, 0.12);
+            pill.BorderBrush = Theme.Brush(Theme.Green, 0.35);
+            pill.BorderThickness = new Thickness(1);
+            ToolTipService.SetToolTip(pill, $"VPN tersambung ({vpn.AdapterName}) — klik untuk segarkan status");
+            return pill;
+        }
+        if (vpn.InstalledClients.Count > 0)
+        {
+            var menu = new MenuFlyout();
+            foreach (var app in vpn.InstalledClients)
+            {
+                var client = app;
+                var mi = new MenuFlyoutItem { Text = $"Buka {client.Name}", Icon = new FontIcon { Glyph = G.Shield } };
+                mi.Click += (_, _) =>
+                {
+                    if (VpnDetector.LaunchClient(client)) M.Flash($"Membuka {client.Name}…");
+                    else M.Flash($"Gagal membuka {client.Name}");
+                };
+                menu.Items.Add(mi);
+            }
+            menu.Items.Add(new MenuFlyoutSeparator());
+            var mRef = new MenuFlyoutItem { Text = "Periksa ulang status VPN", Icon = new FontIcon { Glyph = G.Refresh } };
+            mRef.Click += (_, _) => RerenderHeader();
+            menu.Items.Add(mRef);
+
+            var names = string.Join("/", vpn.InstalledClients.Select(c => c.Name));
+            var btn = new DropDownButton
+            {
+                Content = Ui.Row(6, Ui.Icon(G.Shield, 11, Theme.Brush(Theme.Orange)), Ui.Text($"VPN Mati ({names})", 11.5, FontWeights.Medium, Theme.Brush(Theme.Orange))),
+                Background = Theme.Brush(Theme.Orange, 0.1),
+                BorderBrush = Theme.Brush(Theme.Orange, 0.35),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(9, 4, 9, 5),
+                Flyout = menu,
+            };
+            ToolTipService.SetToolTip(btn, "FortiClient / GlobalProtect terdeteksi belum tersambung — klik untuk membuka klien VPN");
+            return btn;
+        }
+        return null;
+    }
+
+    private async System.Threading.Tasks.Task ImportJumpServerDialog()
+    {
+        var webUrl = Ui.Field("URL Web JumpServer (mis. https://jms.gorontaloprov.go.id)", Settings.Str("jms.url") ?? "https://", mono: true);
+        var kokoHost = Ui.Field("Host Gateway Koko (kosongkan = otomatis sama dengan domain URL)", Settings.Str("jms.kokoHost") ?? "", mono: true);
+        var kokoPort = Ui.Number(Settings.Int("jms.kokoPort", 2222), 1, 65535, 110);
+        var authMode = 0; // 0 = Username + Password (+ MFA), 1 = Private Token
+        var jmsUser = Ui.Field("Username JumpServer", Settings.Str("jms.user") ?? "", mono: true);
+        var jmsPass = new PasswordBox { PlaceholderText = "Password JumpServer (atau Private Token pada mode Token)", PasswordRevealMode = PasswordRevealMode.Peek };
+        var prefSysUser = Ui.Field("Akun server prioritas (mis. root atau ubuntu)", "root", mono: true);
+        var savePwCb = new CheckBox { Content = "Simpan password JumpServer di Vault (agar langsung login ke Koko)", IsChecked = true };
+        var menuHostCb = new CheckBox { Content = "Sekalian buat 1 kartu \"Menu Interaktif Koko\" (Host>)", IsChecked = true };
+        var sslCb = new CheckBox { Content = "Abaikan verifikasi SSL API JumpServer (khusus sertifikat internal/self-signed)", IsChecked = false };
+        var errBar = new InfoBar { Severity = InfoBarSeverity.Warning, IsClosable = false, IsOpen = false };
+        var busy = new ProgressRing { Width = 18, Height = 18, IsActive = false };
+
+        var modeSeg = Ui.Segmented(["Login Akun (+ MFA)", "Private Token"], 0, i =>
+        {
+            authMode = i;
+            jmsPass.PlaceholderText = i == 0 ? "Password akun JumpServer" : "Private Token / Bearer Token JumpServer";
+            savePwCb.Visibility = i == 0 ? Visibility.Visible : Visibility.Collapsed;
+        });
+
+        var col = Ui.Col(9,
+            Ui.Secondary("Menarik semua server yang diizinkan untuk akun Anda di JumpServer, lalu membuat kartu Host via Gateway Koko (format user#akun@ip port 2222). Hak akses, audit perintah, dan video replay JumpServer tetap berjalan 100%.", 12, true),
+            webUrl,
+            Ui.Columns("*,Auto", 8, kokoHost, kokoPort),
+            modeSeg,
+            Ui.Columns("*,*", 8, jmsUser, prefSysUser),
+            jmsPass,
+            savePwCb,
+            menuHostCb,
+            sslCb,
+            Ui.Row(8, busy, errBar));
+        col.Width = 500;
+
+        var dlg = Ui.Dialog("Sinkron Aset dari JumpServer (Gateway Koko)", new ScrollViewer { Content = col, MaxHeight = 540 }, "Sinkronkan Aset");
+        dlg.PrimaryButtonClick += async (s, a) =>
+        {
+            var def = a.GetDeferral();
+            a.Cancel = true;
+            errBar.IsOpen = false;
+            try
+            {
+                var url = webUrl.Text.Trim();
+                var user = jmsUser.Text.Trim();
+                if (url.Length < 8 || string.IsNullOrEmpty(user) || string.IsNullOrEmpty(jmsPass.Password))
+                    throw new InvalidOperationException("Lengkapi URL JumpServer, Username, dan Password/Token.");
+
+                var fullUrl = url.StartsWith("http", StringComparison.OrdinalIgnoreCase) ? url : "https://" + url;
+                if (!Uri.TryCreate(fullUrl, UriKind.Absolute, out var parsedUri))
+                    throw new InvalidOperationException("URL JumpServer tidak valid.");
+
+                var kHost = string.IsNullOrWhiteSpace(kokoHost.Text) ? parsedUri.Host : kokoHost.Text.Trim();
+                var kPort = (ushort)(double.IsNaN(kokoPort.Value) ? 2222 : kokoPort.Value);
+
+                busy.IsActive = true;
+                s.IsPrimaryButtonEnabled = false;
+
+                var token = authMode == 1
+                    ? jmsPass.Password.Trim()
+                    : await JumpServerClient.AuthenticateAsync(fullUrl, user, jmsPass.Password, null, sslCb.IsChecked == true);
+
+                var assets = await JumpServerClient.FetchMyAssetsAsync(fullUrl, token, sslCb.IsChecked == true);
+                if (assets.Count == 0 && menuHostCb.IsChecked != true)
+                    throw new InvalidOperationException("Tidak ada aset yang ditemukan untuk akun ini di JumpServer.");
+
+                Settings.Set("jms.url", fullUrl);
+                Settings.Set("jms.kokoHost", kokoHost.Text.Trim());
+                Settings.Set("jms.kokoPort", (int)kPort);
+                Settings.Set("jms.user", user);
+
+                var pwToStore = authMode == 0 && savePwCb.IsChecked == true ? jmsPass.Password : null;
+                var (added, updated) = JumpServerClient.ImportToGoShell(
+                    M, assets, kHost, kPort, user, pwToStore, prefSysUser.Text.Trim(), menuHostCb.IsChecked == true);
+
+                M.Flash($"JumpServer disinkronkan: {added} host baru, {updated} diperbarui (lewat Koko {kHost}:{kPort})");
+                a.Cancel = false;
+                s.Hide();
+            }
+            catch (Exception ex)
+            {
+                errBar.Message = ex.Message;
+                errBar.IsOpen = true;
+            }
+            finally
+            {
+                busy.IsActive = false;
+                s.IsPrimaryButtonEnabled = true;
+                def.Complete();
+            }
+        };
+        await dlg.ShowAsync();
+    }
+
+    /// <summary>Connect: cek pengingat VPN bila host bertanda VPN/JumpServer, lalu buka atau pilih sesi aktif.</summary>
     private async System.Threading.Tasks.Task ConnectOrAsk(Host h)
     {
+        if (VpnDetector.HostSuggestsVpn(h))
+        {
+            var vpn = VpnDetector.Detect();
+            if (!vpn.IsConnected && vpn.InstalledClients.Count > 0)
+            {
+                var client = vpn.InstalledClients[0];
+                var msg = Ui.Secondary(
+                    $"Host “{h.Title()}” bertanda menggunakan jalur VPN / JumpServer, sedangkan {client.Name} di PC ini terdeteksi belum tersambung.\n\nJika Anda sedang berada di luar jaringan kantor, nyalakan VPN terlebih dahulu.",
+                    13, true);
+                var vpnDlg = Ui.Dialog("VPN Belum Tersambung", msg.With(t => t.MaxWidth = 420), "Tetap Connect", "Batal");
+                vpnDlg.SecondaryButtonText = $"Buka {client.Name}";
+                var res = await vpnDlg.ShowAsync();
+                if (res == ContentDialogResult.Secondary) { VpnDetector.LaunchClient(client); return; }
+                if (res != ContentDialogResult.Primary) return;
+            }
+        }
         var open = M.OpenSessions(h.Id);
         if (open.Count == 0) { M.Connect([h.Id]); return; }
         TerminalSession? pick = null;

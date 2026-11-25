@@ -63,6 +63,12 @@ internal static class HostKeys
                 if (!ConfirmNew(u.host, u.port, u.algorithm, u.fingerprint, via)) throw;
                 GoshellCoreMethods.KnownHostsTrust(u.host, u.port, u.pubkey);
             }
+            catch (CoreException.InteractiveAuth ia) when (attempt < 3)
+            {
+                var otp = await AskpassBroker.PromptOtpOnUiAsync(via, ia.prompt);
+                if (string.IsNullOrWhiteSpace(otp)) throw;
+                GoshellCoreMethods.SupplyNextOtp(otp);
+            }
             catch (CoreException.HostKeyChanged c)
             {
                 ShowChanged(Errors.Text(c));

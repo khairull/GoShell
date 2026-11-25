@@ -49,6 +49,8 @@ internal sealed class ShellPage : Grid
     private readonly Grid _terminals = new();
     private readonly Border _inspector = new() { Width = 392 };
     private readonly Border _serverPanel = new() { Visibility = Visibility.Collapsed };
+    private readonly Border _dictPanel = new() { Visibility = Visibility.Collapsed };
+    private CliDictionaryView? _dictView;
     private ServerStats? _shownStats;
     private readonly Border _toast = new()
     {
@@ -68,11 +70,13 @@ internal sealed class ShellPage : Grid
         ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
         SetColumn(_sidebar, 0);
-        var body = new Grid { Children = { _content, _terminals, _serverPanel } };
+        var body = new Grid { Children = { _content, _terminals, _serverPanel, _dictPanel } };
         body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         body.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        SetColumnSpan(_content, 2);
+        body.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        SetColumnSpan(_content, 3);
         SetColumn(_serverPanel, 1);
+        SetColumn(_dictPanel, 2);
         var main = Ui.Rows("Auto,*", 0, _tabStrip, body);
         SetColumn(main, 1);
         SetColumn(_inspector, 2);
@@ -123,9 +127,10 @@ internal sealed class ShellPage : Grid
             case "theme": Retheme(); break;
             case "nav": RenderSidebar(); RenderTabs(); RenderContent(); break;
             case "data": case "sync": case "update": RenderSidebar(); RenderTabs(); break;
-            case "sessions": SyncTerminals(); RenderTabs(); RenderContent(); M.SyncServerStats(); RenderServerPanel(); break;
+            case "sessions": SyncTerminals(); RenderTabs(); RenderContent(); M.SyncServerStats(); RenderServerPanel(); RenderDictionaryPanel(); break;
             case "pane": LayoutTerminals(); RenderTabs(); M.SyncServerStats(); RenderServerPanel(); break;
             case "serverinfo": RenderTabs(); RenderServerPanel(); break;
+            case "dictionary": RenderTabs(); RenderDictionaryPanel(); break;
             case "session": RenderTabs(); break;
             case "editing": RenderInspector(); break;
             case "toast": RenderToast(); break;
@@ -388,6 +393,16 @@ internal sealed class ShellPage : Grid
                 ToolTipService.SetToolTip(sn, "Jalankan snippet di tab ini");
                 right.Children.Add(sn);
             }
+            // Akses cepat Kamus CLI & Shortcut di kanan atas terminal
+            var dictOn = M.ShowDictionary;
+            var dictBtn = Ui.Plain(
+                Ui.Row(6,
+                    Ui.Icon("\uE82D", 12, dictOn ? Theme.AccentBrush : Theme.Text2),
+                    Ui.Text("Kamus", 12, dictOn ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal, dictOn ? Theme.AccentBrush : Theme.Text2)),
+                () => M.ToggleDictionary(), new Thickness(10, 5, 10, 5));
+            if (dictOn) dictBtn.Background = Theme.Brush(Theme.Accent, 0.14);
+            ToolTipService.SetToolTip(dictBtn, "Kamus cepat CLI & Shortcut Nano / Vim / Ubuntu (Ctrl+Shift+K)");
+            right.Children.Add(dictBtn);
         }
         // Terminal lokal: klik = shell bawaan, panah = pilih shell (pilihan diingat)
         var add = new SplitButton { Content = Ui.Icon(G.Add, 12), Padding = new Thickness(8, 4, 8, 4), Height = 30 };
@@ -523,6 +538,26 @@ internal sealed class ShellPage : Grid
         if (st != null) Ui.StaggerIn(_serverPanel, 0);
     }
 
+    private void RenderDictionaryPanel()
+    {
+        var show = M.ActiveSessionId != null && M.ShowDictionary;
+        if (show)
+        {
+            _dictView ??= new CliDictionaryView(compact: true);
+            _dictPanel.Child = _dictView;
+            if (_dictPanel.Visibility != Visibility.Visible)
+            {
+                _dictPanel.Visibility = Visibility.Visible;
+                Ui.StaggerIn(_dictPanel, 0);
+            }
+            _dictView.FocusSearch();
+        }
+        else
+        {
+            _dictPanel.Visibility = Visibility.Collapsed;
+        }
+    }
+
     private void SyncTerminals()
     {
         // Tambahkan view baru, buang view sesi yang sudah ditutup
@@ -605,6 +640,7 @@ internal sealed class ShellPage : Grid
             Section.Sftp => new SftpPage(),
             Section.Database => new DatabasePage(),
             Section.Snippets => new SnippetsPage(),
+            Section.Dictionary => new CliDictionaryPage(),
             Section.ApiClient => new ApiClientPage(),
             Section.KnownHosts => new KnownHostsPage(),
             Section.Logs => new LogsPage(),

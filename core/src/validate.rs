@@ -30,7 +30,8 @@ pub fn check_hostname(what: &str, h: &str) -> Result<(), CoreError> {
 }
 
 /// Username SSH: tidak boleh kosong-diawali `-`, tanpa spasi/karakter kontrol/karakter shell.
-/// `@` dan `\` diizinkan (akun domain seperti `user@corp.local` atau `CORP\user`).
+/// `@`, `\`, `#`, dan `+` diizinkan (akun domain `user@corp.local`, `CORP\user`, serta gateway PAM
+/// JumpServer Koko `jms_user#root@10.10.1.25`). Aman karena dikirim ke `ssh.exe` lewat argumen `-l` terpisah.
 pub fn check_username(u: &str) -> Result<(), CoreError> {
     if u.is_empty() {
         return Ok(()); // boleh kosong: ssh memakai user lokal
@@ -41,7 +42,7 @@ pub fn check_username(u: &str) -> Result<(), CoreError> {
     if u.starts_with('-') {
         return Err(invalid("username tidak boleh diawali tanda '-'"));
     }
-    if let Some(c) = u.chars().find(|c| c.is_control() || c.is_whitespace() || "'\"`$;&|<>(){}*?!#,%".contains(*c)) {
+    if let Some(c) = u.chars().find(|c| c.is_control() || c.is_whitespace() || "'\"`$;&|<>(){}*?!,%".contains(*c)) {
         return Err(invalid(format!("username mengandung karakter tidak valid: {c:?}")));
     }
     Ok(())
@@ -178,6 +179,8 @@ mod tests {
         assert!(check_username("root").is_ok());
         assert!(check_username("budi@corp.local").is_ok());
         assert!(check_username("CORP\\budi").is_ok());
+        assert!(check_username("yayan#root@10.10.1.25").is_ok());
+        assert!(check_username("JMS-8f2a9c11").is_ok());
         for bad in ["-l", "a b", "a;b", "a$b", "a\tb"] {
             assert!(check_username(bad).is_err(), "{bad}");
         }

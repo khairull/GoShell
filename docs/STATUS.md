@@ -1,6 +1,16 @@
-# Status Implementasi — GoShell v0.4.0
+# Status Implementasi — GoShell v0.5.0
 
-Diperbarui: 2026-11-24. Legenda: ✅ selesai & teruji · 🟡 terkompilasi, **belum diuji end-to-end** · ⬜ belum dikerjakan
+Diperbarui: 2026-11-25. Legenda: ✅ selesai & teruji · 🟡 terkompilasi, **belum diuji end-to-end** · ⬜ belum dikerjakan
+
+### Pembaruan v0.5.0 (Integrasi JumpServer Gateway Koko, VPN FortiClient & GlobalProtect, serta Kamus CLI Interaktif)
+| Item | Status | Catatan |
+|---|---|---|
+| JumpServer (Gateway Koko) Direct Login & Popup MFA/OTP | ✅ selesai | Validasi username Koko (`user#akun@ip`), regex `AskpassBroker` untuk username ber-`@`, popup UI kode MFA/OTP di Terminal (`AskpassBroker`) maupun SFTP/Database (`supply_next_otp` + `HostKeys.Connect`) |
+| Sinkron / Impor Aset dari API JumpServer (`JumpServerClient.cs`) | 🟡 terkompilasi | Mendukung Login Akun (+ challenge MFA `/api/v1/authentication/mfa/challenge/`) & Private Token, membuat kartu Host per server tujuan via Koko port 2222 + kartu Menu Interaktif Koko |
+| Detektor Live & Pengingat VPN **FortiClient** + **Palo Alto GlobalProtect** (`VpnDetector.cs`) | ✅ selesai | Badge status VPN live di header Hosts + tombol buka cepat klien VPN + pengingat sebelum connect bila VPN belum aktif |
+| **Kamus CLI & Shortcut Interaktif** (Menu Sidebar `Kamus CLI` + Panel Cepat `Kamus` di kanan atas Terminal `Ctrl+Shift+K`) | ✅ selesai | 90+ referensi terkurasi per kelompok (Nano, Vim, Shortcut Bash, Ubuntu & Root, Paket, Service & Log, Jaringan & Firewall, Disk & Memori, Docker, DB & Git, Keamanan/CSIRT), pencarian instan, Favorit `★`, tambah kamus kustom, **Kirim Shortcut langsung ke editor Nano/Vim aktif**, **Tempel**, atau **Jalankan ↵** |
+
+---
 
 ### Pembaruan v0.4.0 (Paritas Fitur Termius, TablePlus/Navicat, Postman, Team & Enterprise Security)
 | Item | Status | Catatan |
