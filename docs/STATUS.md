@@ -1,6 +1,13 @@
-# Status Implementasi — GoShell v0.6.0
+# Status Implementasi — GoShell v0.6.1
 
 Diperbarui: 2026-11-25. Legenda: ✅ selesai & teruji · 🟡 terkompilasi, **belum diuji end-to-end** · ⬜ belum dikerjakan
+
+### Pembaruan v0.6.1 (Header Ikon Ringkas & Layout Responsif Anti-Terpotong)
+| Item | Status | Catatan |
+|---|---|---|
+| Header ikon ringkas & `WrapLayoutPanel` responsif (`Ui.cs`, `HostsPage.cs`, `DatabasePage.cs`) | ✅ selesai | Kontrol panjang (VPN, Filter Team, Grup/OS, Grid/List, Cek Update, Impor, Pratinjau File) diubah ke tombol ikon ringkas ber-tooltip + layout responsif otomatis turun baris saat jendela/layar sempit agar tidak pernah terpotong |
+
+---
 
 ### Pembaruan v0.6.0 (Multi-Tab Database 2 Lapis, Impor DBX/TablePlus/Navicat/DBeaver/URI & Fitur DBX)
 | Item | Status | Catatan |

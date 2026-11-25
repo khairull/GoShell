@@ -55,25 +55,62 @@ internal sealed class HostsPage : PageBase
     {
         _subtitle = Ui.Secondary("");
         var left = Ui.Col(2, Ui.Title("Hosts").With(t => t.TextTrimming = TextTrimming.None), _subtitle);
-        left.MinWidth = 96;
+        left.MinWidth = 110;
         ToolTipService.SetToolTip(left, "Ctrl+klik untuk memilih beberapa host · klik dua kali untuk connect");
-        var layout = Ui.Segmented(["Grid", "List"], IsGrid ? 0 : 1, i => { Settings.Set(Settings.HostLayout, i == 0 ? "grid" : "list"); Render(); RerenderHeader(); });
-        layout.Width = 130;
+
+        var vpnBadge = BuildVpnBadge();
+
+        // Filter Team (Semua / Pribadi / Team) — tombol ikon + menu flyout agar ringkas & tidak terpotong
+        Button? scopeBtn = null;
+        if (M.Teams.Length > 0)
+        {
+            var scopeMenu = new MenuFlyout();
+            var scopeItems = new (int Idx, string Label, string Glyph)[]
+            {
+                (0, "Semua Host", G.Apps),
+                (1, "Host Pribadi", G.Person),
+                (2, "Host Team", G.Team),
+            };
+            foreach (var (idx, lbl, gl) in scopeItems)
+            {
+                var i = idx;
+                var mi = new MenuFlyoutItem { Text = (_scopeFilter == i ? "✓ " : "") + lbl, Icon = new FontIcon { Glyph = gl } };
+                mi.Click += (_, _) => { _scopeFilter = i; RerenderHeader(); };
+                scopeMenu.Items.Add(mi);
+            }
+            var scopeGlyph = _scopeFilter == 1 ? G.Person : _scopeFilter == 2 ? G.Team : G.Filter;
+            var scopeTip = _scopeFilter == 1 ? "Filter: Pribadi (klik untuk ubah)" : _scopeFilter == 2 ? "Filter: Team (klik untuk ubah)" : "Filter: Semua Host (Pribadi & Team)";
+            scopeBtn = Ui.ToolIcon(scopeGlyph, scopeTip, () => { }, active: _scopeFilter != 0);
+            scopeBtn.Flyout = scopeMenu;
+        }
+
+        // Pengelompokan (Grup / OS) — tombol ikon toggle
+        var grouping = Ui.ToolIcon(
+            GroupByOs ? G.Server : G.Folder,
+            GroupByOs ? "Dikelompokkan per OS — klik untuk kelompokkan per Grup" : "Dikelompokkan per Grup — klik untuk kelompokkan per OS",
+            () => { Settings.Set(Settings.HostGrouping, GroupByOs ? "group" : "os"); RerenderHeader(); },
+            active: GroupByOs);
+
+        // Layout (Grid / List) — tombol ikon toggle
+        var layout = Ui.ToolIcon(
+            IsGrid ? G.Grid : G.List,
+            IsGrid ? "Tampilan Grid — klik untuk beralih ke List" : "Tampilan List — klik untuk beralih ke Grid",
+            () => { Settings.Set(Settings.HostLayout, IsGrid ? "list" : "grid"); RerenderHeader(); });
         layout.Name = "layoutSwitch";
-        var grouping = Ui.Segmented(["Grup", "OS"], GroupByOs ? 1 : 0, i => { Settings.Set(Settings.HostGrouping, i == 1 ? "os" : "group"); RerenderHeader(); });
-        grouping.Width = 110;
-        ToolTipService.SetToolTip(grouping, "Kelompokkan menurut grup host atau OS server (terdeteksi otomatis saat connect)");
-        var eye = Ui.IconBtn(M.HideAddresses ? G.EyeOff : G.Eye, M.HideAddresses ? "Tampilkan alamat host" : "Sembunyikan alamat host", () => { M.HideAddresses = !M.HideAddresses; RerenderHeader(); });
-        eye.Background = Theme.Ink(0.07);
-        var search = Ui.Search("Cari host, IP, tag…", _query, q => { _query = q; Render(); }, M.EditingHost == null ? 220 : 160);
-        var add = Ui.Primary("Host Baru", G.Add, () => M.Edit(HostExt.Blank()));
-        ToolTipService.SetToolTip(add, "Host baru (Ctrl+N)");
-        var refresh = Ui.IconBtn(G.Refresh, "Periksa status online semua host", () => HostStatus.CheckAll(M.Hosts, force: true));
-        refresh.Background = Theme.Ink(0.07);
+
+        // Sembunyikan / tampilkan alamat
+        var eye = Ui.ToolIcon(M.HideAddresses ? G.EyeOff : G.Eye, M.HideAddresses ? "Tampilkan alamat host" : "Sembunyikan alamat host", () => { M.HideAddresses = !M.HideAddresses; RerenderHeader(); }, active: M.HideAddresses);
+
+        // Refresh status online
+        var refresh = Ui.ToolIcon(G.Refresh, "Periksa status online semua host", () => HostStatus.CheckAll(M.Hosts, force: true));
         refresh.Visibility = HostStatus.Enabled ? Visibility.Visible : Visibility.Collapsed;
-        var checkUpd = Ui.Secondary(HostUpdates.IsChecking ? "Mengecek…" : "Cek Update", G.Download, () => { HostUpdates.CheckAll(M, M.Hosts); RerenderHeader(); });
+
+        // Cek update paket server — tombol ikon (tampilkan ProgressRing saat berjalan)
+        var checkUpd = Ui.ToolIcon(G.Download, HostUpdates.IsChecking ? "Sedang memeriksa update paket server…" : "Periksa paket yang perlu diperbarui di seluruh server (baca-saja via SSH)",
+            () => { HostUpdates.CheckAll(M, M.Hosts); RerenderHeader(); });
+        if (HostUpdates.IsChecking)
+            checkUpd.Content = new ProgressRing { Width = 14, Height = 14, IsActive = true };
         checkUpd.IsEnabled = M.Hosts.Length > 0 && !HostUpdates.IsChecking;
-        ToolTipService.SetToolTip(checkUpd, "Periksa paket yang perlu diperbarui di seluruh server (baca-saja via SSH)");
 
         var impMenu = new MenuFlyout();
         var mJms = new MenuFlyoutItem { Text = "Sinkron / Impor dari JumpServer (Gateway Koko)…", Icon = new FontIcon { Glyph = G.Shield } };
@@ -116,15 +153,34 @@ internal sealed class HostsPage : PageBase
         impMenu.Items.Add(mPickCfg);
         impMenu.Items.Add(new MenuFlyoutSeparator());
         impMenu.Items.Add(mCsv);
-        var importBtn = Ui.Secondary("Impor ▾", G.Upload, () => { });
+        var importBtn = Ui.ToolIcon(G.Upload, "Impor Host (JumpServer Koko / ~/.ssh/config / CSV)", () => { });
         importBtn.Flyout = impMenu;
 
-        UIElement? scopeSeg = M.Teams.Length > 0
-            ? Ui.Segmented(["Semua", "Pribadi", "Team"], _scopeFilter, i => { _scopeFilter = i; Render(); }).With(s => s.Width = 175)
-            : null;
-        var vpnBadge = BuildVpnBadge();
-        var right = Ui.Row(8, vpnBadge, scopeSeg, grouping, layout, eye, refresh, checkUpd, importBtn, search, add);
-        return Ui.Columns("*,Auto", 12, left, right).With(g => g.Name = "header");
+        var search = Ui.Search("Cari host, IP, tag…", _query, q => { _query = q; Render(); }, M.EditingHost == null ? 190 : 150);
+        var add = Ui.Primary("Baru", G.Add, () => M.Edit(HostExt.Blank()));
+        ToolTipService.SetToolTip(add, "Tambah Host Baru (Ctrl+N)");
+
+        var right = Ui.Wrap(6, 6, true, vpnBadge, scopeBtn, grouping, layout, eye, refresh, checkUpd, importBtn, search, add);
+        right.VerticalAlignment = VerticalAlignment.Center;
+
+        var hdr = new Grid { Name = "header", ColumnSpacing = 12, RowSpacing = 10 };
+        hdr.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        hdr.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        hdr.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        hdr.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        Grid.SetRow(left, 0); Grid.SetColumn(left, 0);
+        Grid.SetRow(right, 0); Grid.SetColumn(right, 1);
+        hdr.Children.Add(left);
+        hdr.Children.Add(right);
+        hdr.SizeChanged += (_, e) =>
+        {
+            bool narrow = e.NewSize.Width < 780;
+            Grid.SetRow(right, narrow ? 1 : 0);
+            Grid.SetColumn(right, narrow ? 0 : 1);
+            Grid.SetColumnSpan(right, narrow ? 2 : 1);
+            if (right is Ui.WrapLayoutPanel wp) wp.RightAlign = !narrow;
+        };
+        return hdr;
     }
 
     private void RerenderHeader()
@@ -435,21 +491,21 @@ internal sealed class HostsPage : PageBase
         ToolTipService.SetToolTip(dot, r == null ? text : $"{text} — {r.Detail}");
     }
 
-    /// <summary>Indikator live VPN FortiClient / GlobalProtect di header Hosts.</summary>
+    /// <summary>Indikator ikon ringkas VPN FortiClient / GlobalProtect di header Hosts.</summary>
     private UIElement? BuildVpnBadge()
     {
         var vpn = VpnDetector.Detect();
         if (vpn.IsConnected)
         {
+            var dot = new Border { Width = 7, Height = 7, CornerRadius = new CornerRadius(4), Background = Theme.Brush(Theme.Green) };
             var pill = Ui.Plain(
-                Ui.Row(6,
-                    new Border { Width = 7, Height = 7, CornerRadius = new CornerRadius(4), Background = Theme.Brush(Theme.Green) },
-                    Ui.Text($"{vpn.ActiveProvider} · {vpn.TunnelIp}", 11.5, FontWeights.SemiBold, Theme.Brush(Theme.Green), mono: true)),
-                RerenderHeader, new Thickness(10, 5, 10, 5));
-            pill.Background = Theme.Brush(Theme.Green, 0.12);
-            pill.BorderBrush = Theme.Brush(Theme.Green, 0.35);
+                Ui.Row(5, Ui.Icon(G.Shield, 13, Theme.Brush(Theme.Green)), dot),
+                RerenderHeader, new Thickness(8, 7, 8, 7));
+            pill.Background = Theme.Brush(Theme.Green, 0.14);
+            pill.BorderBrush = Theme.Brush(Theme.Green, 0.4);
             pill.BorderThickness = new Thickness(1);
-            ToolTipService.SetToolTip(pill, $"VPN tersambung ({vpn.AdapterName}) — klik untuk segarkan status");
+            pill.CornerRadius = new CornerRadius(8);
+            ToolTipService.SetToolTip(pill, $"VPN Tersambung: {vpn.ActiveProvider} · {vpn.TunnelIp}\n({vpn.AdapterName}) — klik untuk segarkan status");
             return pill;
         }
         if (vpn.InstalledClients.Count > 0)
@@ -471,18 +527,15 @@ internal sealed class HostsPage : PageBase
             mRef.Click += (_, _) => RerenderHeader();
             menu.Items.Add(mRef);
 
-            var names = string.Join("/", vpn.InstalledClients.Select(c => c.Name));
-            var btn = new DropDownButton
-            {
-                Content = Ui.Row(6, Ui.Icon(G.Shield, 11, Theme.Brush(Theme.Orange)), Ui.Text($"VPN Mati ({names})", 11.5, FontWeights.Medium, Theme.Brush(Theme.Orange))),
-                Background = Theme.Brush(Theme.Orange, 0.1),
-                BorderBrush = Theme.Brush(Theme.Orange, 0.35),
-                BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(8),
-                Padding = new Thickness(9, 4, 9, 5),
-                Flyout = menu,
-            };
-            ToolTipService.SetToolTip(btn, "FortiClient / GlobalProtect terdeteksi belum tersambung — klik untuk membuka klien VPN");
+            var names = string.Join(" / ", vpn.InstalledClients.Select(c => c.Name));
+            var dot = new Border { Width = 7, Height = 7, CornerRadius = new CornerRadius(4), Background = Theme.Brush(Theme.Orange) };
+            var btn = Ui.Plain(Ui.Row(5, Ui.Icon(G.Shield, 13, Theme.Brush(Theme.Orange)), dot), () => { }, new Thickness(8, 7, 8, 7));
+            btn.Background = Theme.Brush(Theme.Orange, 0.12);
+            btn.BorderBrush = Theme.Brush(Theme.Orange, 0.4);
+            btn.BorderThickness = new Thickness(1);
+            btn.CornerRadius = new CornerRadius(8);
+            btn.Flyout = menu;
+            ToolTipService.SetToolTip(btn, $"VPN Mati ({names}) — klik untuk membuka klien VPN");
             return btn;
         }
         return null;

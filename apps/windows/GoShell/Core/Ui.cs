@@ -224,13 +224,126 @@ internal static class Ui
         return s;
     }
 
-    /// <summary>Header halaman: judul + subjudul di kiri, kontrol di kanan.</summary>
+    /// <summary>Panel yang membungkus elemen ke baris baru bila lebar layar/jendela sempit (anti-terpotong).</summary>
+    internal sealed class WrapLayoutPanel : Panel
+    {
+        public double HorizontalSpacing { get; set; } = 6;
+        public double VerticalSpacing { get; set; } = 6;
+        public bool RightAlign { get; set; }
+
+        protected override Windows.Foundation.Size MeasureOverride(Windows.Foundation.Size availableSize)
+        {
+            double maxW = double.IsInfinity(availableSize.Width) ? double.MaxValue : availableSize.Width;
+            double lineW = 0, lineH = 0, totalW = 0, totalH = 0;
+            foreach (var child in Children)
+            {
+                if (child.Visibility == Visibility.Collapsed) continue;
+                child.Measure(new Windows.Foundation.Size(maxW, availableSize.Height));
+                var sz = child.DesiredSize;
+                if (lineW > 0 && lineW + HorizontalSpacing + sz.Width > maxW)
+                {
+                    totalW = Math.Max(totalW, lineW);
+                    totalH += lineH + VerticalSpacing;
+                    lineW = sz.Width;
+                    lineH = sz.Height;
+                }
+                else
+                {
+                    lineW = lineW == 0 ? sz.Width : lineW + HorizontalSpacing + sz.Width;
+                    lineH = Math.Max(lineH, sz.Height);
+                }
+            }
+            totalW = Math.Max(totalW, lineW);
+            totalH += lineH;
+            return new Windows.Foundation.Size(totalW, totalH);
+        }
+
+        protected override Windows.Foundation.Size ArrangeOverride(Windows.Foundation.Size finalSize)
+        {
+            var lines = new System.Collections.Generic.List<(System.Collections.Generic.List<UIElement> Items, double Width, double Height)>();
+            var cur = new System.Collections.Generic.List<UIElement>();
+            double lineW = 0, lineH = 0;
+            foreach (var child in Children)
+            {
+                if (child.Visibility == Visibility.Collapsed) continue;
+                var sz = child.DesiredSize;
+                if (cur.Count > 0 && lineW + HorizontalSpacing + sz.Width > finalSize.Width + 0.5)
+                {
+                    lines.Add((cur, lineW, lineH));
+                    cur = [child];
+                    lineW = sz.Width;
+                    lineH = sz.Height;
+                }
+                else
+                {
+                    cur.Add(child);
+                    lineW = cur.Count == 1 ? sz.Width : lineW + HorizontalSpacing + sz.Width;
+                    lineH = Math.Max(lineH, sz.Height);
+                }
+            }
+            if (cur.Count > 0) lines.Add((cur, lineW, lineH));
+
+            double y = 0;
+            foreach (var (items, w, h) in lines)
+            {
+                double x = RightAlign && finalSize.Width > w ? finalSize.Width - w : 0;
+                foreach (var child in items)
+                {
+                    var sz = child.DesiredSize;
+                    double cy = y + Math.Max(0, (h - sz.Height) / 2);
+                    child.Arrange(new Windows.Foundation.Rect((float)x, (float)cy, (float)sz.Width, (float)sz.Height));
+                    x += sz.Width + HorizontalSpacing;
+                }
+                y += h + VerticalSpacing;
+            }
+            return finalSize;
+        }
+    }
+
+    public static Panel Wrap(double hSpacing = 6, double vSpacing = 6, bool rightAlign = false, params UIElement?[] kids)
+    {
+        var p = new WrapLayoutPanel { HorizontalSpacing = hSpacing, VerticalSpacing = vSpacing, RightAlign = rightAlign };
+        foreach (var k in kids) if (k != null) p.Children.Add(k);
+        return p;
+    }
+
+    /// <summary>Tombol ikon berkotak rapi (konsisten untuk toolbar header yang responsif).</summary>
+    public static Button ToolIcon(string glyph, string tip, Action click, Brush? fg = null, bool active = false)
+    {
+        var b = IconBtn(glyph, tip, click, active ? Theme.AccentBrush : fg, 13.5);
+        b.Background = active ? Theme.Brush(Theme.Accent, 0.14) : Theme.Ink(0.07);
+        b.BorderBrush = active ? Theme.Brush(Theme.Accent, 0.4) : Theme.Ink(0.08);
+        b.BorderThickness = new Thickness(1);
+        b.CornerRadius = new CornerRadius(8);
+        b.Padding = new Thickness(8, 7, 8, 7);
+        return b;
+    }
+
+    /// <summary>Header halaman responsif: otomatis membungkus tombol ke baris baru bila jendela sempit.</summary>
     public static Grid Header(string title, string subtitle, params UIElement?[] trailing)
     {
         var left = Col(2, Title(title), Secondary(subtitle).With(t => t.TextWrapping = TextWrapping.WrapWholeWords));
-        var right = Row(8, trailing);
-        right.HorizontalAlignment = HorizontalAlignment.Right;
-        return Columns("*,Auto", 16, left, right);
+        left.MinWidth = 160;
+        var right = Wrap(6, 6, true, trailing);
+        right.VerticalAlignment = VerticalAlignment.Center;
+        var g = new Grid { ColumnSpacing = 14, RowSpacing = 10 };
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        Grid.SetRow(left, 0); Grid.SetColumn(left, 0);
+        Grid.SetRow(right, 0); Grid.SetColumn(right, 1);
+        g.Children.Add(left);
+        g.Children.Add(right);
+        g.SizeChanged += (_, e) =>
+        {
+            bool narrow = e.NewSize.Width < 760;
+            Grid.SetRow(right, narrow ? 1 : 0);
+            Grid.SetColumn(right, narrow ? 0 : 1);
+            Grid.SetColumnSpan(right, narrow ? 2 : 1);
+            if (right is WrapLayoutPanel wp) wp.RightAlign = !narrow;
+        };
+        return g;
     }
 
     public static UIElement EmptyState(string glyph, string title, string text, UIElement? action = null)

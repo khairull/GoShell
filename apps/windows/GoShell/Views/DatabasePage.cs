@@ -140,17 +140,16 @@ internal sealed class DatabasePage : PageBase
         impMenu.Items.Add(new MenuFlyoutSeparator());
         AddImp("Ekspor Daftar Koneksi (JSON)…", G.Download, () => _ = ExportDbConnectionsDialog());
 
-        var importBtn = Ui.Secondary("Impor ▾", G.Upload, () => { });
+        var importBtn = Ui.ToolIcon(G.Upload, "Impor / Ekspor Koneksi Database (Navicat, TablePlus, DBX, DBeaver, URI)", () => { });
         importBtn.Flyout = impMenu;
 
-        var previewBtn = Ui.Secondary("Pratinjau File", G.Document, () => _ = PreviewLocalDataFileDialog());
-        ToolTipService.SetToolTip(previewBtn, "Buka & pratinjau cepat file .csv, .json, atau .sqlite lokal (ala DBX)");
+        var previewBtn = Ui.ToolIcon(G.Document, "Pratinjau cepat file lokal (.csv, .json, .sqlite)", () => _ = PreviewLocalDataFileDialog());
 
         var header = Ui.Header("Database", "PostgreSQL, MySQL, SQL Server, SQLite, Redis, MongoDB, ClickHouse — multi-tab, langsung atau lewat tunnel SSH.",
             TeamUi.ScopeFilter(_scopeFilter, i => { _scopeFilter = i; RenderList(); }),
             previewBtn,
             importBtn,
-            Ui.Primary("Koneksi Baru", G.Add, () => _ = PickEngine()));
+            Ui.Primary("Baru", G.Add, () => _ = PickEngine()).With(b => ToolTipService.SetToolTip(b, "Tambah Koneksi Database Baru")));
         var col = Ui.Col(22, header);
         var dbs = M.Databases.Where(c => TeamUi.MatchScope(_scopeFilter, c.TeamId)).ToArray();
         if (M.Databases.Length == 0)
