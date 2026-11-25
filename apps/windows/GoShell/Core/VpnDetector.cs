@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -106,15 +107,62 @@ internal static class VpnDetector
         return new VpnStatus(false, null, null, null, installed);
     }
 
-    public static bool LaunchClient(VpnApp app)
+    public static bool LaunchClient(VpnApp app) => LaunchClient(app, out _);
+
+    public static bool LaunchClient(VpnApp app, out string? error)
     {
+        error = null;
         try
         {
-            if (!File.Exists(app.ExePath)) return false;
-            Process.Start(new ProcessStartInfo(app.ExePath) { UseShellExecute = true });
-            return true;
+            if (!File.Exists(app.ExePath))
+            {
+                error = "Berkas aplikasi VPN tidak ditemukan";
+                return false;
+            }
+
+            var exeDir = Path.GetDirectoryName(app.ExePath) ?? "";
+            try
+            {
+                var psi = new ProcessStartInfo(app.ExePath)
+                {
+                    WorkingDirectory = exeDir,
+                    UseShellExecute = false,
+                };
+                // Bersihkan variabel lingkungan Electron/Node agar klien berbasis Electron (FortiClient, OpenVPN Connect) tidak terpengaruh parent process
+                psi.Environment.Remove("ELECTRON_RUN_AS_NODE");
+                psi.Environment.Remove("ELECTRON_NO_ATTACH_CONSOLE");
+                psi.Environment.Remove("NODE_OPTIONS");
+                // Tempatkan direktori instalasi di awal PATH agar LoadLibraryExW(LOAD_WITH_ALTERED_SEARCH_PATH) pada addon native
+                // seperti FortiClient guimessenger64.node (utilsdll.dll, FCCryptDLL.dll, FortiVpnDll.dll) & GlobalProtect PanGPA.exe
+                // selalu menemukan DLL pendamping meskipun kebijakan CWDIllegalInDllSearch aktif.
+                if (!string.IsNullOrEmpty(exeDir))
+                {
+                    var curPath = Environment.GetEnvironmentVariable("PATH") ?? "";
+                    psi.Environment["PATH"] = string.IsNullOrEmpty(curPath) ? exeDir : $"{exeDir};{curPath}";
+                }
+                Process.Start(psi);
+                return true;
+            }
+            catch (Win32Exception ex) when (ex.NativeErrorCode == 740) // ERROR_ELEVATION_REQUIRED (mis. WireGuard / OpenVPN GUI)
+            {
+                Process.Start(new ProcessStartInfo(app.ExePath)
+                {
+                    WorkingDirectory = exeDir,
+                    UseShellExecute = true,
+                });
+                return true;
+            }
         }
-        catch { return false; }
+        catch (Win32Exception ex) when (ex.NativeErrorCode == 1223) // Dibatalkan pengguna pada dialog UAC
+        {
+            error = "Izin administrator (UAC) dibatalkan";
+            return false;
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+            return false;
+        }
     }
 
     /// <summary>Cek apakah host ini bertanda butuh VPN (tag `vpn`, `forticlient`, `globalprotect`, atau `jumpserver`).</summary>

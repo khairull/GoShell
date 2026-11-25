@@ -461,8 +461,8 @@ internal sealed class HostsPage : PageBase
                 var mi = new MenuFlyoutItem { Text = $"Buka {client.Name}", Icon = new FontIcon { Glyph = G.Shield } };
                 mi.Click += (_, _) =>
                 {
-                    if (VpnDetector.LaunchClient(client)) M.Flash($"Membuka {client.Name}…");
-                    else M.Flash($"Gagal membuka {client.Name}");
+                    if (VpnDetector.LaunchClient(client, out var err)) M.Flash($"Membuka {client.Name}…");
+                    else M.Flash($"Gagal membuka {client.Name}" + (string.IsNullOrEmpty(err) ? "" : $": {err}"));
                 };
                 menu.Items.Add(mi);
             }
@@ -597,7 +597,12 @@ internal sealed class HostsPage : PageBase
                 var vpnDlg = Ui.Dialog("VPN Belum Tersambung", msg.With(t => t.MaxWidth = 420), "Tetap Connect", "Batal");
                 vpnDlg.SecondaryButtonText = $"Buka {client.Name}";
                 var res = await vpnDlg.ShowAsync();
-                if (res == ContentDialogResult.Secondary) { VpnDetector.LaunchClient(client); return; }
+                if (res == ContentDialogResult.Secondary)
+                {
+                    if (VpnDetector.LaunchClient(client, out var err)) M.Flash($"Membuka {client.Name}…");
+                    else M.Flash($"Gagal membuka {client.Name}" + (string.IsNullOrEmpty(err) ? "" : $": {err}"));
+                    return;
+                }
                 if (res != ContentDialogResult.Primary) return;
             }
         }

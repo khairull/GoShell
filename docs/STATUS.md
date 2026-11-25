@@ -1,6 +1,13 @@
-# Status Implementasi — GoShell v0.5.0
+# Status Implementasi — GoShell v0.5.1
 
 Diperbarui: 2026-11-25. Legenda: ✅ selesai & teruji · 🟡 terkompilasi, **belum diuji end-to-end** · ⬜ belum dikerjakan
+
+### Pembaruan v0.5.1 (Perbaikan Peluncur VPN FortiClient & GlobalProtect)
+| Item | Status | Catatan |
+|---|---|---|
+| Perbaikan crash Electron `TraceLog` saat klik **Buka FortiClient** & peluncur **GlobalProtect** (`VpnDetector.cs`) | ✅ selesai | Set `WorkingDirectory` ke direktori instalasi VPN + injeksi ke awal `PATH` agar `LoadLibraryExW(LOAD_WITH_ALTERED_SEARCH_PATH)` pada `guimessenger64.node` selalu menemukan `utilsdll.dll` / `FCCryptDLL.dll` / `FortiVpnDll.dll`, pembersihan env `ELECTRON_RUN_AS_NODE` / `NODE_OPTIONS`, serta fallback otomatis UAC (`ERROR_ELEVATION_REQUIRED`) untuk WireGuard/OpenVPN |
+
+---
 
 ### Pembaruan v0.5.0 (Integrasi JumpServer Gateway Koko, VPN FortiClient & GlobalProtect, serta Kamus CLI Interaktif)
 | Item | Status | Catatan |
