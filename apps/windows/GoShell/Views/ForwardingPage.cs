@@ -102,13 +102,12 @@ internal sealed class ForwardingPage : PageBase
             destRow.Visibility = destTitle.Visibility = f.Kind == ForwardKind.Dynamic ? Visibility.Collapsed : Visibility.Visible;
         }
         RenderKind();
-        string? tid = f.TeamId, pid = f.ProposedTeamId;
         ContentDialog? d = null;
-        var (teamCard, isRo) = TeamUi.ScopePicker(TeamRecordKind.PortForward, f.Id, tid, pid, false, false,
-            (t, p, _) => { tid = t; pid = p; }, () => d?.Hide());
+        var (teamCard, isRo, teamSel) = TeamUi.ScopePickerMulti(TeamRecordKind.PortForward, f.Id, f.TeamId, f.ProposedTeamId, false, false,
+            _ => d?.Hide());
         var content = Ui.Col(10, teamCard, label, host, kindBox, explain, bindTitle, Ui.Columns("*,Auto", 8, bindAddr, bindPort), destTitle, destRow);
         content.Width = 460;
-        d = Ui.Dialog(string.IsNullOrEmpty(original.Id) ? "Aturan baru" : "Edit aturan", content, isRo ? null : "Simpan");
+        d = Ui.Dialog(string.IsNullOrEmpty(original.Id) ? "Aturan baru" : "Edit aturan", new ScrollViewer { Content = content, MaxHeight = 540 }, isRo ? null : "Simpan");
         if (await d.ShowAsync() != ContentDialogResult.Primary || isRo) return;
         var saved = f with
         {
@@ -117,11 +116,17 @@ internal sealed class ForwardingPage : PageBase
             BindPort = (ushort)(double.IsNaN(bindPort.Value) ? 8080 : bindPort.Value),
             DestHost = destHost.Text.Trim().Length == 0 ? "localhost" : destHost.Text.Trim(),
             DestPort = (ushort)(double.IsNaN(destPort.Value) ? 80 : destPort.Value),
-            TeamId = tid, ProposedTeamId = pid,
+            TeamId = teamSel.PrimaryTeamId, ProposedTeamId = teamSel.PrimaryProposedTeamId,
         };
         var wasRunning = M.Tunnels.IsRunning(original.Id);
         if (wasRunning) M.Tunnels.Stop(original.Id);
         M.Save(saved);
+        int extra = 0;
+        foreach (var extraTid in teamSel.ExtraTeamIds)
+        { M.Save(saved with { Id = "", TeamId = extraTid, ProposedTeamId = null }); extra++; }
+        foreach (var extraPid in teamSel.ExtraProposedTeamIds)
+        { M.Save(saved with { Id = "", TeamId = null, ProposedTeamId = extraPid }); extra++; }
+        if (extra > 0) M.Flash($"Aturan “{saved.Label}” dibagikan ke {extra + 1} team");
         if (wasRunning && M.Forwards.FirstOrDefault(x => x.Id == original.Id) is { } updated) M.ToggleTunnel(updated);
     }
 }

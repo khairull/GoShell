@@ -298,8 +298,9 @@ internal sealed class DatabasePage : PageBase
         var result = new InfoBar { IsOpen = false, IsClosable = false };
         var testing = new ProgressRing { Width = 14, Height = 14, IsActive = false };
 
-        string? teamId = c.TeamId, proposedId = c.ProposedTeamId;
-        bool stripSecrets = c.StripSecrets;
+        ContentDialog? d = null;
+        var (teamCard, isReadOnly, teamSel) = TeamUi.ScopePickerMulti(TeamRecordKind.Database, c.Id, c.TeamId, c.ProposedTeamId, c.StripSecrets, true,
+            _ => d?.Hide());
 
         DbConnection Current() => c with
         {
@@ -308,7 +309,9 @@ internal sealed class DatabasePage : PageBase
             Password = pass.Password.Length == 0 ? null : pass.Password, Database = db.Text.Trim(), Tls = tls.IsOn,
             TlsVerify = verify.IsOn, TlsCaPem = string.IsNullOrWhiteSpace(ca.Text) ? null : ca.Text.Trim(),
             SshHostId = (tunnel.SelectedItem as ComboBoxItem)?.Tag is string s && s.Length > 0 ? s : null,
-            TeamId = teamId, ProposedTeamId = proposedId, StripSecrets = stripSecrets,
+            TeamId = isReadOnly ? c.TeamId : teamSel.PrimaryTeamId,
+            ProposedTeamId = isReadOnly ? c.ProposedTeamId : teamSel.PrimaryProposedTeamId,
+            StripSecrets = isReadOnly ? c.StripSecrets : teamSel.StripSecrets,
         };
 
         var test = Ui.Secondary("Tes koneksi", G.Forward, async () =>
@@ -332,9 +335,6 @@ internal sealed class DatabasePage : PageBase
             testing.IsActive = false;
         });
 
-        ContentDialog? d = null;
-        var (teamCard, isReadOnly) = TeamUi.ScopePicker(TeamRecordKind.Database, c.Id, c.TeamId, c.ProposedTeamId, c.StripSecrets, true,
-            (tid, pid, st) => { teamId = tid; proposedId = pid; stripSecrets = st; }, () => d?.Hide());
         var col = Ui.Col(10, Ui.Row(10, EngineBadge(p, 30), Ui.Text(p.Name, 14, FontWeights.SemiBold)), teamCard, label);
         if (c.Engine == DbEngine.Sqlite) col.Children.Add(Ui.Columns("*,Auto", 8, file, pickFile));
         else
@@ -361,6 +361,15 @@ internal sealed class DatabasePage : PageBase
         var saved = Current();
         if (saved.Label.Length == 0) saved = saved with { Label = saved.Title() };
         M.Save(saved);
+        if (!isReadOnly)
+        {
+            int extra = 0;
+            foreach (var extraTid in teamSel.ExtraTeamIds)
+            { M.Save(saved with { Id = "", TeamId = extraTid, ProposedTeamId = null, StripSecrets = teamSel.StripSecrets }); extra++; }
+            foreach (var extraPid in teamSel.ExtraProposedTeamIds)
+            { M.Save(saved with { Id = "", TeamId = null, ProposedTeamId = extraPid, StripSecrets = false }); extra++; }
+            if (extra > 0) M.Flash($"Koneksi “{saved.Label}” dibagikan ke {extra + 1} team");
+        }
         if (r == ContentDialogResult.Primary)
         {
             var conn = string.IsNullOrEmpty(original.Id)

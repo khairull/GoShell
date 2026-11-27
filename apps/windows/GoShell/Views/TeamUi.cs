@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
@@ -7,7 +8,21 @@ using uniffi.goshell_core;
 
 namespace GoShell.Views;
 
-/// <summary>Komponen UI bersama untuk badge, filter, dan pemilih kepemilikan Team di Database, Keychain, Snippets, dan Forwarding.</summary>
+/// <summary>Hasil pilihan multi-team pada editor item.</summary>
+internal sealed class TeamScopeSelection
+{
+    public List<string> TeamIds { get; } = [];
+    public List<string> ProposedTeamIds { get; } = [];
+    public bool StripSecrets { get; set; }
+
+    public string? PrimaryTeamId => TeamIds.Count > 0 ? TeamIds[0] : null;
+    public string? PrimaryProposedTeamId => TeamIds.Count == 0 && ProposedTeamIds.Count > 0 ? ProposedTeamIds[0] : null;
+    public IEnumerable<string> ExtraTeamIds => TeamIds.Skip(1);
+    public IEnumerable<string> ExtraProposedTeamIds => TeamIds.Count == 0 ? ProposedTeamIds.Skip(1) : [];
+    public int TotalSelected => TeamIds.Count > 0 ? TeamIds.Count : ProposedTeamIds.Count;
+}
+
+/// <summary>Komponen UI bersama untuk badge, filter, dan pemilih kepemilikan Team di Host, Database, Keychain, Snippets, dan Forwarding.</summary>
 internal static class TeamUi
 {
     public static UIElement? Badge(string? teamId, string? proposedTeamId, bool stripSecrets = false)
@@ -37,21 +52,24 @@ internal static class TeamUi
     };
 
     /// <summary>
-    /// Kartu pemilih Team untuk dialog editor (Database, Snippet, PortForward, Keychain).
-    /// Mengembalikan UIElement (atau null jika user belum tergabung di team mana pun) dan `isReadOnly` untuk anggota.
+    /// Kartu pemilih multi-team untuk dialog/panel editor (Host, Database, Snippet, PortForward, Keychain).
+    /// Mendukung pemilihan beberapa team sekaligus dengan checkbox.
     /// </summary>
-    public static (UIElement? Card, bool IsMemberReadOnly) ScopePicker(
+    public static (UIElement? Card, bool IsMemberReadOnly, TeamScopeSelection Selection) ScopePickerMulti(
         TeamRecordKind kind,
         string recordId,
         string? initialTeamId,
         string? initialProposedId,
         bool initialStripSecrets,
         bool canStripSecrets,
-        Action<string?, string?, bool> onChanged,
-        Action? onDuplicated = null)
+        Action<string>? onDuplicated = null)
     {
+        var sel = new TeamScopeSelection { StripSecrets = initialStripSecrets };
+        if (!string.IsNullOrEmpty(initialTeamId)) sel.TeamIds.Add(initialTeamId);
+        if (!string.IsNullOrEmpty(initialProposedId)) sel.ProposedTeamIds.Add(initialProposedId);
+
         var m = App.Model;
-        if (m.Teams.Length == 0) return (null, false);
+        if (m.Teams.Length == 0) return (null, false, sel);
 
         var isNew = string.IsNullOrEmpty(recordId);
         var isMemberRo = !isNew && m.IsMemberTeamRecord(initialTeamId);
@@ -59,76 +77,165 @@ internal static class TeamUi
         {
             var tname = m.TeamById(initialTeamId)?.Name ?? "Team";
             var msg = initialStripSecrets && canStripSecrets
-                ? $"Item dari team “{tname}” (tanpa rahasia). Anda dapat mengisi password Anda sendiri, atau menduplikatnya sebagai pribadi."
+                ? $"Item dari team “{tname}” (tanpa rahasia). Anda dapat mengisi kredensial Anda sendiri, atau menduplikatnya sebagai pribadi."
                 : $"Item dari team “{tname}” bersifat baca-saja untuk anggota.";
             var dup = Ui.Secondary("Duplikat sebagai pribadi", G.Copy, () =>
             {
-                if (m.TeamDuplicateAsPersonal(kind, recordId) != null)
+                if (m.TeamDuplicateAsPersonal(kind, recordId) is { } newId)
                 {
                     m.Flash("Item diduplikat sebagai pribadi");
-                    onDuplicated?.Invoke();
+                    onDuplicated?.Invoke(newId);
                 }
             });
             var card = Ui.Card(Ui.Col(8,
                 Ui.Row(6, Ui.Badge("TEAM", "#A855F7"), initialStripSecrets && canStripSecrets ? Ui.Badge("ISI KREDENSIAL SENDIRI", Theme.Orange) : Ui.Badge("BACA-SAJA", "#64748B")),
                 Ui.Secondary(msg, 12, true),
                 dup.With(b => b.HorizontalAlignment = HorizontalAlignment.Left)), 12, 10);
-            return (card, !(initialStripSecrets && canStripSecrets));
+            return (card, !(initialStripSecrets && canStripSecrets), sel);
         }
 
-        var teamId = initialTeamId;
-        var proposedId = initialProposedId;
-        var strip = initialStripSecrets;
         var masterTeams = m.Teams.Where(t => t.Role is TeamRole.Master or TeamRole.Admin).ToArray();
         var memberTeams = m.Teams.Where(t => t.Role == TeamRole.Member).ToArray();
         var col = Ui.Col(8, Ui.Text("Team", 12, FontWeights.SemiBold));
 
+        // Pastikan urutan TeamIds tetap menjaga initialTeamId di indeks 0 jika masih dipilih
+        void SetChecked(List<string> list, string id, bool check, string? keepFirst)
+        {
+            if (check)
+            {
+                if (!list.Contains(id))
+                {
+                    if (id == keepFirst) list.Insert(0, id);
+                    else list.Add(id);
+                }
+            }
+            else
+            {
+                list.Remove(id);
+            }
+        }
+
+        var multiHint = Ui.Secondary("", 11.5, true);
+        multiHint.Visibility = Visibility.Collapsed;
+        CheckBox? stripBox = null;
+        StackPanel? memberSection = null;
+
+        void RefreshDynamic()
+        {
+            if (stripBox != null) stripBox.Visibility = sel.TeamIds.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            if (memberSection != null) memberSection.Visibility = sel.TeamIds.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            var count = sel.TotalSelected;
+            if (count > 1)
+            {
+                multiHint.Text = sel.TeamIds.Count > 1
+                    ? $"Dipilih {count} team — item akan dibagikan ke masing-masing team yang dicentang."
+                    : $"Dipilih {count} team — usulan akan dikirim ke masing-masing team yang dicentang.";
+                multiHint.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                multiHint.Visibility = Visibility.Collapsed;
+            }
+        }
+
         if (masterTeams.Length > 0)
         {
-            var cb = new ComboBox { Header = "Bagikan ke team (Ketua / Admin)", HorizontalAlignment = HorizontalAlignment.Stretch };
-            cb.Items.Add("Pribadi (tidak dibagikan)");
-            foreach (var t in masterTeams) cb.Items.Add(t.Name);
-            var idx = string.IsNullOrEmpty(teamId) ? 0 : Array.FindIndex(masterTeams, t => t.Id == teamId) + 1;
-            cb.SelectedIndex = Math.Max(0, idx);
+            var checks = new List<CheckBox>();
+            var headerRow = Ui.Columns("*,Auto", 8,
+                Ui.Secondary("Bagikan ke team (Ketua / Admin) — kosongkan jika pribadi", 11.5, true),
+                masterTeams.Length > 1
+                    ? Ui.Plain(Ui.Text("Pilih semua", 11, FontWeights.SemiBold, Theme.AccentBrush), () =>
+                    {
+                        bool allChecked = checks.All(c => c.IsChecked == true);
+                        foreach (var cb in checks) cb.IsChecked = !allChecked;
+                    }, new Thickness(4, 1, 4, 1))
+                    : new Border());
+            col.Children.Add(headerRow);
 
-            CheckBox? stripBox = null;
+            var listPanel = Ui.Col(2);
+            foreach (var t in masterTeams)
+            {
+                var teamId = t.Id;
+                var cb = new CheckBox
+                {
+                    Content = t.Name,
+                    IsChecked = sel.TeamIds.Contains(teamId),
+                    MinWidth = 0,
+                };
+                cb.Checked += (_, _) =>
+                {
+                    SetChecked(sel.TeamIds, teamId, true, initialTeamId);
+                    sel.ProposedTeamIds.Clear();
+                    RefreshDynamic();
+                };
+                cb.Unchecked += (_, _) =>
+                {
+                    SetChecked(sel.TeamIds, teamId, false, initialTeamId);
+                    RefreshDynamic();
+                };
+                checks.Add(cb);
+                listPanel.Children.Add(cb);
+            }
+            col.Children.Add(masterTeams.Length > 4
+                ? new ScrollViewer { Content = listPanel, MaxHeight = 132 }
+                : listPanel);
+
             if (canStripSecrets)
             {
                 stripBox = new CheckBox
                 {
                     Content = "Tanpa rahasia (anggota isi kredensial sendiri)",
-                    IsChecked = strip,
-                    Visibility = cb.SelectedIndex > 0 ? Visibility.Visible : Visibility.Collapsed,
+                    IsChecked = sel.StripSecrets,
                 };
-                stripBox.Checked += (_, _) => { strip = true; onChanged(teamId, proposedId, strip); };
-                stripBox.Unchecked += (_, _) => { strip = false; onChanged(teamId, proposedId, strip); };
+                stripBox.Checked += (_, _) => sel.StripSecrets = true;
+                stripBox.Unchecked += (_, _) => sel.StripSecrets = false;
+                col.Children.Add(stripBox);
             }
-            cb.SelectionChanged += (_, _) =>
-            {
-                teamId = cb.SelectedIndex <= 0 ? null : masterTeams[cb.SelectedIndex - 1].Id;
-                if (teamId != null) proposedId = null;
-                if (stripBox != null) stripBox.Visibility = teamId != null ? Visibility.Visible : Visibility.Collapsed;
-                onChanged(teamId, proposedId, strip);
-            };
-            col.Children.Add(cb);
-            if (stripBox != null) col.Children.Add(stripBox);
         }
 
-        if (memberTeams.Length > 0 && string.IsNullOrEmpty(teamId))
+        if (memberTeams.Length > 0)
         {
-            var cb = new ComboBox { Header = "Usulkan ke team (Anggota)", HorizontalAlignment = HorizontalAlignment.Stretch };
-            cb.Items.Add("Pribadi saja (tidak dikirim ke ketua)");
-            foreach (var t in memberTeams) cb.Items.Add($"Usulkan ke {t.Name}");
-            var idx = string.IsNullOrEmpty(proposedId) ? 0 : Array.FindIndex(memberTeams, t => t.Id == proposedId) + 1;
-            cb.SelectedIndex = Math.Max(0, idx);
-            cb.SelectionChanged += (_, _) =>
+            var checks = new List<CheckBox>();
+            var headerRow = Ui.Columns("*,Auto", 8,
+                Ui.Secondary("Usulkan ke team (Anggota) — kosongkan jika pribadi saja", 11.5, true),
+                memberTeams.Length > 1
+                    ? Ui.Plain(Ui.Text("Pilih semua", 11, FontWeights.SemiBold, Theme.AccentBrush), () =>
+                    {
+                        bool allChecked = checks.All(c => c.IsChecked == true);
+                        foreach (var cb in checks) cb.IsChecked = !allChecked;
+                    }, new Thickness(4, 1, 4, 1))
+                    : new Border());
+            var listPanel = Ui.Col(2);
+            foreach (var t in memberTeams)
             {
-                proposedId = cb.SelectedIndex <= 0 ? null : memberTeams[cb.SelectedIndex - 1].Id;
-                onChanged(teamId, proposedId, strip);
-            };
-            col.Children.Add(cb);
+                var teamId = t.Id;
+                var cb = new CheckBox
+                {
+                    Content = $"Usulkan ke {t.Name}",
+                    IsChecked = sel.ProposedTeamIds.Contains(teamId),
+                    MinWidth = 0,
+                };
+                cb.Checked += (_, _) =>
+                {
+                    SetChecked(sel.ProposedTeamIds, teamId, true, initialProposedId);
+                    RefreshDynamic();
+                };
+                cb.Unchecked += (_, _) =>
+                {
+                    SetChecked(sel.ProposedTeamIds, teamId, false, initialProposedId);
+                    RefreshDynamic();
+                };
+                checks.Add(cb);
+                listPanel.Children.Add(cb);
+            }
+            memberSection = Ui.Col(4, headerRow, memberTeams.Length > 4
+                ? new ScrollViewer { Content = listPanel, MaxHeight = 132 }
+                : listPanel);
+            col.Children.Add(memberSection);
         }
 
-        return (Ui.Card(col, 12, 10), false);
+        col.Children.Add(multiHint);
+        RefreshDynamic();
+        return (Ui.Card(col, 12, 10), false, sel);
     }
 }

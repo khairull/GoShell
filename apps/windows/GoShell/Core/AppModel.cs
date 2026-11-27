@@ -1152,10 +1152,11 @@ internal sealed class AppModel
         return k;
     }
 
-    public void ImportKey(string label, string privateKey, string? passphrase)
+    public SshKey ImportKey(string label, string privateKey, string? passphrase)
     {
-        _vault!.ImportKey(label, privateKey, passphrase);
+        var k = _vault!.ImportKey(label, privateKey, passphrase);
         DataChanged();
+        return k;
     }
 
     public void RenameKey(SshKey k, string label) { try { _vault?.RenameKey(k.Id, label); } catch { } DataChanged(); }

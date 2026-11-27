@@ -414,6 +414,11 @@ internal sealed class AccountPage : PageBase
         var antiCaptureRow = Row(G.Shield, "Mode anti-intip (sembunyikan dari screen-share / screenshot)",
             "Jendela GoShell tampak hitam di Zoom, Meet, Teams, OBS, dan Snipping Tool (WDA_EXCLUDEFROMCAPTURE).", antiCaptureSw);
 
+        var termReconnSw = new ToggleSwitch { IsOn = Settings.Bool(Settings.TerminalAutoReconnect, true), OnContent = "", OffContent = "", MinWidth = 0 };
+        termReconnSw.Toggled += (_, _) => Settings.Set(Settings.TerminalAutoReconnect, termReconnSw.IsOn);
+        var termReconnRow = Row(G.Terminal, "Sambung ulang otomatis Terminal SSH",
+            "Jika sesi SSH terputus mendadak, coba sambung ulang otomatis 3 kali cepat, lalu 3 kali lagi dengan jeda 1 menit.", termReconnSw);
+
         var tunnelReconnSw = new ToggleSwitch { IsOn = Settings.Bool(Settings.TunnelAutoReconnect, true), OnContent = "", OffContent = "", MinWidth = 0 };
         tunnelReconnSw.Toggled += (_, _) => Settings.Set(Settings.TunnelAutoReconnect, tunnelReconnSw.IsOn);
         var tunnelReconnRow = Row(G.Forward, "Sambung ulang otomatis Port Forwarding",
@@ -423,7 +428,7 @@ internal sealed class AccountPage : PageBase
 
         _body.Children.Add(Ui.Card(Ui.Col(12, Ui.Text("Keamanan", 15, FontWeights.SemiBold),
             helloRow, Ui.Divider(), pwRow, Ui.Divider(),
-            autoLockRow, Ui.Divider(), sessionLockRow, Ui.Divider(), antiCaptureRow, Ui.Divider(), tunnelReconnRow, Ui.Divider(),
+            autoLockRow, Ui.Divider(), sessionLockRow, Ui.Divider(), antiCaptureRow, Ui.Divider(), termReconnRow, Ui.Divider(), tunnelReconnRow, Ui.Divider(),
             historyRow, backupNote, buttons), 18, 14));
 
         // Keluar

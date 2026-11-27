@@ -451,10 +451,11 @@ internal sealed class ShellPage : Grid
         dot.Background = s.State switch
         {
             TerminalSession.Status.Connected => Theme.Brush(Theme.Green),
+            TerminalSession.Status.Reconnecting => Theme.Brush(Theme.Orange),
             TerminalSession.Status.Connecting => Theme.Brush(s.Host.Color, 0.7),
             _ => Theme.Ink(0.3),
         };
-        if (s.State == TerminalSession.Status.Connecting && !s.IsLocal) Ui.Pulse(dot);
+        if (s.State is TerminalSession.Status.Connecting or TerminalSession.Status.Reconnecting && !s.IsLocal) Ui.Pulse(dot);
         UIElement mark = s.IsLocal ? Ui.Icon(G.Terminal, 11, active ? Theme.Text : Theme.Text2) : dot;
         if (M.Broadcast && M.ActiveSession is { } src && (s.Id == src.Id || M.BroadcastTargets(src).Contains(s)))
             mark = Ui.Row(4, mark, Ui.Icon("", 10, Theme.Brush(Theme.Orange)));
@@ -464,12 +465,16 @@ internal sealed class ShellPage : Grid
         var close = Ui.IconBtn(G.Close, "Tutup tab (Ctrl+Shift+W)", () => M.Close(s), size: 8);
         close.Padding = new Thickness(4);
         close.Opacity = active ? 1 : 0.5;
-        var tip = s.Host.DisplayAddress(M.HideAddresses) + (index < 9 ? $"  ·  Ctrl+Shift+{index + 1}" : "");
+        var tip = s.Host.DisplayAddress(M.HideAddresses)
+            + (string.IsNullOrEmpty(s.ReconnectInfo) ? "" : $"  ·  {s.ReconnectInfo}")
+            + (index < 9 ? $"  ·  Ctrl+Shift+{index + 1}" : "");
         if (s.IsLocal) tip = s.Local!.Name + (index < 9 ? $"  ·  Ctrl+Shift+{index + 1}" : "");
         var chip = TabChip(active, Ui.Row(7, mark, title, close), () => M.Activate(s), tip);
         var menu = new MenuFlyout();
         void Item(string t, Action a) { var i = new MenuFlyoutItem { Text = t }; i.Click += (_, _) => a(); menu.Items.Add(i); }
-        Item(s.IsLocal ? "Buka ulang" : "Sambung ulang", s.Reconnect);
+        Item(s.IsLocal ? "Buka ulang" : s.State == TerminalSession.Status.Reconnecting ? "Sambung ulang sekarang" : "Sambung ulang", s.Reconnect);
+        if (s.State == TerminalSession.Status.Reconnecting)
+            Item("Batalkan sambung ulang otomatis", s.CancelAutoReconnect);
         Item(s.Recording ? "Hentikan rekam sesi" : "Rekam sesi ke file", () => { if (s.Recording) s.StopRecording(); else s.StartRecording(); });
         // Split pane: tampilkan sesi lain di samping sesi ini
         var others = M.Sessions.Where(o => o.Id != s.Id && !(M.InSplit(s) && M.InSplit(o))).ToList();

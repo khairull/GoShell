@@ -137,6 +137,7 @@ internal static class Settings
     public const string HostIcon = "hosts.icon";                         // ikon host global: default | os | glyph:<kode> | image:<data URL>
     public const string AutoOsTag = "hosts.autoOsTag";                   // deteksi OS saat connect → tag otomatis (default aktif)
     public const string HostGrouping = "hosts.grouping";                 // pengelompokan daftar host: group | os
+    public const string HostSort = "hosts.sort";                         // urutan daftar host: recent (default) | name
     public const string KnownHostsMigrated = "knownhosts.migrated";     // ~/.ssh/known_hosts sudah diimpor ke vault (sekali)
     public const string LogRetentionDays = "logs.retentionDays";         // hapus rekaman lebih tua dari N hari (0 = tidak pernah; default 30)
     public const string LogMaxFileMb = "logs.maxFileMb";                 // rotasi: ukuran maks satu file rekaman (default 10 MB)
@@ -151,6 +152,7 @@ internal static class Settings
     public const string LockOnSessionLock = "security.lockOnSessionLock";// kunci vault saat layar Windows dikunci (Win+L)
     public const string HideFromCapture = "security.hideFromCapture";    // sembunyikan jendela dari tangkapan layar / screen-share
     public const string TunnelAutoReconnect = "tunnels.autoReconnect";   // sambung ulang otomatis port forwarding bila putus
+    public const string TerminalAutoReconnect = "terminal.autoReconnect";// sambung ulang otomatis sesi SSH bila terputus (default aktif)
 }
 
 /// <summary>Pesan error dari goshell-core dalam bahasa Indonesia (binding C# tidak membawa pesannya).</summary>

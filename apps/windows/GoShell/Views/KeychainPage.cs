@@ -85,19 +85,37 @@ internal sealed class KeychainPage : PageBase
         return card;
     }
 
+    private void ApplyKeyTeamScope(SshKey k, TeamScopeSelection sel)
+    {
+        if (sel.TeamIds.Count > 0 || sel.ProposedTeamIds.Count > 0 || !string.IsNullOrEmpty(k.TeamId) || !string.IsNullOrEmpty(k.ProposedTeamId))
+            M.TeamSetRecordScope(TeamRecordKind.SshKey, k.Id, sel.PrimaryTeamId, sel.PrimaryProposedTeamId, sel.StripSecrets);
+        int extra = 0;
+        foreach (var extraTid in sel.ExtraTeamIds)
+        {
+            var copy = M.ImportKey(k.Label, k.PrivateKey, k.Passphrase);
+            M.TeamSetRecordScope(TeamRecordKind.SshKey, copy.Id, extraTid, null, sel.StripSecrets);
+            extra++;
+        }
+        foreach (var extraPid in sel.ExtraProposedTeamIds)
+        {
+            var copy = M.ImportKey(k.Label, k.PrivateKey, k.Passphrase);
+            M.TeamSetRecordScope(TeamRecordKind.SshKey, copy.Id, null, extraPid, false);
+            extra++;
+        }
+        if (extra > 0) M.Flash($"SSH key “{k.Label}” dibagikan ke {extra + 1} team");
+    }
+
     private async Task KeyTeamDialog(SshKey k)
     {
-        string? tid = k.TeamId, pid = k.ProposedTeamId;
-        bool strip = k.StripSecrets;
         ContentDialog? d = null;
-        var (card, isRo) = TeamUi.ScopePicker(TeamRecordKind.SshKey, k.Id, tid, pid, strip, true,
-            (t, p, s) => { tid = t; pid = p; strip = s; }, () => d?.Hide());
+        var (card, isRo, sel) = TeamUi.ScopePickerMulti(TeamRecordKind.SshKey, k.Id, k.TeamId, k.ProposedTeamId, k.StripSecrets, true,
+            _ => d?.Hide());
         if (card == null) return;
         d = Ui.Dialog($"Team — {k.Label}", card.With(c => ((FrameworkElement)c).Width = 420), isRo ? null : "Simpan");
         if (await d.ShowAsync() == ContentDialogResult.Primary && !isRo)
         {
-            M.TeamSetRecordScope(TeamRecordKind.SshKey, k.Id, tid, pid, strip);
-            M.Flash("Pengaturan team SSH key disimpan");
+            ApplyKeyTeamScope(k, sel);
+            if (sel.TotalSelected <= 1) M.Flash("Pengaturan team SSH key disimpan");
         }
     }
 
@@ -166,11 +184,17 @@ internal sealed class KeychainPage : PageBase
     private async Task GenerateDialog()
     {
         var label = Ui.Field("Label (mis. Laptop kantor)", Environment.MachineName);
-        var content = Ui.Col(10, Ui.Secondary("Membuat pasangan key Ed25519 baru — cepat, aman, dan didukung semua server modern.", 13, true), label);
-        var d = Ui.Dialog("Generate SSH key", content, "Generate");
+        var (teamCard, _, teamSel) = TeamUi.ScopePickerMulti(TeamRecordKind.SshKey, "", null, null, false, true);
+        var content = Ui.Col(10, Ui.Secondary("Membuat pasangan key Ed25519 baru — cepat, aman, dan didukung semua server modern.", 13, true), teamCard, label);
+        content.Width = 440;
+        var d = Ui.Dialog("Generate SSH key", new ScrollViewer { Content = content, MaxHeight = 520 }, "Generate");
         if (await d.ShowAsync() != ContentDialogResult.Primary) return;
         SshKey k;
-        try { k = M.GenerateKey(label.Text.Trim().Length == 0 ? "key" : label.Text.Trim()); }
+        try
+        {
+            k = M.GenerateKey(label.Text.Trim().Length == 0 ? "key" : label.Text.Trim());
+            if (teamSel.TotalSelected > 0) ApplyKeyTeamScope(k, teamSel);
+        }
         catch (Exception e) { M.Flash(Errors.Text(e)); return; }
         var pub = new TextBox { Text = k.PublicKey, IsReadOnly = true, TextWrapping = TextWrapping.Wrap, FontFamily = Theme.MonoFont, FontSize = 11.5 };
         var done = Ui.Dialog("Key berhasil dibuat", Ui.Col(10,
@@ -187,6 +211,7 @@ internal sealed class KeychainPage : PageBase
         var key = new TextBox { PlaceholderText = "-----BEGIN OPENSSH PRIVATE KEY-----", AcceptsReturn = true, TextWrapping = TextWrapping.NoWrap, FontFamily = Theme.MonoFont, FontSize = 11, Height = 150 };
         var pass = new PasswordBox { PlaceholderText = "Passphrase (jika ada)" };
         var error = new InfoBar { Severity = InfoBarSeverity.Error, IsClosable = false, IsOpen = false };
+        var (teamCard, _, teamSel) = TeamUi.ScopePickerMulti(TeamRecordKind.SshKey, "", null, null, false, true);
         var pick = Ui.Secondary("Pilih file…", G.Folder, async () =>
         {
             var p = new Windows.Storage.Pickers.FileOpenPicker();
@@ -202,15 +227,16 @@ internal sealed class KeychainPage : PageBase
             catch (Exception e) { error.Message = e.Message; error.IsOpen = true; }
         });
         var content = Ui.Col(10, Ui.Secondary("Pilih file private key (mis. %USERPROFILE%\\.ssh\\id_ed25519) atau tempel isinya. Format OpenSSH.", 13, true),
-            label, key, pass, pick, error);
+            teamCard, label, key, pass, pick, error);
         content.Width = 460;
-        var d = Ui.Dialog("Import SSH key", content, "Import");
+        var d = Ui.Dialog("Import SSH key", new ScrollViewer { Content = content, MaxHeight = 540 }, "Import");
         d.PrimaryButtonClick += (s, a) =>
         {
             try
             {
-                M.ImportKey(label.Text.Trim().Length == 0 ? "key" : label.Text.Trim(), key.Text, pass.Password.Length == 0 ? null : pass.Password);
-                M.Flash("Key berhasil diimport");
+                var imported = M.ImportKey(label.Text.Trim().Length == 0 ? "key" : label.Text.Trim(), key.Text, pass.Password.Length == 0 ? null : pass.Password);
+                if (teamSel.TotalSelected > 0) ApplyKeyTeamScope(imported, teamSel);
+                if (teamSel.TotalSelected <= 1) M.Flash("Key berhasil diimport");
             }
             catch (Exception e) { error.Message = Errors.Text(e); error.IsOpen = true; a.Cancel = true; }
         };

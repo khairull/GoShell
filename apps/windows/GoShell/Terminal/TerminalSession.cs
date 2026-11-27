@@ -3,6 +3,7 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
@@ -16,7 +17,7 @@ namespace GoShell;
 /// <summary>Satu tab terminal = satu proses ssh.exe di dalam ConPTY, ditampilkan oleh xterm.js (WebView2).</summary>
 internal sealed class TerminalSession
 {
-    public enum Status { Connecting, Connected, Disconnected }
+    public enum Status { Connecting, Connected, Reconnecting, Disconnected }
 
     public Guid Id { get; } = Guid.NewGuid();
     public Host Host { get; private set; }
@@ -27,6 +28,8 @@ internal sealed class TerminalSession
     public string? ThemeId { get; private set; }
     public Status State { get; private set; } = Status.Connecting;
     public int? ExitCode { get; private set; }
+    public string? ReconnectInfo { get; private set; }
+    public bool IsAutoReconnecting => _reconnectCts != null;
     public WebView2 View { get; }
     public event Action? Changed;
 
@@ -58,6 +61,14 @@ internal sealed class TerminalSession
     private int _cols = 100, _rows = 30;
     private readonly StringBuilder _pending = new();
     private bool _flushQueued;
+
+    // Auto-reconnect saat terputus: 3x percobaan cepat (3d, 5d, 5d) lalu 3x jeda 1 menit (60d)
+    private const int FastReconnectAttempts = 3;
+    private const int SlowReconnectAttempts = 3;
+    private const int TotalReconnectAttempts = FastReconnectAttempts + SlowReconnectAttempts;
+    private DateTime _connectedSinceUtc = DateTime.MinValue;
+    private int _reconnectAttempt;
+    private CancellationTokenSource? _reconnectCts;
 
     // Auto-fill password sudo: deteksi prompt [sudo] (Inggris/Indonesia) maupun Password: setelah perintah sudo
     private readonly StringBuilder _inputLine = new();
@@ -257,11 +268,17 @@ internal sealed class TerminalSession
             down.Click += (_, _) => _ = Views.TerminalTransfer.Download(this);
             f.Items.Add(new MenuFlyoutSeparator()); f.Items.Add(up); f.Items.Add(down);
         }
-        if (State == Status.Disconnected)
+        if (State is Status.Disconnected or Status.Reconnecting)
         {
-            var re = new MenuFlyoutItem { Text = "Sambung ulang", Icon = new FontIcon { Glyph = G.Refresh } };
+            var re = new MenuFlyoutItem { Text = State == Status.Reconnecting ? "Sambung ulang sekarang" : "Sambung ulang", Icon = new FontIcon { Glyph = G.Refresh } };
             re.Click += (_, _) => Reconnect();
             f.Items.Add(re);
+        }
+        if (State == Status.Reconnecting)
+        {
+            var cancel = new MenuFlyoutItem { Text = "Batalkan sambung ulang otomatis", Icon = new FontIcon { Glyph = G.Stop } };
+            cancel.Click += (_, _) => CancelAutoReconnect();
+            f.Items.Add(cancel);
         }
         f.ShowAt(View, new FlyoutShowOptions { Position = new Windows.Foundation.Point(x, y) });
     }
@@ -514,6 +531,8 @@ internal sealed class TerminalSession
         if (!_gotData)
         {
             _gotData = true;
+            _connectedSinceUtc = DateTime.UtcNow;
+            ReconnectInfo = null;
             // Notifikasi app (teks yang disisipkan ke layar ConPTY akan tertimpa saat ConPTY menggambar ulang)
             if (_x11Missing)
                 _model.Flash($"X11: X server tidak terdeteksi di {X11.Display} — jalankan VcXsrv, X410, atau Xming");
@@ -544,14 +563,101 @@ internal sealed class TerminalSession
         _pty?.Dispose();
         _pty = null;
         ExitCode = code;
+
+        // Sesi SSH yang terputus tidak normal (exit code != 0) → auto-reconnect 3x cepat lalu 3x jeda 1 menit
+        if (!IsLocal && !_terminated && code != 0 && Settings.Bool(Settings.TerminalAutoReconnect, true))
+        {
+            // Hanya reset penghitung bila sesi sempat tersambung stabil (>= 8 detik),
+            // agar error koneksi awal (mis. Connection timed out / refused) tidak me-reset loop
+            if (_connectedSinceUtc != DateTime.MinValue && (DateTime.UtcNow - _connectedSinceUtc).TotalSeconds >= 8)
+                _reconnectAttempt = 0;
+            _connectedSinceUtc = DateTime.MinValue;
+
+            if (_reconnectAttempt < TotalReconnectAttempts)
+            {
+                ScheduleAutoReconnect(code);
+                return;
+            }
+
+            State = Status.Disconnected;
+            ReconnectInfo = null;
+            Write("\r\n\x1b[31m— koneksi terputus setelah 6 percobaan (3× cepat + 3× jeda 1 menit). Klik kanan → Sambung ulang untuk mencoba lagi —\x1b[0m\r\n");
+            Changed?.Invoke();
+            _model.SessionStatusChanged();
+            return;
+        }
+
+        _connectedSinceUtc = DateTime.MinValue;
+        _reconnectAttempt = 0;
+        ReconnectInfo = null;
         State = Status.Disconnected;
         Write("\r\n\x1b[2m— sesi berakhir —\x1b[0m\r\n");
         Changed?.Invoke();
         _model.SessionStatusChanged();
     }
 
+    private void ScheduleAutoReconnect(int code)
+    {
+        _reconnectCts?.Cancel();
+        _reconnectCts?.Dispose();
+        var cts = _reconnectCts = new CancellationTokenSource();
+
+        _reconnectAttempt++;
+        bool phase1 = _reconnectAttempt <= FastReconnectAttempts;
+        int delaySec = phase1 ? (_reconnectAttempt == 1 ? 3 : 5) : 60;
+        int phaseAttempt = phase1 ? _reconnectAttempt : _reconnectAttempt - FastReconnectAttempts;
+
+        State = Status.Reconnecting;
+        ReconnectInfo = phase1
+            ? $"Menyambung ulang ({phaseAttempt}/{FastReconnectAttempts}) dalam {delaySec}d…"
+            : $"Menyambung ulang jeda 1 menit ({phaseAttempt}/{SlowReconnectAttempts})…";
+
+        Write(phase1
+            ? $"\r\n\x1b[33m⟳ Koneksi terputus (kode {code}). Sambung ulang otomatis ({phaseAttempt}/{FastReconnectAttempts}) dalam {delaySec} detik…\x1b[0m\r\n"
+            : $"\r\n\x1b[33m⟳ Percobaan awal gagal. Sambung ulang otomatis jeda 1 menit ({phaseAttempt}/{SlowReconnectAttempts}) dalam 60 detik…\x1b[0m\r\n");
+
+        Changed?.Invoke();
+        _model.SessionStatusChanged();
+
+        _ = Task.Delay(TimeSpan.FromSeconds(delaySec), cts.Token).ContinueWith(t =>
+        {
+            if (t.IsCanceled) return;
+            _dq.TryEnqueue(() =>
+            {
+                if (_terminated || _reconnectCts != cts) return;
+                _reconnectCts = null;
+                cts.Dispose();
+                Write($"\x1b[36m⟳ Menghubungkan ulang ke {Host.Title()}…\x1b[0m\r\n");
+                Start();
+            });
+        });
+    }
+
+    public void CancelAutoReconnect()
+    {
+        if (_reconnectCts == null) return;
+        _reconnectCts.Cancel();
+        _reconnectCts.Dispose();
+        _reconnectCts = null;
+        _reconnectAttempt = 0;
+        ReconnectInfo = null;
+        if (State == Status.Reconnecting)
+        {
+            State = Status.Disconnected;
+            Write("\r\n\x1b[2m— sambung ulang otomatis dibatalkan —\x1b[0m\r\n");
+            Changed?.Invoke();
+            _model.SessionStatusChanged();
+        }
+    }
+
     public void Reconnect()
     {
+        _reconnectCts?.Cancel();
+        _reconnectCts?.Dispose();
+        _reconnectCts = null;
+        _reconnectAttempt = 0;
+        _connectedSinceUtc = DateTime.MinValue;
+        ReconnectInfo = null;
         Kill();
         Post(new { t = "reset" });
         Start();
@@ -570,6 +676,9 @@ internal sealed class TerminalSession
     {
         if (_terminated) return;
         _terminated = true;
+        _reconnectCts?.Cancel();
+        _reconnectCts?.Dispose();
+        _reconnectCts = null;
         StopRecording();
         Kill();
         try { View.Close(); } catch { }

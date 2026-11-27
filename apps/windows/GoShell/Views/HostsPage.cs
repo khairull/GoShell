@@ -24,6 +24,7 @@ internal sealed class HostsPage : PageBase
 
     private bool IsGrid => (Settings.Str(Settings.HostLayout) ?? "grid") == "grid";
     private static bool GroupByOs => Settings.Str(Settings.HostGrouping) == "os";
+    private static bool SortByRecent => (Settings.Str(Settings.HostSort) ?? "recent") == "recent";
 
     /// <summary>Titik status online per host (diperbarui di tempat, tanpa menggambar ulang halaman).</summary>
     private readonly Dictionary<string, Border> _dots = [];
@@ -90,6 +91,13 @@ internal sealed class HostsPage : PageBase
             GroupByOs ? "Dikelompokkan per OS — klik untuk kelompokkan per Grup" : "Dikelompokkan per Grup — klik untuk kelompokkan per OS",
             () => { Settings.Set(Settings.HostGrouping, GroupByOs ? "group" : "os"); RerenderHeader(); },
             active: GroupByOs);
+
+        // Urutan (Terbaru diakses [default] / Nama A–Z) — tombol ikon toggle
+        var sortBtn = Ui.ToolIcon(
+            SortByRecent ? G.Clock : "\uE8CB",
+            SortByRecent ? "Urutan: Terbaru diakses — klik untuk urutkan A–Z" : "Urutan: Nama (A–Z) — klik untuk urutkan terbaru diakses",
+            () => { Settings.Set(Settings.HostSort, SortByRecent ? "name" : "recent"); RerenderHeader(); },
+            active: SortByRecent);
 
         // Layout (Grid / List) — tombol ikon toggle
         var layout = Ui.ToolIcon(
@@ -160,7 +168,7 @@ internal sealed class HostsPage : PageBase
         var add = Ui.Primary("Baru", G.Add, () => M.Edit(HostExt.Blank()));
         ToolTipService.SetToolTip(add, "Tambah Host Baru (Ctrl+N)");
 
-        var right = Ui.Wrap(6, 6, true, vpnBadge, scopeBtn, grouping, layout, eye, refresh, checkUpd, importBtn, search, add);
+        var right = Ui.Wrap(6, 6, true, vpnBadge, scopeBtn, sortBtn, grouping, layout, eye, refresh, checkUpd, importBtn, search, add);
         right.VerticalAlignment = VerticalAlignment.Center;
 
         var hdr = new Grid { Name = "header", ColumnSpacing = 12, RowSpacing = 10 };
@@ -229,12 +237,32 @@ internal sealed class HostsPage : PageBase
         }
         else
         {
-            var groups = hosts.GroupBy(h => GroupByOs ? HostIcons.OsTag(h.Os) ?? "" : string.IsNullOrWhiteSpace(h.Group) ? "" : h.Group!)
-                .OrderBy(g => g.Key == "" ? 1 : 0).ThenBy(g => g.Key, StringComparer.OrdinalIgnoreCase);
+            var lastAccess = new Dictionary<string, long>(StringComparer.Ordinal);
+            foreach (var log in M.Logs)
+            {
+                if (!lastAccess.TryGetValue(log.HostId, out var prev) || log.StartedAt > prev)
+                    lastAccess[log.HostId] = log.StartedAt;
+            }
+            var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            foreach (var s in M.Sessions)
+            {
+                if (!s.IsLocal && (!lastAccess.TryGetValue(s.Host.Id, out var prev) || nowMs > prev))
+                    lastAccess[s.Host.Id] = nowMs;
+            }
+            long AccessOf(Host h) => lastAccess.TryGetValue(h.Id, out var ts) ? ts : 0L;
+
+            var rawGroups = hosts.GroupBy(h => GroupByOs ? HostIcons.OsTag(h.Os) ?? "" : string.IsNullOrWhiteSpace(h.Group) ? "" : h.Group!);
+            var groups = SortByRecent
+                ? rawGroups.OrderByDescending(g => g.Max(AccessOf)).ThenBy(g => g.Key == "" ? 1 : 0).ThenBy(g => g.Key, StringComparer.OrdinalIgnoreCase)
+                : rawGroups.OrderBy(g => g.Key == "" ? 1 : 0).ThenBy(g => g.Key, StringComparer.OrdinalIgnoreCase);
+
             int n = 0;
             foreach (var g in groups)
             {
-                var title = Ui.Row(8, Ui.Caps(g.Key == "" ? (GroupByOs ? "OS belum terdeteksi" : "Hosts") : g.Key), Ui.Pill(g.Count().ToString()));
+                var ordered = SortByRecent
+                    ? g.OrderByDescending(AccessOf).ThenBy(h => h.Title(), StringComparer.OrdinalIgnoreCase).ToList()
+                    : g.OrderBy(h => h.Title(), StringComparer.OrdinalIgnoreCase).ToList();
+                var title = Ui.Row(8, Ui.Caps(g.Key == "" ? (GroupByOs ? "OS belum terdeteksi" : "Hosts") : g.Key), Ui.Pill(ordered.Count.ToString()));
                 var line = new Border { Height = 1, Background = Theme.Ink(0.07), VerticalAlignment = VerticalAlignment.Center };
                 var head = Ui.Columns("Auto,*", 10, title, line);
                 UIElement items;
@@ -243,14 +271,14 @@ internal sealed class HostsPage : PageBase
                     var rep = new ItemsRepeater
                     {
                         Layout = new UniformGridLayout { MinItemWidth = 260, MinItemHeight = 182, MinColumnSpacing = 14, MinRowSpacing = 14, ItemsStretch = UniformGridLayoutItemsStretch.Fill },
-                        ItemsSource = g.Select(h => (object)Tile(h, true, n++)).ToList()
+                        ItemsSource = ordered.Select(h => (object)Tile(h, true, n++)).ToList()
                     };
                     items = rep;
                 }
                 else
                 {
                     var col = Ui.Col(6);
-                    foreach (var h in g) col.Children.Add(Tile(h, false, n++));
+                    foreach (var h in ordered) col.Children.Add(Tile(h, false, n++));
                     items = col;
                 }
                 _groups.Children.Add(Ui.Col(12, head, items));
@@ -667,7 +695,12 @@ internal sealed class HostsPage : PageBase
         var col = Ui.Col(8, Ui.Secondary(open.Count == 1 ? $"“{h.Title()}” sudah punya 1 sesi terbuka." : $"“{h.Title()}” sudah punya {open.Count} sesi terbuka.", 13, true));
         foreach (var s in open)
         {
-            var state = s.State == TerminalSession.Status.Connected ? "tersambung" : "menyambung…";
+            var state = s.State switch
+            {
+                TerminalSession.Status.Connected => "tersambung",
+                TerminalSession.Status.Reconnecting => "menyambung ulang…",
+                _ => "menyambung…",
+            };
             var b = Ui.Secondary($"Buka sesi aktif: {s.Title} ({state})", G.Terminal, () => { pick = s; d.Hide(); });
             b.HorizontalAlignment = HorizontalAlignment.Stretch;
             col.Children.Add(b);

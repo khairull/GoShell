@@ -24,6 +24,7 @@ internal sealed class HostEditor : Grid
     private readonly Border _advancedCard = new();
     private readonly Border _teamCard = new();
     private readonly List<Button> _saveButtons = [];
+    private TeamScopeSelection? _teamSel;
 
     private bool IsNew => string.IsNullOrEmpty(_original.Id);
     private bool IsMemberReadOnly => !IsNew && M.IsMemberTeamRecord(_original.TeamId);
@@ -86,74 +87,15 @@ internal sealed class HostEditor : Grid
 
     private void RenderTeam()
     {
-        if (M.Teams.Length == 0) { _teamCard.Visibility = Visibility.Collapsed; return; }
+        var (card, isRo, sel) = TeamUi.ScopePickerMulti(
+            TeamRecordKind.Host, _original.Id, _original.TeamId, _original.ProposedTeamId, _original.StripSecrets, true,
+            newId => { if (M.HostById(newId) is { } copy) M.Edit(copy); });
+        _teamSel = sel;
+        if (card == null) { _teamCard.Visibility = Visibility.Collapsed; return; }
         _teamCard.Visibility = Visibility.Visible;
-
-        if (IsMemberReadOnly)
-        {
-            var tname = M.TeamById(_original.TeamId)?.Name ?? "Team";
-            var msg = _original.StripSecrets
-                ? $"Host dari team “{tname}” (tanpa rahasia). Anda dapat mengisi kredensial Anda sendiri di bagian SSH, atau menduplikatnya sebagai host pribadi."
-                : $"Host dari team “{tname}” bersifat baca-saja untuk anggota. Duplikat sebagai pribadi jika ingin memodifikasinya.";
-            var dupBtn = Ui.Secondary("Duplikat sebagai pribadi", G.Copy, () =>
-            {
-                if (M.TeamDuplicateAsPersonal(TeamRecordKind.Host, _original.Id) is { } newId && M.HostById(newId) is { } copy)
-                { M.Edit(copy); M.Flash("Host diduplikat sebagai pribadi"); }
-            });
-            _teamCard.Child = EditorCard("Team",
-                Ui.Row(6, Ui.Badge("TEAM", "#A855F7"), _original.StripSecrets ? Ui.Badge("ISI KREDENSIAL SENDIRI", Theme.Orange) : Ui.Badge("BACA-SAJA", "#64748B")),
-                Ui.Secondary(msg, 12, true),
-                dupBtn.With(b => b.HorizontalAlignment = HorizontalAlignment.Left));
-            if (!_original.StripSecrets)
-                foreach (var b in _saveButtons) b.IsEnabled = false;
-            return;
-        }
-
-        var masterTeams = M.Teams.Where(t => t.Role == TeamRole.Master).ToArray();
-        var memberTeams = M.Teams.Where(t => t.Role == TeamRole.Member).ToArray();
-        var col = Ui.Col(8);
-
-        if (masterTeams.Length > 0)
-        {
-            var cb = new ComboBox { Header = "Bagikan ke team (Ketua)", HorizontalAlignment = HorizontalAlignment.Stretch };
-            cb.Items.Add("Pribadi (tidak dibagikan)");
-            foreach (var t in masterTeams) cb.Items.Add(t.Name);
-            var idx = string.IsNullOrEmpty(_h.TeamId) ? 0 : Array.FindIndex(masterTeams, t => t.Id == _h.TeamId) + 1;
-            cb.SelectedIndex = Math.Max(0, idx);
-            var strip = new CheckBox
-            {
-                Content = "Tanpa rahasia (anggota isi kredensial sendiri)",
-                IsChecked = _h.StripSecrets,
-                Visibility = cb.SelectedIndex > 0 ? Visibility.Visible : Visibility.Collapsed,
-            };
-            cb.SelectionChanged += (_, _) =>
-            {
-                var tid = cb.SelectedIndex <= 0 ? null : masterTeams[cb.SelectedIndex - 1].Id;
-                _h = _h with { TeamId = tid, ProposedTeamId = tid != null ? null : _h.ProposedTeamId };
-                strip.Visibility = tid != null ? Visibility.Visible : Visibility.Collapsed;
-            };
-            strip.Checked += (_, _) => _h = _h with { StripSecrets = true };
-            strip.Unchecked += (_, _) => _h = _h with { StripSecrets = false };
-            col.Children.Add(cb);
-            col.Children.Add(strip);
-        }
-
-        if (memberTeams.Length > 0 && string.IsNullOrEmpty(_h.TeamId))
-        {
-            var cb = new ComboBox { Header = "Usulkan ke team (Anggota)", HorizontalAlignment = HorizontalAlignment.Stretch };
-            cb.Items.Add("Pribadi saja (tidak dikirim ke ketua)");
-            foreach (var t in memberTeams) cb.Items.Add($"Usulkan ke {t.Name}");
-            var idx = string.IsNullOrEmpty(_h.ProposedTeamId) ? 0 : Array.FindIndex(memberTeams, t => t.Id == _h.ProposedTeamId) + 1;
-            cb.SelectedIndex = Math.Max(0, idx);
-            cb.SelectionChanged += (_, _) =>
-            {
-                var pid = cb.SelectedIndex <= 0 ? null : memberTeams[cb.SelectedIndex - 1].Id;
-                _h = _h with { ProposedTeamId = pid };
-            };
-            col.Children.Add(cb);
-        }
-
-        _teamCard.Child = EditorCard("Team", col);
+        _teamCard.Child = card;
+        if (isRo)
+            foreach (var b in _saveButtons) b.IsEnabled = false;
     }
 
     private void UpdateCanSave()
@@ -165,16 +107,36 @@ internal sealed class HostEditor : Grid
     private void Save(bool connect)
     {
         if (string.IsNullOrWhiteSpace(_h.Hostname) || (_h.Proxy is { } px && string.IsNullOrWhiteSpace(px.Host))) return;
-        var h = _h with
+        var baseHost = _h with
         {
             Hostname = _h.Hostname.Trim(),
             Tags = _tags.Split(',').Select(t => t.Trim()).Where(t => t.Length > 0).ToArray(),
             Group = string.IsNullOrWhiteSpace(_h.Group) ? null : _h.Group!.Trim(),
             Env = _h.Env.Where(e => !string.IsNullOrWhiteSpace(e.Name)).ToArray(),
         };
+        var h = IsMemberReadOnly || _teamSel == null
+            ? baseHost
+            : baseHost with
+            {
+                TeamId = _teamSel.PrimaryTeamId,
+                ProposedTeamId = _teamSel.PrimaryProposedTeamId,
+                StripSecrets = _teamSel.StripSecrets,
+            };
         if (M.Save(MergeWithLatest(h)) is not { } saved) return;
+        int extraCount = 0;
+        if (!IsMemberReadOnly && _teamSel != null)
+        {
+            foreach (var extraTid in _teamSel.ExtraTeamIds)
+                if (M.Save(baseHost with { Id = "", TeamId = extraTid, ProposedTeamId = null, StripSecrets = _teamSel.StripSecrets }) != null)
+                    extraCount++;
+            foreach (var extraPid in _teamSel.ExtraProposedTeamIds)
+                if (M.Save(baseHost with { Id = "", TeamId = null, ProposedTeamId = extraPid, StripSecrets = false }) != null)
+                    extraCount++;
+        }
         M.Edit(null);
-        M.Flash(IsNew ? $"Host “{saved.Title()}” ditambahkan" : "Perubahan disimpan");
+        M.Flash(extraCount > 0
+            ? $"Host “{saved.Title()}” disimpan & dibagikan ke {extraCount + 1} team"
+            : IsNew ? $"Host “{saved.Title()}” ditambahkan" : "Perubahan disimpan");
         if (connect) M.Connect([saved.Id]);
     }
 

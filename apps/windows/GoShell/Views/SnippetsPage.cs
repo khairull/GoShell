@@ -206,10 +206,9 @@ internal sealed class SnippetsPage : PageBase
         };
         cmd.Text = s.Command.Replace("\r\n", "\n").Replace("\r", "\n").Replace("\n", "\r\n");
         var paramHint = Ui.Secondary("Tip: gunakan {{nama_param}} atau {{nama_param=nilai_awal}} untuk parameter interaktif saat dijalankan.", 11.5, true);
-        string? tid = s.TeamId, pid = s.ProposedTeamId;
         ContentDialog? d = null;
-        var (teamCard, isRo) = TeamUi.ScopePicker(TeamRecordKind.Snippet, s.Id, tid, pid, false, false,
-            (t, p, _) => { tid = t; pid = p; }, () => d?.Hide());
+        var (teamCard, isRo, teamSel) = TeamUi.ScopePickerMulti(TeamRecordKind.Snippet, s.Id, s.TeamId, s.ProposedTeamId, false, false,
+            _ => d?.Hide());
 
         // Cakupan server: Global atau Server Tertentu
         var selectedHosts = new HashSet<string>(SnippetScopes.GetHosts(s.Id));
@@ -263,15 +262,32 @@ internal sealed class SnippetsPage : PageBase
         var finalLabel = label.Text.Trim().Length == 0 ? cmd.Text.Trim().Split('\n')[0] : label.Text.Trim();
         var finalCmd = cmd.Text.TrimEnd().Replace("\r\n", "\n").Replace("\r", "\n");
         var beforeIds = M.Snippets.Select(x => x.Id).ToHashSet();
-        M.Save(s with { Label = finalLabel, Command = finalCmd, TeamId = tid, ProposedTeamId = pid });
+        M.Save(s with { Label = finalLabel, Command = finalCmd, TeamId = teamSel.PrimaryTeamId, ProposedTeamId = teamSel.PrimaryProposedTeamId });
         var savedId = !string.IsNullOrEmpty(s.Id)
             ? s.Id
             : M.Snippets.FirstOrDefault(x => !beforeIds.Contains(x.Id))?.Id ?? M.Snippets.LastOrDefault(x => x.Label == finalLabel && x.Command == finalCmd)?.Id;
         if (!string.IsNullOrEmpty(savedId))
-        {
             SnippetScopes.SetHosts(savedId, specificMode ? selectedHosts : null);
-            RenderListOnly();
+
+        int extra = 0;
+        foreach (var extraTid in teamSel.ExtraTeamIds)
+        {
+            var prev = M.Snippets.Select(x => x.Id).ToHashSet();
+            M.Save(s with { Id = "", Label = finalLabel, Command = finalCmd, TeamId = extraTid, ProposedTeamId = null });
+            var newId = M.Snippets.FirstOrDefault(x => !prev.Contains(x.Id))?.Id;
+            if (!string.IsNullOrEmpty(newId) && specificMode) SnippetScopes.SetHosts(newId, selectedHosts);
+            extra++;
         }
+        foreach (var extraPid in teamSel.ExtraProposedTeamIds)
+        {
+            var prev = M.Snippets.Select(x => x.Id).ToHashSet();
+            M.Save(s with { Id = "", Label = finalLabel, Command = finalCmd, TeamId = null, ProposedTeamId = extraPid });
+            var newId = M.Snippets.FirstOrDefault(x => !prev.Contains(x.Id))?.Id;
+            if (!string.IsNullOrEmpty(newId) && specificMode) SnippetScopes.SetHosts(newId, selectedHosts);
+            extra++;
+        }
+        if (extra > 0) M.Flash($"Snippet “{finalLabel}” dibagikan ke {extra + 1} team");
+        RenderListOnly();
     }
 
     /// <summary>Pilih host, lalu buka satu tab per host yang langsung menjalankan perintah.</summary>

@@ -960,24 +960,54 @@ internal sealed class ApiClientPage : PageBase
 
     private async Task ShareCollectionToTeamDialog(string colName, List<ApiRequestItem> reqs, List<TeamSummary> masterTeams)
     {
-        var pick = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch };
-        foreach (var t in masterTeams) pick.Items.Add(t.Name);
-        pick.SelectedIndex = 0;
+        var bundles = M.TeamApiBundles();
+        var preChecked = new HashSet<string>(
+            masterTeams.Where(t => ApiClientEngine.ParseTeamApiCollections(bundles.FirstOrDefault(b => b.TeamId == t.Id)?.Json)
+                .Any(e => e.Name.Equals(colName, StringComparison.OrdinalIgnoreCase))).Select(t => t.Id));
+        if (preChecked.Count == 0 && masterTeams.Count > 0) preChecked.Add(masterTeams[0].Id);
+
+        var checks = new List<(TeamSummary Team, CheckBox Cb)>();
+        var listPanel = Ui.Col(4);
+        foreach (var t in masterTeams)
+        {
+            var cb = new CheckBox { Content = t.Name, IsChecked = preChecked.Contains(t.Id), MinWidth = 0 };
+            checks.Add((t, cb));
+            listPanel.Children.Add(cb);
+        }
+        var selectHeader = Ui.Columns("*,Auto", 8,
+            Ui.Text("Pilih team tujuan", 12, FontWeights.SemiBold),
+            masterTeams.Count > 1
+                ? Ui.Plain(Ui.Text("Pilih semua", 11, FontWeights.SemiBold, Theme.AccentBrush), () =>
+                {
+                    bool all = checks.All(x => x.Cb.IsChecked == true);
+                    foreach (var x in checks) x.Cb.IsChecked = !all;
+                }, new Thickness(4, 1, 4, 1))
+                : new Border());
+        var teamBox = Ui.Card(Ui.Col(6, selectHeader,
+            masterTeams.Count > 5 ? new ScrollViewer { Content = listPanel, MaxHeight = 160 } : listPanel), 12, 10);
+
         var stripCb = new CheckBox { Content = "Hapus rahasia (Bearer token, password Basic Auth, header Authorization/API-Key)", IsChecked = true };
         var content = Ui.Col(10,
-            Ui.Secondary($"Bagikan koleksi \"{colName}\" ({reqs.Count} request) ke anggota team secara terenkripsi:", 12.5, true),
-            pick, stripCb);
+            Ui.Secondary($"Bagikan koleksi \"{colName}\" ({reqs.Count} request) ke satu atau beberapa team secara terenkripsi:", 12.5, true),
+            teamBox, stripCb);
         content.Width = 460;
         var d = Ui.Dialog("Bagikan Koleksi API ke Team", content, "Bagikan");
-        if (await d.ShowAsync() != ContentDialogResult.Primary || pick.SelectedIndex < 0) return;
-        var team = masterTeams[pick.SelectedIndex];
+        if (await d.ShowAsync() != ContentDialogResult.Primary) return;
+        var selectedTeams = checks.Where(x => x.Cb.IsChecked == true).Select(x => x.Team).ToList();
+        if (selectedTeams.Count == 0) { M.Flash("Pilih minimal satu team"); return; }
         var strip = stripCb.IsChecked == true;
-        var existingRaw = M.TeamApiBundles().FirstOrDefault(b => b.TeamId == team.Id)?.Json;
-        var entries = ApiClientEngine.ParseTeamApiCollections(existingRaw);
-        entries.RemoveAll(e => e.Name.Equals(colName, StringComparison.OrdinalIgnoreCase));
-        entries.Add(new ApiClientEngine.SharedApiCollectionEntry(colName, strip, ApiClientEngine.ExportPostmanV21(colName, reqs, stripSecrets: strip)));
-        M.TeamSetApiShared(team.Id, ApiClientEngine.BuildTeamApiCollectionsJson(entries));
-        M.Flash($"Koleksi \"{colName}\" dibagikan ke team {team.Name} ({entries.Count} koleksi aktif)");
+        var exported = ApiClientEngine.ExportPostmanV21(colName, reqs, stripSecrets: strip);
+        foreach (var team in selectedTeams)
+        {
+            var existingRaw = M.TeamApiBundles().FirstOrDefault(b => b.TeamId == team.Id)?.Json;
+            var entries = ApiClientEngine.ParseTeamApiCollections(existingRaw);
+            entries.RemoveAll(e => e.Name.Equals(colName, StringComparison.OrdinalIgnoreCase));
+            entries.Add(new ApiClientEngine.SharedApiCollectionEntry(colName, strip, exported));
+            M.TeamSetApiShared(team.Id, ApiClientEngine.BuildTeamApiCollectionsJson(entries));
+        }
+        M.Flash(selectedTeams.Count == 1
+            ? $"Koleksi \"{colName}\" dibagikan ke team {selectedTeams[0].Name}"
+            : $"Koleksi \"{colName}\" dibagikan ke {selectedTeams.Count} team");
         RenderSidebar();
     }
 
