@@ -1,6 +1,14 @@
-# Status Implementasi — GoShell v0.7.1
+# Status Implementasi — GoShell v0.7.2
 
 Diperbarui: 2026-11-27. Legenda: ✅ selesai & teruji · 🟡 terkompilasi, **belum diuji end-to-end** · ⬜ belum dikerjakan
+
+### Pembaruan v0.7.2 (Watermark Logo Terminal Adaptif Tema & Menu Bantuan Lengkap)
+| Item | Status | Catatan |
+|---|---|---|
+| **Watermark Logo `# GoShell` di Background Terminal** (`terminal.html`, `term.js`) | ✅ selesai | Latar `xterm.js` transparan (`allowTransparency: true`) dengan watermark SVG `# GoShell` halus di belakang teks yang otomatis menyesuaikan warna & kecerahan tema terminal aktif (gelap/terang) |
+| **Menu Bantuan & Panduan Penggunaan** (`HelpDialog.cs`, `AboutDialog.cs`) | ✅ selesai | Tombol **Bantuan & Panduan** pada modal Tentang membuka panduan interaktif 11 bab berurutan (Syarat & Memulai, Hosts/SSH/JumpServer/VPN, Terminal/Broadcast/Auto-Sudo, Kamus CLI & Snippets, SFTP, Database Multi-Tab/DBX, API Client, Keychain & Forwarding, Cloud Sync & Team, Keamanan & Audit, serta Pintasan Keyboard) lengkap dengan pencarian cepat |
+
+---
 
 ### Pembaruan v0.7.1 (Perbaikan Auto-Fill Sudo & Tampilan Fullname/Email Nextcloud SSO di Team)
 | Item | Status | Catatan |

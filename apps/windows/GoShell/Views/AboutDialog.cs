@@ -56,8 +56,9 @@ internal static class AboutDialog
         // Hanya logo + pembaruan, versi, pengembang (tanpa judul "Tentang")
         var body = Ui.Col(14, logo, update, version, developer);
         body.Width = 380;
-        d = Ui.Dialog("", body, null, "Tutup");
+        d = Ui.Dialog("", body, "Bantuan & Panduan", "Tutup");
         d.Title = null;
-        await d.ShowAsync();
+        if (await d.ShowAsync() == ContentDialogResult.Primary)
+            await HelpDialog.Show();
     }
 }

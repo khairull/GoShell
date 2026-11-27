@@ -9,7 +9,7 @@
   const term = new Terminal({
     fontFamily: '"Cascadia Mono", "Cascadia Code", Consolas, monospace',
     fontSize: 13.5, lineHeight: 1.12, cursorBlink: true, scrollback: 10000,
-    allowProposedApi: true, macOptionIsMeta: false, rightClickSelectsWord: false,
+    allowProposedApi: true, allowTransparency: true, macOptionIsMeta: false, rightClickSelectsWord: false,
   });
   const fit = new FitAddon.FitAddon();
   term.loadAddon(fit);
@@ -273,11 +273,16 @@
   });
 
   function applyTheme(m) {
-    term.options.theme = m.theme;
+    // Gunakan latar transparan di xterm agar watermark # GoShell di belakang teks terlihat halus sesuai tema
+    term.options.theme = Object.assign({}, m.theme, { background: 'rgba(0,0,0,0)' });
     const r = document.documentElement.style;
     r.setProperty('--bg', m.theme.background);
     r.setProperty('--fg', m.theme.foreground);
     r.setProperty('--accent', m.theme.cursor);
+    r.setProperty('--wm-op', m.light ? '0.075' : '0.065');
+    r.setProperty('--wm-c1', m.theme.cyan || m.theme.cursor || m.theme.foreground);
+    r.setProperty('--wm-c2', m.theme.magenta || m.theme.blue || m.theme.cursor || m.theme.foreground);
+    r.setProperty('--wm-c3', m.theme.yellow || m.theme.green || m.theme.foreground);
     r.setProperty('--panel', m.light ? 'rgba(255,255,255,.96)' : 'rgba(22,26,34,.96)');
     r.setProperty('--stroke', m.light ? 'rgba(0,0,0,.09)' : 'rgba(255,255,255,.09)');
     r.setProperty('--sel', m.light ? 'rgba(0,0,0,.07)' : 'rgba(255,255,255,.08)');
