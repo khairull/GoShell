@@ -475,16 +475,15 @@ internal sealed class AppModel
     private async Task RefreshNextcloudProfileIfNeededAsync()
     {
         if (Nextcloud.Current is not { } nc) return;
-        if (!string.IsNullOrWhiteSpace(nc.DisplayName) || !string.IsNullOrWhiteSpace(nc.Email))
+        bool needsFetch = string.IsNullOrWhiteSpace(nc.DisplayName)
+            || nc.DisplayName.Trim().Equals(nc.LoginName, StringComparison.OrdinalIgnoreCase)
+            || string.IsNullOrWhiteSpace(nc.Email);
+        var active = needsFetch ? (await Nextcloud.RefreshProfileAsync() ?? nc) : nc;
+        if (ProfileName != active.PreferredName)
         {
-            if (ProfileName != nc.PreferredName) { SaveProfile(nc.PreferredName, null); Raise("sync"); }
-            return;
-        }
-        var updated = await Nextcloud.RefreshProfileAsync();
-        if (updated != null && ProfileName != updated.PreferredName)
-        {
-            SaveProfile(updated.PreferredName, null);
+            SaveProfile(active.PreferredName, null);
             Raise("sync");
+            Raise("data");
         }
     }
 

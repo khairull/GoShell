@@ -59,18 +59,25 @@ internal sealed class TerminalSession
     private readonly StringBuilder _pending = new();
     private bool _flushQueued;
 
-    // Auto-fill password sudo: aktif sesaat setelah pengguna menjalankan perintah `sudo` (maks. 1× per perintah agar tidak loop)
+    // Auto-fill password sudo: deteksi prompt [sudo] (Inggris/Indonesia) maupun Password: setelah perintah sudo
     private readonly StringBuilder _inputLine = new();
     private readonly StringBuilder _outTail = new();
     private DateTime _sudoArmedUntil = DateTime.MinValue;
+    private DateTime _lastSudoFillUtc = DateTime.MinValue;
     private bool _sudoFilledForThisCommand;
     private static readonly System.Text.RegularExpressions.Regex AnsiStrip =
-        new(@"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)", System.Text.RegularExpressions.RegexOptions.Compiled);
+        new(@"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]", System.Text.RegularExpressions.RegexOptions.Compiled);
     private static readonly System.Text.RegularExpressions.Regex SudoCmdRegex =
         new(@"(?:^|[;&|]\s*)sudo\b", System.Text.RegularExpressions.RegexOptions.Compiled | System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-    private static readonly System.Text.RegularExpressions.Regex SudoPromptRegex =
-        new(@"(\[sudo\]\s*password\s+for\s+[^:\r\n]+:|password\s+for\s+[^:\r\n]+:\s*$|^Password:\s*$)",
+    private static readonly System.Text.RegularExpressions.Regex ExplicitSudoPromptRegex =
+        new(@"\[sudo\]\s*(?:password|kata\s+sandi|passwort|mot\s+de\s+passe)[^:\r\n]*:\s*$",
             System.Text.RegularExpressions.RegexOptions.Compiled | System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Multiline);
+    private static readonly System.Text.RegularExpressions.Regex GenericSudoPromptRegex =
+        new(@"(?:password\s+for\s+[^:\r\n]+|kata\s+sandi\s+untuk\s+[^:\r\n]+|^Password)\s*:\s*$",
+            System.Text.RegularExpressions.RegexOptions.Compiled | System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Multiline);
+    private static readonly System.Text.RegularExpressions.Regex SudoFailRegex =
+        new(@"(Sorry,\s*try\s*again|incorrect\s*password|Maaf,\s*coba\s*lagi|authentication\s*failure)",
+            System.Text.RegularExpressions.RegexOptions.Compiled | System.Text.RegularExpressions.RegexOptions.IgnoreCase);
 
     public TerminalSession(Host host, SshKey? key, Host? jump, string? run, AppModel model, LocalShell? local = null)
     {
@@ -306,19 +313,22 @@ internal sealed class TerminalSession
         Post(new { t = "input", d = text });
     }
 
+    private string? CurrentHostPassword() => _model.HostById(Host.Id)?.Password ?? Host.Password;
+
     private void TrackSudoCommandInput(string input)
     {
-        if (IsLocal || string.IsNullOrEmpty(Host.Password)) return;
+        if (IsLocal) return;
         foreach (var ch in input)
         {
             if (ch is '\r' or '\n')
             {
                 var line = _inputLine.ToString().Trim();
                 _inputLine.Clear();
+                // Reset flag pada setiap Enter baru (termasuk saat pengguna memakai panah atas / tab-complete)
+                _sudoFilledForThisCommand = false;
                 if (line.Length > 0 && SudoCmdRegex.IsMatch(line))
                 {
-                    _sudoArmedUntil = DateTime.UtcNow.AddSeconds(12);
-                    _sudoFilledForThisCommand = false;
+                    _sudoArmedUntil = DateTime.UtcNow.AddSeconds(15);
                     _outTail.Clear();
                 }
             }
@@ -326,6 +336,7 @@ internal sealed class TerminalSession
             {
                 _inputLine.Clear();
                 _sudoArmedUntil = DateTime.MinValue;
+                _sudoFilledForThisCommand = false;
             }
             else if (ch is '\x7f' or '\b')
             {
@@ -340,21 +351,42 @@ internal sealed class TerminalSession
 
     private void MaybeAutoFillSudoPassword(string chunk)
     {
-        if (IsLocal || _sudoFilledForThisCommand || DateTime.UtcNow > _sudoArmedUntil) return;
-        if (string.IsNullOrEmpty(Host.Password) || !Settings.Bool(Settings.AutoSudoPassword, true)) return;
+        if (IsLocal || !Settings.Bool(Settings.AutoSudoPassword, true)) return;
 
         var clean = AnsiStrip.Replace(chunk, "");
         if (clean.Length == 0) return;
         _outTail.Append(clean);
-        if (_outTail.Length > 320) _outTail.Remove(0, _outTail.Length - 320);
+        if (_outTail.Length > 400) _outTail.Remove(0, _outTail.Length - 400);
+
+        // Jika pengguna memanggil `sudo` lewat panah atas (riwayat) / paste, tangkap dari echo terminal
+        if (clean.Contains("sudo ", StringComparison.OrdinalIgnoreCase) || clean.Contains("sudo\r", StringComparison.OrdinalIgnoreCase))
+            _sudoArmedUntil = DateTime.UtcNow.AddSeconds(15);
+
+        if (_sudoFilledForThisCommand) return;
+        if ((DateTime.UtcNow - _lastSudoFillUtc).TotalSeconds < 3.0) return;
 
         var tail = _outTail.ToString();
-        if (!SudoPromptRegex.IsMatch(tail)) return;
+        // Jangan isi ulang bila sudo baru saja menolak password (cegah loop & lockout PAM)
+        if (SudoFailRegex.IsMatch(tail))
+        {
+            _sudoFilledForThisCommand = true;
+            _sudoArmedUntil = DateTime.MinValue;
+            return;
+        }
+
+        // Ambil baris terakhir yang tidak kosong (ConPTY kadang menambahkan spasi kanan)
+        var trimmedTail = tail.TrimEnd(' ', '\t');
+        bool isExplicitSudo = ExplicitSudoPromptRegex.IsMatch(trimmedTail);
+        bool isArmedGeneric = DateTime.UtcNow <= _sudoArmedUntil && GenericSudoPromptRegex.IsMatch(trimmedTail);
+        if (!isExplicitSudo && !isArmedGeneric) return;
+
+        var pw = CurrentHostPassword();
+        if (string.IsNullOrEmpty(pw)) return;
 
         _sudoFilledForThisCommand = true;
         _sudoArmedUntil = DateTime.MinValue;
+        _lastSudoFillUtc = DateTime.UtcNow;
         _outTail.Clear();
-        var pw = Host.Password;
         // Jeda 80ms agar sudo selesai mematikan echo PTY sebelum password dikirim
         _ = Task.Delay(80).ContinueWith(_ => _dq.TryEnqueue(() =>
         {

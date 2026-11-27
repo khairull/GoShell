@@ -104,9 +104,25 @@ internal sealed class TeamPage : PageBase
     }
 
     private static string MemberTitle(TeamMemberInfo m) =>
-        !string.IsNullOrWhiteSpace(m.DisplayName) ? m.DisplayName.Trim()
-        : !string.IsNullOrWhiteSpace(m.Email) ? m.Email.Trim()
-        : m.Login;
+        !string.IsNullOrWhiteSpace(m.DisplayName) && !m.DisplayName.Trim().Equals(m.Login, StringComparison.OrdinalIgnoreCase)
+            ? m.DisplayName.Trim()
+            : !string.IsNullOrWhiteSpace(m.Email) ? m.Email.Trim()
+            : !string.IsNullOrWhiteSpace(m.DisplayName) ? m.DisplayName.Trim()
+            : m.Login;
+
+    private string MasterLabel(TeamSummary t)
+    {
+        if (!string.IsNullOrWhiteSpace(t.MasterDisplay) && !t.MasterDisplay.Equals(t.MasterLogin, StringComparison.OrdinalIgnoreCase))
+            return t.MasterDisplay;
+        if (t.Role == TeamRole.Master)
+        {
+            if (Nextcloud.Current is { } nc && !nc.PreferredName.Equals(nc.LoginName, StringComparison.OrdinalIgnoreCase))
+                return nc.PreferredName;
+            if (!string.IsNullOrWhiteSpace(M.ProfileName) && !M.ProfileName.Equals(t.MasterLogin, StringComparison.OrdinalIgnoreCase))
+                return M.ProfileName;
+        }
+        return string.IsNullOrWhiteSpace(t.MasterDisplay) ? t.MasterLogin : t.MasterDisplay;
+    }
 
     private string ResolveMemberLabel(string teamId, string login)
     {
@@ -125,7 +141,7 @@ internal sealed class TeamPage : PageBase
         };
         var epochBadge = Ui.Pill($"Kunci Epoch {t.Epoch}");
         var titleRow = Ui.Row(8, Ui.Text(t.Name, 17, FontWeights.Bold), roleBadge, epochBadge);
-        var masterLabel = string.IsNullOrWhiteSpace(t.MasterDisplay) ? t.MasterLogin : t.MasterDisplay;
+        var masterLabel = MasterLabel(t);
         var meta = Ui.Secondary(
             $"Ketua: {masterLabel}  ·  Server: {t.Server}  ·  Fingerprint server tetap diverifikasi mandiri per perangkat.",
             12, true);
@@ -191,7 +207,7 @@ internal sealed class TeamPage : PageBase
         var list = Ui.Col(8);
 
         // Baris Ketua Tim (selalu tampil di atas, tidak pernah punya tombol hapus)
-        var masterLabel = string.IsNullOrWhiteSpace(t.MasterDisplay) ? t.MasterLogin : t.MasterDisplay;
+        var masterLabel = MasterLabel(t);
         list.Children.Add(Ui.HoverCard(Ui.Columns("*,Auto", 12,
             Ui.Col(2,
                 Ui.Row(8, Ui.Text(masterLabel, 13.5, FontWeights.SemiBold), Ui.Badge("KETUA", "#A855F7")),
@@ -344,7 +360,7 @@ internal sealed class TeamPage : PageBase
                 Ui.Pill($"Snippets: {teamSnip}"),
                 Ui.Pill($"Forwards: {teamFwd}"),
                 Ui.Pill($"Database: {teamDb}")),
-            Ui.Secondary($"Anda menerima aset team di atas secara otomatis dari ketua ({(string.IsNullOrWhiteSpace(t.MasterDisplay) ? t.MasterLogin : t.MasterDisplay)}). Semua data team bersifat baca-saja; untuk item bertanda \"Tanpa rahasia\", Anda dapat mengisi kredensial Anda sendiri di editor host.", 13, true),
+            Ui.Secondary($"Anda menerima aset team di atas secara otomatis dari ketua ({MasterLabel(t)}). Semua data team bersifat baca-saja; untuk item bertanda \"Tanpa rahasia\", Anda dapat mengisi kredensial Anda sendiri di editor host.", 13, true),
             Ui.Secondary($"Host pribadi yang sedang diusulkan ke team ini: {proposedHosts}. Untuk mengusulkan host pribadi baru, buka editor Host → bagian Team → pilih \"Usulkan ke team\".", 13, true),
             Ui.Secondary("Fingerprint / known_hosts server tidak dibagikan dari ketua — GoShell tetap meminta verifikasi fingerprint saat Anda pertama kali terhubung ke server.", 12, true)));
     }

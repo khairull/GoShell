@@ -1,6 +1,14 @@
-# Status Implementasi — GoShell v0.7.0
+# Status Implementasi — GoShell v0.7.1
 
 Diperbarui: 2026-11-27. Legenda: ✅ selesai & teruji · 🟡 terkompilasi, **belum diuji end-to-end** · ⬜ belum dikerjakan
+
+### Pembaruan v0.7.1 (Perbaikan Auto-Fill Sudo & Tampilan Fullname/Email Nextcloud SSO di Team)
+| Item | Status | Catatan |
+|---|---|---|
+| Perbaikan deteksi prompt `sudo` (`TerminalSession.cs`) | ✅ selesai | Mendukung `[sudo]` bahasa Inggris & Indonesia, perintah `sudo` dari riwayat (panah atas) / paste / tab-complete, pembacaan password host terbaru, serta pelindung anti-loop bila `sudo` menolak password |
+| Perbaikan tampilan Fullname/Email akun SSO Nextcloud di Team (`team.rs`, `Nextcloud.cs`, `TeamPage.cs`) | ✅ selesai | Bila `display-name` Nextcloud SSO sama dengan `loginName`, otomatis tampilkan `email`; kartu Team langsung menampilkan profil `fullname`/`email` terbaru |
+
+---
 
 ### Pembaruan v0.7.0 (Profil Fullname/Email Nextcloud, Role Admin Team & Auto-Fill Password Sudo)
 | Item | Status | Catatan |

@@ -18,11 +18,13 @@ internal static class Nextcloud
     /// <summary>Kredensial tersimpan (Credential Manager, DPAPI).</summary>
     public sealed record Account(string Server, string LoginName, string AppPassword, string? DisplayName = null, string? Email = null)
     {
-        /// <summary>Nama tampilan utama: fullname (DisplayName), jika kosong email, fallback loginName.</summary>
+        /// <summary>Nama tampilan utama: fullname (DisplayName jika bukan username mentah), jika kosong email, fallback loginName.</summary>
         public string PreferredName =>
-            !string.IsNullOrWhiteSpace(DisplayName) ? DisplayName!.Trim()
-            : !string.IsNullOrWhiteSpace(Email) ? Email!.Trim()
-            : LoginName;
+            !string.IsNullOrWhiteSpace(DisplayName) && !DisplayName!.Trim().Equals(LoginName, StringComparison.OrdinalIgnoreCase)
+                ? DisplayName!.Trim()
+                : !string.IsNullOrWhiteSpace(Email) ? Email!.Trim()
+                : !string.IsNullOrWhiteSpace(DisplayName) ? DisplayName!.Trim()
+                : LoginName;
 
         public string Display => $"{PreferredName} @ {new Uri(Server).Host}";
         public NextcloudAccount ToCore() => new(Server, LoginName, AppPassword);
