@@ -69,7 +69,9 @@ fun newHost() = Host(
     id = "", hostname = "", label = "", group = null, tags = emptyList(), color = "#8B5CF6",
     port = 22u, username = "root", auth = AuthMethod.PASSWORD, password = null, keyId = null,
     agentForwarding = false, x11Forwarding = false, startupSnippet = null, jumpHostId = null, proxy = null,
-    env = emptyList(), charset = "UTF-8", terminalTheme = null, icon = null, os = null, updatedAt = 0, deleted = false,
+    env = emptyList(), charset = "UTF-8", terminalTheme = null, icon = null, os = null,
+    teamId = null, proposedTeamId = null, origin = null, stripSecrets = false,
+    updatedAt = 0, deleted = false,
 )
 
 fun humanBytes(b: ULong?): String {

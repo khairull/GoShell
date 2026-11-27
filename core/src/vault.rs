@@ -156,8 +156,29 @@ impl Vault {
             host.id = uuid::Uuid::new_v4().to_string();
             data.hosts.push(host.clone());
         } else {
-            let slot = data.hosts.iter_mut().find(|h| h.id == host.id).ok_or(CoreError::NotFound)?;
-            *slot = host.clone();
+            let readonly = data.hosts.iter().find(|h| h.id == host.id)
+                .map(|h| (crate::team::is_member_readonly(&data, h.team_id.as_deref()), h.strip_secrets));
+            match readonly {
+                Some((true, true)) => {
+                    // Record team tanpa rahasia: member hanya boleh memperbarui kredensial lokalnya
+                    let slot = data.hosts.iter_mut().find(|h| h.id == host.id).ok_or(CoreError::NotFound)?;
+                    slot.auth = host.auth;
+                    slot.password = host.password.clone();
+                    slot.key_id = host.key_id.clone();
+                    if let (Some(sp), Some(hp)) = (slot.proxy.as_mut(), host.proxy.as_ref()) {
+                        sp.password = hp.password.clone();
+                    }
+                    slot.updated_at = now_ms();
+                    host = slot.clone();
+                }
+                Some((true, false)) => {
+                    return Err(CoreError::Invalid { msg: "Data team bersifat baca-saja untuk anggota. Duplikat sebagai pribadi untuk mengubahnya.".into() });
+                }
+                _ => {
+                    let slot = data.hosts.iter_mut().find(|h| h.id == host.id).ok_or(CoreError::NotFound)?;
+                    *slot = host.clone();
+                }
+            }
         }
         self.persist(&data)?;
         Ok(host)
@@ -166,6 +187,9 @@ impl Vault {
     /// Hapus host (tombstone, agar penghapusan ikut tersinkron).
     pub fn delete_host(&self, id: String) -> Result<(), CoreError> {
         let mut data = self.data.lock().unwrap();
+        if data.hosts.iter().find(|h| h.id == id).is_some_and(|h| crate::team::is_member_readonly(&data, h.team_id.as_deref())) {
+            return Err(CoreError::Invalid { msg: "Data team hanya dapat dihapus oleh ketua team".into() });
+        }
         let h = data.hosts.iter_mut().find(|h| h.id == id).ok_or(CoreError::NotFound)?;
         h.deleted = true;
         h.updated_at = now_ms();
@@ -204,6 +228,9 @@ impl Vault {
 
     pub fn rename_key(&self, id: String, label: String) -> Result<(), CoreError> {
         let mut data = self.data.lock().unwrap();
+        if data.keys.iter().find(|k| k.id == id).is_some_and(|k| crate::team::is_member_readonly(&data, k.team_id.as_deref())) {
+            return Err(CoreError::Invalid { msg: "Key team bersifat baca-saja untuk member".into() });
+        }
         let k = data.keys.iter_mut().find(|k| k.id == id).ok_or(CoreError::NotFound)?;
         k.label = label;
         k.updated_at = now_ms();
@@ -213,6 +240,9 @@ impl Vault {
     /// Hapus key (tombstone). Host yang memakai key ini dikembalikan ke auth password.
     pub fn delete_key(&self, id: String) -> Result<(), CoreError> {
         let mut data = self.data.lock().unwrap();
+        if data.keys.iter().find(|k| k.id == id).is_some_and(|k| crate::team::is_member_readonly(&data, k.team_id.as_deref())) {
+            return Err(CoreError::Invalid { msg: "Key team hanya dapat dihapus oleh master team".into() });
+        }
         let now = now_ms();
         let k = data.keys.iter_mut().find(|k| k.id == id).ok_or(CoreError::NotFound)?;
         k.deleted = true;
@@ -277,6 +307,20 @@ impl Vault {
         let mut data = self.data.lock().unwrap();
         data.account_email = email;
         self.persist(&data)
+    }
+
+    /// Ambil data koleksi & environment API Client (JSON terenkripsi di vault).
+    pub fn api_store(&self) -> Option<String> {
+        self.data.lock().unwrap().api_store_json.clone()
+    }
+
+    /// Simpan data koleksi & environment API Client ke vault terenkripsi.
+    pub fn set_api_store(&self, json: String) -> Result<(), CoreError> {
+        self.mutate(|d| {
+            d.api_store_json = Some(json);
+            d.api_store_updated_at = now_ms();
+            Ok(())
+        })
     }
 }
 
@@ -509,11 +553,21 @@ impl Vault {
     }
 
     pub fn upsert_snippet(&self, snippet: Snippet) -> Result<Snippet, CoreError> {
-        self.mutate(|d| upsert(&mut d.snippets, snippet))
+        self.mutate(|d| {
+            if !snippet.id.is_empty() && d.snippets.iter().find(|x| x.id == snippet.id).is_some_and(|x| crate::team::is_member_readonly(d, x.team_id.as_deref())) {
+                return Err(CoreError::Invalid { msg: "Snippet team bersifat baca-saja untuk member".into() });
+            }
+            upsert(&mut d.snippets, snippet)
+        })
     }
 
     pub fn delete_snippet(&self, id: String) -> Result<(), CoreError> {
-        self.mutate(|d| remove(&mut d.snippets, &id))
+        self.mutate(|d| {
+            if d.snippets.iter().find(|x| x.id == id).is_some_and(|x| crate::team::is_member_readonly(d, x.team_id.as_deref())) {
+                return Err(CoreError::Invalid { msg: "Snippet team hanya dapat dihapus oleh master team".into() });
+            }
+            remove(&mut d.snippets, &id)
+        })
     }
 
     pub fn forwards(&self) -> Vec<PortForward> {
@@ -523,11 +577,21 @@ impl Vault {
     }
 
     pub fn upsert_forward(&self, forward: PortForward) -> Result<PortForward, CoreError> {
-        self.mutate(|d| upsert(&mut d.forwards, forward))
+        self.mutate(|d| {
+            if !forward.id.is_empty() && d.forwards.iter().find(|x| x.id == forward.id).is_some_and(|x| crate::team::is_member_readonly(d, x.team_id.as_deref())) {
+                return Err(CoreError::Invalid { msg: "Port forwarding team bersifat baca-saja untuk member".into() });
+            }
+            upsert(&mut d.forwards, forward)
+        })
     }
 
     pub fn delete_forward(&self, id: String) -> Result<(), CoreError> {
-        self.mutate(|d| remove(&mut d.forwards, &id))
+        self.mutate(|d| {
+            if d.forwards.iter().find(|x| x.id == id).is_some_and(|x| crate::team::is_member_readonly(d, x.team_id.as_deref())) {
+                return Err(CoreError::Invalid { msg: "Port forwarding team hanya dapat dihapus oleh master team".into() });
+            }
+            remove(&mut d.forwards, &id)
+        })
     }
 
     /// Riwayat sesi, terbaru di atas (maksimal 500 entri disimpan).
@@ -575,11 +639,31 @@ impl Vault {
     }
 
     pub fn upsert_database(&self, conn: DbConnection) -> Result<DbConnection, CoreError> {
-        self.mutate(|d| upsert(&mut d.databases, conn))
+        self.mutate(|d| {
+            if !conn.id.is_empty() {
+                if let Some(existing) = d.databases.iter().find(|x| x.id == conn.id) {
+                    if crate::team::is_member_readonly(d, existing.team_id.as_deref()) {
+                        if existing.strip_secrets {
+                            let slot = d.databases.iter_mut().find(|x| x.id == conn.id).unwrap();
+                            slot.password = conn.password.clone();
+                            slot.updated_at = now_ms();
+                            return Ok(slot.clone());
+                        }
+                        return Err(CoreError::Invalid { msg: "Koneksi DB team bersifat baca-saja untuk member".into() });
+                    }
+                }
+            }
+            upsert(&mut d.databases, conn)
+        })
     }
 
     pub fn delete_database(&self, id: String) -> Result<(), CoreError> {
-        self.mutate(|d| remove(&mut d.databases, &id))
+        self.mutate(|d| {
+            if d.databases.iter().find(|x| x.id == id).is_some_and(|x| crate::team::is_member_readonly(d, x.team_id.as_deref())) {
+                return Err(CoreError::Invalid { msg: "Koneksi DB team hanya dapat dihapus oleh master team".into() });
+            }
+            remove(&mut d.databases, &id)
+        })
     }
 
     pub fn clear_logs(&self) -> Result<(), CoreError> {
@@ -660,8 +744,14 @@ fn scrub_tombstones(d: &mut VaultData) -> bool {
 }
 
 impl Vault {
+    /// Baca data vault tanpa menulis.
+    pub(crate) fn read_data<R>(&self, f: impl FnOnce(&VaultData) -> R) -> R {
+        let data = self.data.lock().unwrap();
+        f(&data)
+    }
+
     /// Ubah data lalu langsung simpan terenkripsi.
-    fn mutate<R>(&self, f: impl FnOnce(&mut VaultData) -> Result<R, CoreError>) -> Result<R, CoreError> {
+    pub(crate) fn mutate<R>(&self, f: impl FnOnce(&mut VaultData) -> Result<R, CoreError>) -> Result<R, CoreError> {
         let mut data = self.data.lock().unwrap();
         let out = f(&mut data)?;
         scrub_tombstones(&mut data);
@@ -715,6 +805,20 @@ impl Vault {
         if data.audit_key.is_none() {
             data.audit_key = remote.audit_key.clone();
         }
+        let mut identity_changed = false;
+        let mut remote_needs_identity = false;
+        match (&data.team_identity, &remote.team_identity) {
+            (None, Some(ri)) => {
+                data.team_identity = Some(ri.clone());
+                identity_changed = true;
+            }
+            (Some(_), None) => remote_needs_identity = true,
+            (Some(li), Some(ri)) if ri.created_at > 0 && (li.created_at == 0 || ri.created_at < li.created_at) => {
+                data.team_identity = Some(ri.clone());
+                identity_changed = true;
+            }
+            _ => {}
+        }
         let schema_changed = remote.schema > data.schema;
         let remote_older_schema = remote.schema < data.schema;
         data.schema = data.schema.max(remote.schema);
@@ -726,11 +830,21 @@ impl Vault {
             merge_records(&mut data.logs, remote.logs),
             merge_records(&mut data.databases, remote.databases),
             merge_records(&mut data.known_hosts, remote.known_hosts),
+            merge_records(&mut data.teams, remote.teams),
         ];
+        let mut api_changed = false;
+        let mut remote_api_outdated = false;
+        if remote.api_store_updated_at > data.api_store_updated_at {
+            data.api_store_json = remote.api_store_json;
+            data.api_store_updated_at = remote.api_store_updated_at;
+            api_changed = true;
+        } else if data.api_store_updated_at > remote.api_store_updated_at {
+            remote_api_outdated = true;
+        }
         let scrubbed = scrub_tombstones(&mut data);
         let outcome = SyncOutcome {
-            local_changed: results.iter().any(|r| r.0) || scrubbed || schema_changed,
-            remote_outdated: results.iter().any(|r| r.1) || remote_older_schema,
+            local_changed: results.iter().any(|r| r.0) || scrubbed || schema_changed || identity_changed || api_changed,
+            remote_outdated: results.iter().any(|r| r.1) || remote_older_schema || remote_needs_identity || remote_api_outdated,
         };
         if outcome.local_changed {
             self.persist(&data)?;
@@ -738,7 +852,8 @@ impl Vault {
         Ok(outcome)
     }
 
-    /// Tulis atomik: file sementara lalu rename.
+    /// Tulis atomik: file sementara lalu rename. Sebelum menimpa vault lama yang berumur > 60 detik,
+    /// simpan cadangan terenkripsi berotasi (`vault.goshell.bak1` .. `bak5`) untuk perlindungan korupsi/mati listrik.
     fn persist(&self, data: &VaultData) -> Result<(), CoreError> {
         if let Some(dir) = self.path.parent() {
             fs::create_dir_all(dir)?;
@@ -756,8 +871,36 @@ impl Vault {
             f.write_all(&blob)?;
             f.sync_all()?;
         }
+        self.rotate_backups_if_needed();
         fs::rename(&tmp, &self.path)?;
         Ok(())
+    }
+
+    fn rotate_backups_if_needed(&self) {
+        if !self.path.exists() {
+            return;
+        }
+        let bak_path = |n: u8| -> PathBuf {
+            let mut os = self.path.as_os_str().to_os_string();
+            os.push(format!(".bak{n}"));
+            PathBuf::from(os)
+        };
+        // Rotasi maksimal 1 kali per 60 detik agar perubahan beruntun tidak menggulung seluruh slot cadangan
+        let bak1 = bak_path(1);
+        if let Ok(meta) = fs::metadata(&bak1) {
+            if let Ok(modified) = meta.modified() {
+                if modified.elapsed().map(|d| d.as_secs() < 60).unwrap_or(false) {
+                    return;
+                }
+            }
+        }
+        for n in (1..5).rev() {
+            let src = bak_path(n);
+            if src.exists() {
+                let _ = fs::rename(&src, bak_path(n + 1));
+            }
+        }
+        let _ = fs::copy(&self.path, bak1);
     }
 }
 
@@ -827,6 +970,10 @@ mod tests {
             os: None,
             tags: vec!["production".into()],
             color: "#3fd0b4".into(),
+            team_id: None,
+            proposed_team_id: None,
+            origin: None,
+            strip_secrets: false,
             updated_at: 0,
             deleted: false,
         }
@@ -928,10 +1075,11 @@ mod tests {
         use crate::model::ForwardKind;
         let path = tmp_path("extras");
         let v = Vault::create(path.clone(), "rahasia123".into()).unwrap();
-        let s = v.upsert_snippet(Snippet { id: String::new(), label: "disk".into(), command: "df -h".into(), updated_at: 0, deleted: false }).unwrap();
+        let s = v.upsert_snippet(Snippet { id: String::new(), label: "disk".into(), command: "df -h".into(), team_id: None, proposed_team_id: None, origin: None, strip_secrets: false, updated_at: 0, deleted: false }).unwrap();
         let f = v.upsert_forward(PortForward {
             id: String::new(), label: "db".into(), host_id: "h".into(), kind: ForwardKind::Local,
             bind_address: "127.0.0.1".into(), bind_port: 5433, dest_host: "localhost".into(), dest_port: 5432,
+            team_id: None, proposed_team_id: None, origin: None, strip_secrets: false,
             updated_at: 0, deleted: false,
         }).unwrap();
         let log = v.start_log("h".into(), "prod".into(), "root@x".into()).unwrap();

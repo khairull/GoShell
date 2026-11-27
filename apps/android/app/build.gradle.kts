@@ -15,8 +15,8 @@ android {
         applicationId = "id.my.elkhair.goshell"
         minSdk = 28
         targetSdk = 36
-        versionCode = 101
-        versionName = "1.0.1"
+        versionCode = 110
+        versionName = "1.1.0"
         // armeabi-v7a: HP 32-bit lama (mis. Galaxy A10s) masih dipakai di lapangan
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
     }

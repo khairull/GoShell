@@ -1,12 +1,14 @@
 package id.my.elkhair.goshell.terminal
 
 import android.content.Context
+import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Typeface
 import android.util.TypedValue
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.inputmethod.InputMethodManager
+import androidx.core.content.FileProvider
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
@@ -54,6 +56,8 @@ private class Client(
     private val mods: Modifiers,
     private val view: () -> TerminalView?,
     private val fontSp: MutableState<Float>,
+    private val onNextTab: () -> Unit,
+    private val onToggleSidebar: (() -> Unit)?,
     private val onTap: () -> Unit,
 ) : TerminalViewClient {
     override fun onScale(scale: Float): Float {
@@ -77,9 +81,17 @@ private class Client(
     override fun copyModeChanged(copyMode: Boolean) {}
 
     override fun onKeyDown(keyCode: Int, e: KeyEvent, session: TermSession): Boolean {
-        // Keyboard fisik: Ctrl+Shift+V = tempel (Ctrl+V dibiarkan untuk program di server)
+        // Keyboard fisik: Ctrl+Shift+V = tempel, Ctrl+Tab = pindah tab sesi, Ctrl+B = ringkas/lebarkan panel tablet
         if (e.isCtrlPressed && e.isShiftPressed && keyCode == KeyEvent.KEYCODE_V) {
             session.onPasteTextFromClipboard()
+            return true
+        }
+        if (e.isCtrlPressed && keyCode == KeyEvent.KEYCODE_TAB) {
+            onNextTab()
+            return true
+        }
+        if (e.isCtrlPressed && !e.isShiftPressed && keyCode == KeyEvent.KEYCODE_B && onToggleSidebar != null) {
+            onToggleSidebar.invoke()
             return true
         }
         return false
@@ -113,9 +125,16 @@ private fun spToPx(context: Context, sp: Float) =
     TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, sp, context.resources.displayMetrics).toInt()
 
 @Composable
-fun TerminalScreen(manager: SessionManager, vault: uniffi.goshell_core.Vault, onBack: () -> Unit, onTrusted: () -> Unit = {}) {
+fun TerminalScreen(
+    manager: SessionManager,
+    vault: uniffi.goshell_core.Vault,
+    onBack: () -> Unit,
+    onTrusted: () -> Unit = {},
+    onToggleSidebar: (() -> Unit)? = null,
+) {
     val sessions by manager.sessions.collectAsState()
     val activeId by manager.active.collectAsState()
+    val broadcast by manager.broadcast.collectAsState()
     val session = sessions.firstOrNull { it.id == activeId } ?: run {
         LaunchedEffect(Unit) { onBack() }
         return
@@ -126,8 +145,13 @@ fun TerminalScreen(manager: SessionManager, vault: uniffi.goshell_core.Vault, on
     val fontSp = remember { mutableStateOf(14f) }
     var termView by remember { mutableStateOf<TerminalView?>(null) }
     val state by session.state.collectAsState()
+    val termTheme by session.theme.collectAsState()
+    val sudoPrompt by session.sudoPrompt.collectAsState()
+    val sudoNotice by session.sudoNotice.collectAsState()
+    val recording by session.recording.collectAsState()
 
     val cfg = LocalConfiguration.current
+    val wide = cfg.screenWidthDp >= 840
     val hardwareKeyboard = cfg.keyboard == Configuration.KEYBOARD_QWERTY && cfg.hardKeyboardHidden == Configuration.HARDKEYBOARDHIDDEN_NO
     val keyboardMode = remember { Prefs.keyboardMode(context) }
     val extraMode = remember { Prefs.extraKeysMode(context) }
@@ -135,6 +159,7 @@ fun TerminalScreen(manager: SessionManager, vault: uniffi.goshell_core.Vault, on
     val useGoKeyboard = keyboardMode == Prefs.KeyboardMode.GOSHELL && !hardwareKeyboard
     var goKeyboardVisible by remember { mutableStateOf(true) }
     var snippets by remember { mutableStateOf(false) }
+    var themePicker by remember { mutableStateOf(false) }
     val showExtra = when (extraMode) {
         Prefs.ExtraKeysMode.ALWAYS -> true
         Prefs.ExtraKeysMode.HIDDEN -> false
@@ -151,14 +176,55 @@ fun TerminalScreen(manager: SessionManager, vault: uniffi.goshell_core.Vault, on
     }
 
     // Edge-to-edge (Android 15+): jangan tertutup status bar / navigasi
-    Column(Modifier.fillMaxSize().background(Color.Black).systemBarsPadding().imePadding()) {
-        // Tab sesi
+    Column(Modifier.fillMaxSize().background(termTheme.bgColor).systemBarsPadding().imePadding()) {
+        // Tab sesi + alat cepat (Snippet, Tema, Broadcast multi-tab, Rekam sesi)
         Row(
             Modifier.fillMaxWidth().background(Color(0xFF151024)).horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconButton(onClick = onBack, modifier = noFocus) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Kembali ke host", tint = Color(0xFFB7ADCF)) }
+            if (!wide) IconButton(onClick = onBack, modifier = noFocus) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Kembali ke host", tint = Color(0xFFB7ADCF)) }
             IconButton(onClick = { snippets = true }, modifier = noFocus) { Icon(Icons.Rounded.Bolt, "Snippet", tint = Color(0xFFFBBF24)) }
+            IconButton(onClick = { themePicker = true }, modifier = noFocus) { Icon(Icons.Rounded.Palette, "Tema terminal", tint = Color(0xFFC4B5FD)) }
+            if (sessions.size > 1) {
+                IconButton(onClick = { manager.toggleBroadcast() }, modifier = noFocus) {
+                    Icon(
+                        Icons.Rounded.CellTower,
+                        contentDescription = if (broadcast) "Matikan broadcast" else "Broadcast ke semua tab",
+                        tint = if (broadcast) Color(0xFFFB923C) else Color(0xFF6B6385),
+                    )
+                }
+            }
+            if (wide || recording) {
+                IconButton(
+                    onClick = {
+                        if (recording) {
+                            val file = session.stopRecording()
+                            if (file != null) {
+                                val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
+                                (context.applicationContext as id.my.elkhair.goshell.GoShellApp).vaults.launchingExternal()
+                                context.startActivity(
+                                    Intent.createChooser(
+                                        Intent(Intent.ACTION_SEND)
+                                            .setType("application/octet-stream")
+                                            .putExtra(Intent.EXTRA_STREAM, uri)
+                                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
+                                        "Bagikan rekaman sesi (${file.name})",
+                                    )
+                                )
+                            }
+                        } else {
+                            session.startRecording()
+                        }
+                    },
+                    modifier = noFocus,
+                ) {
+                    Icon(
+                        if (recording) Icons.Rounded.StopCircle else Icons.Rounded.RadioButtonChecked,
+                        contentDescription = if (recording) "Hentikan & ekspor rekaman" else "Rekam sesi",
+                        tint = if (recording) Color(0xFFF87171) else Color(0xFFB7ADCF),
+                    )
+                }
+            }
             if (useGoKeyboard) IconButton(onClick = { goKeyboardVisible = !goKeyboardVisible }, modifier = noFocus) {
                 Icon(if (goKeyboardVisible) Icons.Rounded.KeyboardHide else Icons.Rounded.Keyboard, "Keyboard", tint = if (goKeyboardVisible) Color(0xFFC4B5FD) else Color(0xFFB7ADCF))
             }
@@ -174,6 +240,38 @@ fun TerminalScreen(manager: SessionManager, vault: uniffi.goshell_core.Vault, on
                 }
             }
         }
+        if (broadcast && sessions.size > 1) {
+            Row(
+                Modifier.fillMaxWidth().background(Color(0xFF4A2A12)).padding(horizontal = 12.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Rounded.CellTower, null, tint = Color(0xFFFB923C), modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Mode Broadcast aktif — input dikirim ke ${sessions.size} tab terbuka", color = Color(0xFFFFD7B5), fontSize = 12.sp, modifier = Modifier.weight(1f))
+                TextButton(onClick = { manager.toggleBroadcast() }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) { Text("Matikan", color = Color(0xFFFB923C), fontSize = 12.sp) }
+            }
+        }
+        if (sudoPrompt && session.hasPassword) {
+            Row(
+                Modifier.fillMaxWidth().background(Color(0xFF2A1748)).padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Rounded.Key, null, tint = Color(0xFFC4B5FD), modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Permintaan password sudo terdeteksi", color = Color(0xFFECE7F6), fontSize = 12.sp, modifier = Modifier.weight(1f))
+                Button(onClick = { session.sendSudoPassword() }, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp)) { Text("Kirim password", fontSize = 12.sp) }
+                IconButton(onClick = { session.dismissSudoPrompt() }, modifier = Modifier.size(28.dp)) { Icon(Icons.Rounded.Close, "Tutup", tint = Color(0xFFB7ADCF), modifier = Modifier.size(16.dp)) }
+            }
+        } else if (sudoNotice != null) {
+            Row(
+                Modifier.fillMaxWidth().background(Color(0xFF14352B)).padding(horizontal = 12.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Rounded.CheckCircle, null, tint = Color(0xFF34D399), modifier = Modifier.size(15.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(sudoNotice ?: "", color = Color(0xFFA7F3D0), fontSize = 12.sp)
+            }
+        }
 
         Box(Modifier.weight(1f).fillMaxWidth()) {
             AndroidView(
@@ -185,9 +283,15 @@ fun TerminalScreen(manager: SessionManager, vault: uniffi.goshell_core.Vault, on
                         // setTextSize membuat renderer; setTypeface baru boleh dipanggil sesudahnya
                         setTextSize(spToPx(ctx, fontSp.value))
                         setTypeface(Typeface.MONOSPACE)
-                        setTerminalViewClient(Client(ctx, mods, { termView }, fontSp) {
-                            if (useGoKeyboard) goKeyboardVisible = true else termView?.let { showSystemKeyboard(it) }
-                        })
+                        setTerminalViewClient(
+                            Client(
+                                ctx, mods, { termView }, fontSp,
+                                onNextTab = { manager.selectNext() },
+                                onToggleSidebar = onToggleSidebar,
+                            ) {
+                                if (useGoKeyboard) goKeyboardVisible = true else termView?.let { showSystemKeyboard(it) }
+                            },
+                        )
                         termView = this
                     }
                 },
@@ -247,6 +351,29 @@ fun TerminalScreen(manager: SessionManager, vault: uniffi.goshell_core.Vault, on
                 }
             },
             confirmButton = { TextButton(onClick = { snippets = false }) { Text("Tutup") } },
+        )
+    }
+
+    if (themePicker) {
+        AlertDialog(
+            onDismissRequest = { themePicker = false },
+            title = { Text("Tema terminal") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TerminalThemes.ALL.forEach { t ->
+                        val active = t.id == termTheme.id
+                        OutlinedButton(
+                            onClick = { session.setTheme(t); themePicker = false },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Box(Modifier.size(16.dp).background(t.bgColor))
+                            Spacer(Modifier.width(10.dp))
+                            Text(if (active) "${t.label} ✓" else t.label, modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { themePicker = false }) { Text("Tutup") } },
         )
     }
 

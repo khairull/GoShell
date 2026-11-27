@@ -28,6 +28,11 @@ object Prefs {
 
     fun setExtraKeysMode(ctx: Context, m: ExtraKeysMode) = sp(ctx).edit().putString("extraKeys", m.name).apply()
 
+    /** Isi otomatis password host saat terminal mendeteksi prompt password `sudo`. */
+    fun autoSudo(ctx: Context): Boolean = sp(ctx).getBoolean("autoSudo", true)
+
+    fun setAutoSudo(ctx: Context, on: Boolean) = sp(ctx).edit().putBoolean("autoSudo", on).apply()
+
     private fun debuggable(ctx: Context) = (ctx.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
 
     /** Hanya build debug: server GoCloud bawaan untuk uji (diisi lewat `am start --es goshell.server <url>`). */

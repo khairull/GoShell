@@ -16,6 +16,10 @@ class SessionManager(private val context: Context) {
     private val _active = MutableStateFlow<String?>(null)
     val active: StateFlow<String?> = _active
 
+    /** Mode broadcast: kirim input keyboard/snippet ke semua sesi terbuka sekaligus. */
+    private val _broadcast = MutableStateFlow(false)
+    val broadcast: StateFlow<Boolean> = _broadcast
+
     /** Jumlah port forwarding aktif (diisi ForwardManager) — ikut menjaga foreground service. */
     var forwardCount: () -> Int = { 0 }
 
@@ -25,8 +29,9 @@ class SessionManager(private val context: Context) {
     fun hold() { held++; refreshService() }
     fun unhold() { held = (held - 1).coerceAtLeast(0); refreshService() }
 
-    fun open(label: String, target: SshTarget): SshTermSession {
-        val s = SshTermSession(context, UUID.randomUUID().toString(), label, target)
+    fun open(label: String, target: SshTarget, themeName: String? = null): SshTermSession {
+        val s = SshTermSession(context, UUID.randomUUID().toString(), label, target, initialTheme = themeName)
+        s.onBroadcastWrite = if (_broadcast.value) ::broadcastBytes else null
         _sessions.value = _sessions.value + s
         _active.value = s.id
         refreshService()
@@ -37,10 +42,29 @@ class SessionManager(private val context: Context) {
         _active.value = id
     }
 
+    /** Pindah ke tab sesi berikutnya (pintasan keyboard fisik Ctrl+Tab). */
+    fun selectNext() {
+        val list = _sessions.value
+        if (list.size < 2) return
+        val idx = list.indexOfFirst { it.id == _active.value }
+        _active.value = list[(idx + 1) % list.size].id
+    }
+
+    fun toggleBroadcast() {
+        val on = !_broadcast.value
+        _broadcast.value = on
+        _sessions.value.forEach { it.onBroadcastWrite = if (on) ::broadcastBytes else null }
+    }
+
+    fun broadcastBytes(bytes: ByteArray) {
+        _sessions.value.forEach { it.writeDirect(bytes) }
+    }
+
     fun close(id: String) {
         val s = _sessions.value.firstOrNull { it.id == id } ?: return
         s.disconnect()
         _sessions.value = _sessions.value - s
+        if (_sessions.value.size < 2 && _broadcast.value) toggleBroadcast()
         if (_active.value == id) _active.value = _sessions.value.lastOrNull()?.id
         refreshService()
     }

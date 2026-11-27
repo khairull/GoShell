@@ -88,8 +88,15 @@ fn http() -> Result<reqwest::Client, CoreError> {
         .map_err(cloud_err)
 }
 
+/// Profil ringkas akun Nextcloud (nama lengkap & email) dari OCS API.
+#[derive(Debug, Clone, Default, uniffi::Record)]
+pub struct NextcloudProfile {
+    pub display_name: String,
+    pub email: String,
+}
+
 /// Encode komponen path/form (RFC 3986 unreserved dibiarkan).
-fn enc(s: &str) -> String {
+pub(crate) fn enc(s: &str) -> String {
     let mut o = String::new();
     for b in s.bytes() {
         if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
@@ -222,7 +229,35 @@ fn nc_label(a: &NextcloudAccount) -> String {
     format!("{} @ {host}", a.login_name)
 }
 
-fn nc_req(a: &NextcloudAccount, m: Method, url: String) -> Result<reqwest::RequestBuilder, CoreError> {
+/// Ambil nama lengkap (`displayname`) dan `email` akun Nextcloud lewat OCS API.
+#[uniffi::export(async_runtime = "tokio")]
+pub async fn nextcloud_user_profile(account: NextcloudAccount) -> Result<NextcloudProfile, CoreError> {
+    let url = format!("{}/ocs/v2.php/cloud/user?format=json", account.server.trim_end_matches('/'));
+    let r = nc_req(&account, Method::GET, url)?
+        .header("OCS-APIRequest", "true")
+        .header("Accept", "application/json")
+        .send()
+        .await
+        .map_err(cloud_err)?;
+    if r.status() == StatusCode::UNAUTHORIZED {
+        return Err(CoreError::CloudAuth { provider: "Nextcloud".into() });
+    }
+    if !r.status().is_success() {
+        return Err(cloud_err(format!("Nextcloud profil gagal (HTTP {})", r.status().as_u16())));
+    }
+    let v: serde_json::Value = serde_json::from_slice(&r.bytes().await.map_err(cloud_err)?).map_err(cloud_err)?;
+    let data = &v["ocs"]["data"];
+    let display_name = data["displayname"]
+        .as_str()
+        .or_else(|| data["display-name"].as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let email = data["email"].as_str().unwrap_or("").trim().to_string();
+    Ok(NextcloudProfile { display_name, email })
+}
+
+pub(crate) fn nc_req(a: &NextcloudAccount, m: Method, url: String) -> Result<reqwest::RequestBuilder, CoreError> {
     // Kredensial hanya dikirim ke server akun itu sendiri
     if !same_server(&url, &a.server) {
         return Err(cloud_err("alamat tujuan bukan server akun"));

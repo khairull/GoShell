@@ -40,6 +40,10 @@ fun SettingsScreen(app: GoShellApp, vault: Vault, onOpen: (String) -> Unit, onBa
     var info by remember { mutableStateOf<String?>(null) }
     var keyboard by remember { mutableStateOf(Prefs.keyboardMode(activity)) }
     var extraKeys by remember { mutableStateOf(Prefs.extraKeysMode(activity)) }
+    var autoSudo by remember { mutableStateOf(Prefs.autoSudo(activity)) }
+    LaunchedEffect(Unit) {
+        app.sync.refreshProfile()?.let { account = it }
+    }
 
     Scaffold(topBar = {
         TopAppBar(title = { Text("Pengaturan") }, navigationIcon = { BackButton(onBack) })
@@ -138,6 +142,18 @@ fun SettingsScreen(app: GoShellApp, vault: Vault, onOpen: (String) -> Unit, onBa
                         Spacer(Modifier.width(8.dp)); Text(m.label, Modifier.padding(vertical = 10.dp))
                     }
                 }
+                HorizontalDivider(Modifier.padding(vertical = 4.dp))
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Isi otomatis password sudo", style = MaterialTheme.typography.labelLarge)
+                        Text(
+                            "Kirim password host otomatis saat terminal menampilkan permintaan password sudo.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(checked = autoSudo, onCheckedChange = { autoSudo = it; Prefs.setAutoSudo(activity, it) })
+                }
             }
 
             SectionCard("Tentang", Icons.Rounded.Info, Brand.Magenta) {
@@ -145,7 +161,7 @@ fun SettingsScreen(app: GoShellApp, vault: Vault, onOpen: (String) -> Unit, onBa
                     Logo(40.dp); Spacer(Modifier.width(12.dp))
                     Column {
                         Text("GoShell untuk Android", style = MaterialTheme.typography.titleSmall)
-                        Text("Versi ${activity.packageManager.getPackageInfo(activity.packageName, 0).versionName} · core ${uniffi.goshell_core.coreVersion()}",
+                        Text("Versi ${activity.packageManager.getPackageInfo(activity.packageName, 0).versionName}",
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }

@@ -1,5 +1,6 @@
 package id.my.elkhair.goshell.ui
 
+import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -15,10 +16,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.FileProvider
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
 import id.my.elkhair.goshell.core.HostTargets
 import id.my.elkhair.goshell.terminal.HostKeyDialog
 import id.my.elkhair.goshell.terminal.describe
@@ -62,7 +68,8 @@ fun DatabasesPane(vault: Vault, revision: Int, onOpen: (DbConnection) -> Unit, o
 
 fun newDb() = DbConnection(
     id = "", label = "", engine = DbEngine.POSTGRES, host = "", port = 5432u, username = "", password = null, database = "",
-    filePath = "", tls = false, tlsVerify = true, tlsCaPem = null, sshHostId = null, color = "#3B82F6", updatedAt = 0, deleted = false,
+    filePath = "", tls = false, tlsVerify = true, tlsCaPem = null, sshHostId = null, color = "#3B82F6",
+    teamId = null, proposedTeamId = null, origin = null, stripSecrets = false, updatedAt = 0, deleted = false,
 )
 
 private fun defaultPort(e: DbEngine): UShort = when (e) {
@@ -157,7 +164,9 @@ fun DbClientScreen(vault: Vault, conn: DbConnection, onTrusted: () -> Unit, onBa
         }
     }
     val context = androidx.compose.ui.platform.LocalContext.current
-    val sessions = (context.applicationContext as id.my.elkhair.goshell.GoShellApp).sessions
+    val wide = LocalConfiguration.current.screenWidthDp >= 840
+    val app = context.applicationContext as id.my.elkhair.goshell.GoShellApp
+    val sessions = app.sessions
     DisposableEffect(Unit) { sessions.hold(); onDispose { sessions.unhold(); session?.close() } }
 
     fun run(q: String) {
@@ -168,12 +177,45 @@ fun DbClientScreen(vault: Vault, conn: DbConnection, onTrusted: () -> Unit, onBa
         }
     }
 
-    Scaffold(topBar = {
-        TopAppBar(title = { Text(conn.label.ifBlank { conn.host }) }, navigationIcon = { BackButton(onBack) })
-    }) { pad ->
-        Column(Modifier.padding(pad).fillMaxSize().padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    fun exportResult(asJson: Boolean) {
+        val r = result ?: return
+        runCatching {
+            val dir = File(context.cacheDir, "exports").apply { mkdirs() }
+            val safe = conn.label.ifBlank { conn.host }.replace(Regex("[^A-Za-z0-9._-]"), "_")
+            val f = File(dir, "goshell-$safe.${if (asJson) "json" else "csv"}")
+            if (asJson) {
+                val arr = JSONArray()
+                r.rows.forEach { row ->
+                    val obj = JSONObject()
+                    r.columns.forEachIndexed { idx, col -> obj.put(col, row.getOrNull(idx) ?: JSONObject.NULL) }
+                    arr.put(obj)
+                }
+                f.writeText(arr.toString(2), Charsets.UTF_8)
+            } else {
+                fun esc(v: String) = "\"" + v.replace("\"", "\"\"") + "\""
+                val sb = StringBuilder()
+                sb.appendLine(r.columns.joinToString(",") { esc(it) })
+                r.rows.forEach { row -> sb.appendLine(row.joinToString(",") { esc(it ?: "") }) }
+                f.writeText(sb.toString(), Charsets.UTF_8)
+            }
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", f)
+            app.vaults.launchingExternal()
+            context.startActivity(
+                Intent.createChooser(
+                    Intent(Intent.ACTION_SEND)
+                        .setType(if (asJson) "application/json" else "text/csv")
+                        .putExtra(Intent.EXTRA_STREAM, uri)
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
+                    "Ekspor hasil query (${f.name})",
+                )
+            )
+        }
+    }
+
+    val queryAndGrid: @Composable (Modifier) -> Unit = { mod ->
+        Column(mod.padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             status?.let { Text(it, color = if (session == null) MaterialTheme.colorScheme.error else Color.Unspecified) }
-            if (tables.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (!wide && tables.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 tables.take(200).forEach { t ->
                     AssistChip(onClick = {
                         val s = session ?: return@AssistChip
@@ -185,6 +227,10 @@ fun DbClientScreen(vault: Vault, conn: DbConnection, onTrusted: () -> Unit, onBa
                 textStyle = LocalTextStyle.current.copy(fontFamily = FontFamily.Monospace))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(enabled = session != null && !busy && sql.isNotBlank(), onClick = { run(sql) }) { Icon(Icons.Rounded.PlayArrow, null); Spacer(Modifier.width(6.dp)); Text("Jalankan") }
+                if (result != null && result!!.columns.isNotEmpty()) {
+                    OutlinedButton(onClick = { exportResult(asJson = false) }) { Text("CSV") }
+                    OutlinedButton(onClick = { exportResult(asJson = true) }) { Text("JSON") }
+                }
                 if (busy) CircularProgressIndicator(Modifier.size(24.dp))
             }
             result?.let { r ->
@@ -198,6 +244,35 @@ fun DbClientScreen(vault: Vault, conn: DbConnection, onTrusted: () -> Unit, onBa
                     }
                 }
             }
+        }
+    }
+
+    Scaffold(topBar = {
+        TopAppBar(title = { Text(conn.label.ifBlank { conn.host }) }, navigationIcon = { BackButton(onBack) })
+    }) { pad ->
+        if (wide) {
+            Row(Modifier.padding(pad).fillMaxSize()) {
+                Column(Modifier.width(240.dp).fillMaxHeight().padding(8.dp)) {
+                    Text("Tabel (${tables.size})", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(8.dp))
+                    LazyColumn(Modifier.fillMaxSize()) {
+                        items(tables) { t ->
+                            val full = (if (t.schema.isNotEmpty()) "${t.schema}." else "") + t.name
+                            ListItem(
+                                headlineContent = { Text(full, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                leadingContent = { Icon(Icons.Rounded.TableChart, null, tint = Brand.VioletLight, modifier = Modifier.size(18.dp)) },
+                                modifier = Modifier.clickable {
+                                    val s = session ?: return@clickable
+                                    sql = s.previewSql(t.schema, t.name, 100u); run(sql)
+                                },
+                            )
+                        }
+                    }
+                }
+                VerticalDivider()
+                queryAndGrid(Modifier.weight(1f).fillMaxHeight())
+            }
+        } else {
+            queryAndGrid(Modifier.padding(pad).fillMaxSize())
         }
     }
     hostKey?.let { e ->

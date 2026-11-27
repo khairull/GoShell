@@ -24,7 +24,7 @@ fun SnippetsPane(vault: Vault, revision: Int, onChanged: () -> Unit) {
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(16.dp)) {
             Text("Snippet", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-            FilledTonalButton(onClick = { editing = Snippet("", "", "", 0, false) }) { Icon(Icons.Rounded.Add, null); Spacer(Modifier.width(6.dp)); Text("Snippet") }
+            FilledTonalButton(onClick = { editing = Snippet("", "", "", null, null, null, false, 0, false) }) { Icon(Icons.Rounded.Add, null); Spacer(Modifier.width(6.dp)); Text("Snippet") }
         }
         if (list.isEmpty()) EmptyState(Icons.Rounded.Bolt, "Belum ada snippet", "Simpan perintah yang sering dipakai, lalu tempel di terminal lewat tombol petir.")
         LazyColumn {

@@ -28,10 +28,18 @@ fun GoCloudLoginDialog(sync: SyncManager, onDone: (NextcloudAccount) -> Unit, on
 
     AlertDialog(
         onDismissRequest = { if (!waiting) onDismiss() },
-        title = { Text("Masuk GoCloud") },
+        title = { Text("Masuk Nextcloud / GoCloud") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(server, { server = it }, label = { Text("Server") }, singleLine = true, enabled = !waiting, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(
+                    server,
+                    { server = it },
+                    label = { Text("Server") },
+                    placeholder = { Text("https://cloud.contoh.id") },
+                    singleLine = true,
+                    enabled = !waiting,
+                    modifier = Modifier.fillMaxWidth(),
+                )
                 Text(
                     "Halaman login akan dibuka di browser. Setelah Anda memberi akses, kembali ke GoShell. " +
                         "Yang diunggah hanya vault terenkripsi.",

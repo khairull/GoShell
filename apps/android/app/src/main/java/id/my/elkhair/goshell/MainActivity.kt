@@ -8,15 +8,23 @@ import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.material.icons.rounded.Lan
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import id.my.elkhair.goshell.core.HostTargets
@@ -80,6 +88,8 @@ private sealed interface Page {
     data object Main : Page
     data object Terminal : Page
     data object Settings : Page
+    data object Team : Page
+    data object ApiClient : Page
     data object KnownHosts : Page
     data object Audit : Page
     data class EditHost(val host: Host) : Page
@@ -110,7 +120,7 @@ private fun Root(app: GoShellApp, requestNotifications: () -> Unit) {
     fun openHost(a: HostAction) {
         when (a) {
             is HostAction.Terminal -> {
-                app.sessions.open(a.host.label.ifBlank { a.host.hostname }, HostTargets.target(v, a.host))
+                app.sessions.open(a.host.label.ifBlank { a.host.hostname }, HostTargets.target(v, a.host), themeName = a.host.terminalTheme)
                 v.audit("ssh.open.android", "${a.host.username}@${a.host.hostname}:${a.host.port}", a.host.label, true)
                 requestNotifications()
                 if (!wide) page = Page.Terminal
@@ -127,6 +137,8 @@ private fun Root(app: GoShellApp, requestNotifications: () -> Unit) {
             TerminalScreen(app.sessions, v, onBack = back, onTrusted = trusted)
         }
         Page.Settings -> SettingsScreen(app, v, onOpen = { page = if (it == "audit") Page.Audit else Page.KnownHosts }, onBack = back)
+        Page.Team -> TeamScreen(app, v, onChanged = trusted, onBack = back)
+        Page.ApiClient -> ApiClientScreen(v, onChanged = trusted, onBack = back)
         Page.KnownHosts -> KnownHostsScreen(v, onChanged = trusted, onBack = { page = Page.Settings })
         Page.Audit -> AuditScreen(v, onBack = { page = Page.Settings })
         is Page.EditHost -> HostEditor(v, p.host, onSaved = { trusted(); back() }, onBack = back)
@@ -142,15 +154,88 @@ private fun Root(app: GoShellApp, requestNotifications: () -> Unit) {
                         onDb = { c, edit -> page = if (edit) Page.EditDb(c) else Page.Db(c) },
                         onOpenTerminal = if (wide) null else ({ page = Page.Terminal }),
                         onSettings = { page = Page.Settings },
+                        onTeam = { page = Page.Team },
+                        onApiClient = { page = Page.ApiClient },
                     )
                 }
             }
-            // Tablet / layar lebar: daftar di kiri, terminal di kanan
-            if (wide && sessions.isNotEmpty()) Row(Modifier.fillMaxSize()) {
-                main(Modifier.weight(0.38f))
-                VerticalDivider()
-                androidx.compose.foundation.layout.Box(Modifier.weight(0.62f)) {
-                    TerminalScreen(app.sessions, v, onBack = {}, onTrusted = trusted)
+            // Tablet / layar lebar: daftar di kiri (bisa digeser perbesar/perkecil), terminal di kanan.
+            // Jika digeser mendekati ujung kiri (< 160dp), menyusut jadi bilah ikon host saja.
+            if (wide && sessions.isNotEmpty()) {
+                var leftWidthDp by rememberSaveable { mutableFloatStateOf(340f) }
+                var dragging by remember { mutableStateOf(false) }
+                val density = LocalDensity.current
+                BoxWithConstraints(Modifier.fillMaxSize()) {
+                    val minRail = 72f
+                    val compactThreshold = 160f
+                    val minFull = 270f
+                    val maxLeft = (maxWidth.value * 0.62f).coerceAtLeast(minFull)
+                    val curWidth = leftWidthDp.coerceIn(minRail, maxLeft)
+                    val isCompact = curWidth < compactThreshold
+                    Row(Modifier.fillMaxSize()) {
+                        if (isCompact) {
+                            Box(Modifier.width(curWidth.dp).fillMaxHeight()) {
+                                CompactHostsRail(
+                                    app = app,
+                                    vault = v,
+                                    onHost = ::openHost,
+                                    onExpand = { leftWidthDp = 340f.coerceAtMost(maxLeft) },
+                                    onSettings = { page = Page.Settings },
+                                )
+                            }
+                        } else {
+                            main(Modifier.width(curWidth.dp).fillMaxHeight())
+                        }
+                        // Pegangan geser split layar (seret kiri/kanan, ketuk 2x untuk ringkas/perlebar)
+                        Box(
+                            modifier = Modifier
+                                .width(16.dp)
+                                .fillMaxHeight()
+                                .background(MaterialTheme.colorScheme.surfaceContainerLowest)
+                                .pointerInput(maxLeft) {
+                                    detectTapGestures(onDoubleTap = {
+                                        leftWidthDp = if (leftWidthDp < compactThreshold) 340f.coerceAtMost(maxLeft) else minRail
+                                    })
+                                }
+                                .pointerInput(maxLeft) {
+                                    detectHorizontalDragGestures(
+                                        onDragStart = { dragging = true },
+                                        onDragCancel = { dragging = false },
+                                        onDragEnd = {
+                                            dragging = false
+                                            leftWidthDp = when {
+                                                leftWidthDp < compactThreshold -> minRail
+                                                leftWidthDp < minFull -> minFull
+                                                else -> leftWidthDp.coerceIn(minFull, maxLeft)
+                                            }
+                                        },
+                                        onHorizontalDrag = { change, dragAmount ->
+                                            change.consume()
+                                            val deltaDp = with(density) { dragAmount.toDp().value }
+                                            leftWidthDp = (leftWidthDp + deltaDp).coerceIn(minRail, maxLeft)
+                                        },
+                                    )
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            VerticalDivider(color = if (dragging) Brand.VioletLight else Brand.Outline.copy(alpha = 0.6f))
+                            Box(
+                                Modifier
+                                    .width(4.dp)
+                                    .height(44.dp)
+                                    .background(
+                                        if (dragging) Brand.VioletLight else Brand.Outline,
+                                        RoundedCornerShape(2.dp),
+                                    ),
+                            )
+                        }
+                        Box(Modifier.weight(1f).fillMaxHeight()) {
+                            TerminalScreen(
+                                app.sessions, v, onBack = {}, onTrusted = trusted,
+                                onToggleSidebar = { leftWidthDp = if (leftWidthDp < compactThreshold) 340f.coerceAtMost(maxLeft) else minRail },
+                            )
+                        }
+                    }
                 }
             } else main(Modifier.fillMaxSize())
         }

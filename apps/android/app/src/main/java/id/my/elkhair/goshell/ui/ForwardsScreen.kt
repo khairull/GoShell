@@ -55,7 +55,7 @@ fun ForwardsPane(app: GoShellApp, vault: Vault, revision: Int, onChanged: () -> 
         Row(Modifier.fillMaxWidth().padding(16.dp)) {
             Text("Port forwarding", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
             FilledTonalButton(enabled = hosts.isNotEmpty(), onClick = {
-                editing = PortForward("", "", hosts.first().id, ForwardKind.LOCAL, "127.0.0.1", 8080u, "127.0.0.1", 80u, 0, false)
+                editing = PortForward("", "", hosts.first().id, ForwardKind.LOCAL, "127.0.0.1", 8080u, "127.0.0.1", 80u, null, null, null, false, 0, false)
             }) { Icon(Icons.Rounded.Add, null); Spacer(Modifier.width(6.dp)); Text("Forward") }
         }
         error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 16.dp)) }

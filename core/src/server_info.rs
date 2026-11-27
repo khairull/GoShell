@@ -227,6 +227,84 @@ impl ServerMonitor {
     }
 }
 
+/// Hasil pengecekan paket yang dapat diperbarui pada satu server Linux.
+#[derive(Debug, Clone, PartialEq, Eq, Default, uniffi::Record)]
+pub struct ServerUpdateInfo {
+    /// Manajer paket yang terdeteksi: `apt`, `dnf`, `yum`, `apk`, `zypper`, `pacman`, atau kosong.
+    pub manager: String,
+    /// Jumlah total paket yang memiliki pembaruan.
+    pub total: u32,
+    /// Jumlah pembaruan keamanan (bila terdeteksi, mis. repo `-security` pada Ubuntu/Debian).
+    pub security: u32,
+    /// Contoh daftar nama paket (maks. 30 item) untuk tooltip / pratinjau.
+    pub packages: Vec<String>,
+    /// `true` jika server menandai perlu reboot (`/var/run/reboot-required`).
+    pub reboot_required: bool,
+}
+
+const UPDATES_SCRIPT: &str = r#"export LC_ALL=C
+[ -f /var/run/reboot-required ] && echo "reboot=1" || echo "reboot=0"
+if command -v apt >/dev/null 2>&1; then
+  echo "mgr=apt"
+  apt list --upgradable 2>/dev/null | tail -n +2 | while IFS= read -r l; do
+    [ -z "$l" ] && continue
+    pkg="${l%%/*}"
+    case "$l" in *security*) echo "sec=$pkg" ;; *) echo "pkg=$pkg" ;; esac
+  done
+elif command -v dnf >/dev/null 2>&1; then
+  echo "mgr=dnf"
+  dnf -q check-update 2>/dev/null | awk 'NF>=3 && $1 ~ /\./ {print "pkg="$1}'
+elif command -v yum >/dev/null 2>&1; then
+  echo "mgr=yum"
+  yum -q check-update 2>/dev/null | awk 'NF>=3 && $1 ~ /\./ {print "pkg="$1}'
+elif command -v apk >/dev/null 2>&1; then
+  echo "mgr=apk"
+  apk list -u 2>/dev/null | awk '{print "pkg="$1}'
+elif command -v zypper >/dev/null 2>&1; then
+  echo "mgr=zypper"
+  zypper -q lu 2>/dev/null | awk -F'|' 'NR>2 && NF>=4 {gsub(/^ +| +$/,"",$3); if ($3!="") print "pkg="$3}'
+elif command -v pacman >/dev/null 2>&1; then
+  echo "mgr=pacman"
+  pacman -Qu 2>/dev/null | awk '{print "pkg="$1}'
+fi
+"#;
+
+pub(crate) fn parse_updates(out: &str) -> ServerUpdateInfo {
+    let mut info = ServerUpdateInfo::default();
+    for line in out.lines() {
+        let Some((k, v)) = line.split_once('=') else { continue };
+        let v = v.trim();
+        match k {
+            "mgr" => info.manager = v.into(),
+            "reboot" => info.reboot_required = v == "1",
+            "sec" if !v.is_empty() => {
+                info.total += 1;
+                info.security += 1;
+                if info.packages.len() < 30 {
+                    info.packages.push(format!("{v} (security)"));
+                }
+            }
+            "pkg" if !v.is_empty() => {
+                info.total += 1;
+                if info.packages.len() < 30 {
+                    info.packages.push(v.into());
+                }
+            }
+            _ => {}
+        }
+    }
+    info
+}
+
+/// Periksa daftar pembaruan paket pada satu server Linux (tanpa `sudo`, baca-saja).
+#[uniffi::export(async_runtime = "tokio")]
+pub async fn check_server_updates(target: SshTarget) -> Result<ServerUpdateInfo, CoreError> {
+    let mon = ServerMonitor::connect(target).await?;
+    let res = mon.exec(UPDATES_SCRIPT).await;
+    mon.close().await;
+    Ok(parse_updates(&res?))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

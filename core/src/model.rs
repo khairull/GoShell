@@ -70,6 +70,19 @@ pub struct Host {
     #[serde(default)]
     pub os: Option<String>,
 
+    /// ID team pemilik record ini (`None` = milik pribadi).
+    #[serde(default)]
+    pub team_id: Option<String>,
+    /// Jika `Some(team_id)`, record pribadi member ini diusulkan ke team tersebut.
+    #[serde(default)]
+    pub proposed_team_id: Option<String>,
+    /// Login member pengusul awal (diisi saat master mengintegrasikan).
+    #[serde(default)]
+    pub origin: Option<String>,
+    /// Bila `true` pada record team, rahasia (password/key) tidak ikut dibagikan ke member.
+    #[serde(default)]
+    pub strip_secrets: bool,
+
     /// Epoch milidetik.
     pub updated_at: i64,
     pub deleted: bool,
@@ -114,6 +127,14 @@ pub struct SshKey {
     pub passphrase: Option<String>,
     /// `SHA256:...`
     pub fingerprint: String,
+    #[serde(default)]
+    pub team_id: Option<String>,
+    #[serde(default)]
+    pub proposed_team_id: Option<String>,
+    #[serde(default)]
+    pub origin: Option<String>,
+    #[serde(default)]
+    pub strip_secrets: bool,
     pub updated_at: i64,
     pub deleted: bool,
 }
@@ -124,6 +145,14 @@ pub struct Snippet {
     pub id: String,
     pub label: String,
     pub command: String,
+    #[serde(default)]
+    pub team_id: Option<String>,
+    #[serde(default)]
+    pub proposed_team_id: Option<String>,
+    #[serde(default)]
+    pub origin: Option<String>,
+    #[serde(default)]
+    pub strip_secrets: bool,
     pub updated_at: i64,
     pub deleted: bool,
 }
@@ -150,6 +179,14 @@ pub struct PortForward {
     pub bind_port: u16,
     pub dest_host: String,
     pub dest_port: u16,
+    #[serde(default)]
+    pub team_id: Option<String>,
+    #[serde(default)]
+    pub proposed_team_id: Option<String>,
+    #[serde(default)]
+    pub origin: Option<String>,
+    #[serde(default)]
+    pub strip_secrets: bool,
     pub updated_at: i64,
     pub deleted: bool,
 }
@@ -207,6 +244,14 @@ pub struct DbConnection {
     /// Host SSH untuk tunnel (None = koneksi langsung).
     pub ssh_host_id: Option<String>,
     pub color: String,
+    #[serde(default)]
+    pub team_id: Option<String>,
+    #[serde(default)]
+    pub proposed_team_id: Option<String>,
+    #[serde(default)]
+    pub origin: Option<String>,
+    #[serde(default)]
+    pub strip_secrets: bool,
     pub updated_at: i64,
     pub deleted: bool,
 }
@@ -235,6 +280,17 @@ pub struct VaultData {
     /// Kunci host tepercaya, ikut tersinkron antarperangkat (docs/RANCANGAN-ANDROID.md §4.3).
     #[serde(default)]
     pub known_hosts: Vec<KnownHost>,
+    /// Identitas kriptografi akun (Ed25519 + X25519) untuk fitur Team.
+    #[serde(default)]
+    pub team_identity: Option<crate::team::TeamIdentity>,
+    /// Daftar keanggotaan team (sebagai master atau member).
+    #[serde(default)]
+    pub teams: Vec<crate::team::TeamMembership>,
+    /// Koleksi & environment API Client (ala Postman), tersimpan terenkripsi di vault & ikut sync.
+    #[serde(default)]
+    pub api_store_json: Option<String>,
+    #[serde(default)]
+    pub api_store_updated_at: i64,
     /// Tingkat skema data. Versi app yang mengenal skema lebih rendah menolak membuka/menggabungkan
     /// vault ini agar tidak membuang data yang tidak dikenalnya. 0/kosong = skema 0.1.
     #[serde(default)]
@@ -242,8 +298,8 @@ pub struct VaultData {
 }
 
 /// Skema data yang dipahami core ini. Naikkan saat menambah data yang tidak boleh hilang
-/// bila vault disimpan ulang oleh versi lama (2 = `known_hosts` di vault).
-pub const VAULT_SCHEMA: u32 = 2;
+/// bila vault disimpan ulang oleh versi lama (2 = `known_hosts`, 3 = fitur `Team`).
+pub const VAULT_SCHEMA: u32 = 3;
 
 /// Satu kunci host tepercaya (setara satu baris known_hosts OpenSSH).
 ///

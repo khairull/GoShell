@@ -19,6 +19,7 @@ import uniffi.goshell_core.cloudFetchVault
 import uniffi.goshell_core.nextcloudLoginPoll
 import uniffi.goshell_core.nextcloudLoginStart
 import uniffi.goshell_core.nextcloudRevoke
+import uniffi.goshell_core.nextcloudUserProfile
 
 /**
  * Sync vault terenkripsi ke GoCloud (Nextcloud) memakai core (RANCANGAN-ANDROID §8).
@@ -61,13 +62,38 @@ class SyncManager(private val context: Context, private val vaults: VaultManager
         }.getOrNull()
     }
 
-    fun accountLabel(): String? = account()?.let { "${it.loginName} @ ${it.server.substringAfter("://")}" }
+    /** Nama tampil akun Nextcloud: nama lengkap (displayname), jika kosong gunakan email, fallback loginName. */
+    fun accountLabel(): String? = SecureStore.get(context, KEY)?.let { raw ->
+        runCatching {
+            val j = JSONObject(raw)
+            val display = j.optString("displayName", "").trim()
+            val email = j.optString("email", "").trim()
+            val login = j.optString("loginName", "").trim()
+            val server = j.optString("server", "").substringAfter("://")
+            val primary = display.ifEmpty { email.ifEmpty { login } }
+            if (server.isNotEmpty()) "$primary @ $server" else primary
+        }.getOrNull()
+    }
 
-    private fun saveAccount(a: NextcloudAccount) {
+    private fun saveAccount(a: NextcloudAccount, displayName: String = "", email: String = "") {
         SecureStore.put(
             context, KEY,
-            JSONObject().put("server", a.server).put("loginName", a.loginName).put("appPassword", a.appPassword).toString(),
+            JSONObject()
+                .put("server", a.server)
+                .put("loginName", a.loginName)
+                .put("appPassword", a.appPassword)
+                .put("displayName", displayName)
+                .put("email", email)
+                .toString(),
         )
+    }
+
+    /** Ambil nama lengkap & email terbaru dari Nextcloud OCS API lalu simpan ke profil lokal. */
+    suspend fun refreshProfile(): String? {
+        val a = account() ?: return null
+        val p = runCatching { nextcloudUserProfile(a) }.getOrNull() ?: return accountLabel()
+        saveAccount(a, p.displayName, p.email)
+        return accountLabel()
     }
 
     private suspend fun providers(): List<CloudProvider> {
@@ -94,7 +120,8 @@ class SyncManager(private val context: Context, private val vaults: VaultManager
         while (System.currentTimeMillis() < deadline) {
             try {
                 nextcloudLoginPoll(start)?.let { a ->
-                    saveAccount(a)
+                    val p = runCatching { nextcloudUserProfile(a) }.getOrNull()
+                    saveAccount(a, p?.displayName ?: "", p?.email ?: "")
                     _status.value = Status.Idle
                     return a
                 }
@@ -187,6 +214,6 @@ class SyncManager(private val context: Context, private val vaults: VaultManager
 
     companion object {
         private const val KEY = "nextcloud"
-        const val DEFAULT_SERVER = "https://gocloud.gorontaloprov.go.id"
+        const val DEFAULT_SERVER = "https://"
     }
 }

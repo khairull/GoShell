@@ -38,6 +38,7 @@ fun HostEditor(vault: Vault, original: Host, onSaved: () -> Unit, onBack: () -> 
     var group by remember { mutableStateOf(original.group ?: "") }
     var tags by remember { mutableStateOf(original.tags.joinToString(" ")) }
     var color by remember { mutableStateOf(original.color) }
+    var termTheme by remember { mutableStateOf(original.terminalTheme ?: "goshell") }
     var jumpId by remember { mutableStateOf(original.jumpHostId) }
     var proxyKind by remember { mutableStateOf(original.proxy?.kind) }
     var proxyHost by remember { mutableStateOf(original.proxy?.host ?: "") }
@@ -68,7 +69,7 @@ fun HostEditor(vault: Vault, original: Host, onSaved: () -> Unit, onBack: () -> 
                         keyId = if (auth == AuthMethod.KEY) keyId else null,
                         group = group.trim().ifEmpty { null },
                         tags = tags.split(' ', ',').map { it.trim() }.filter { it.isNotEmpty() }.distinct(),
-                        color = color, jumpHostId = jumpId, proxy = proxy,
+                        color = color, terminalTheme = termTheme.takeIf { it != "goshell" }, jumpHostId = jumpId, proxy = proxy,
                     )
                     try {
                         vault.upsertHost(h)
@@ -96,6 +97,12 @@ fun HostEditor(vault: Vault, original: Host, onSaved: () -> Unit, onBack: () -> 
             Section("Pengelompokan")
             Field(group, { group = it }, "Grup")
             Field(tags, { tags = it }, "Tag (pisahkan dengan spasi)")
+            Picker(
+                "Tema terminal",
+                id.my.elkhair.goshell.terminal.TerminalThemes.ALL,
+                id.my.elkhair.goshell.terminal.TerminalThemes.resolve(termTheme),
+                { it.label },
+            ) { termTheme = it.id }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 COLORS.forEach { c ->
                     FilterChip(selected = color.equals(c, true), onClick = { color = c }, label = { Text("●", color = androidx.compose.ui.graphics.Color(android.graphics.Color.parseColor(c))) })
