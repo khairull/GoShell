@@ -6,9 +6,9 @@
 <style>
   html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg, #0B0E13); }
   #wm { position: fixed; inset: 0; z-index: 0; pointer-events: none; user-select: none;
-        display: flex; align-items: center; justify-content: center; gap: 14px;
-        opacity: var(--wm-op, 0.065); transition: opacity .25s ease; }
-  #wm svg { width: 64px; height: 64px; flex: none; }
+        display: flex; align-items: center; justify-content: center; gap: 16px;
+        opacity: var(--wm-op, 0.085); transition: opacity .25s ease; }
+  #wm img { width: 68px; height: 68px; object-fit: contain; flex: none; filter: var(--wm-filter, none); }
   #wm .brand { font: 800 44px/1 "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
                letter-spacing: -0.025em; color: var(--fg, #E6EDF3); }
   #term { position: absolute; inset: 6px 4px 4px 10px; z-index: 1; }
@@ -31,16 +31,7 @@
 </head>
 <body>
 <div id="wm" aria-hidden="true">
-  <svg viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
-    <defs>
-      <linearGradient id="wmGrad" x1="8" y1="8" x2="56" y2="56" gradientUnits="userSpaceOnUse">
-        <stop offset="0%" stop-color="var(--wm-c1, #5EEAD4)"/>
-        <stop offset="55%" stop-color="var(--wm-c2, #A855F7)"/>
-        <stop offset="100%" stop-color="var(--wm-c3, #F59E0B)"/>
-      </linearGradient>
-    </defs>
-    <path d="M25 10L19 54M45 10L39 54M11 24H55M9 40H53" stroke="url(#wmGrad)" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round"/>
-  </svg>
+  <img src="logo.png" alt="">
   <span class="brand">GoShell</span>
 </div>
 <div id="term"></div>

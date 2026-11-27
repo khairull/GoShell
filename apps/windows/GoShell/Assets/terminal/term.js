@@ -279,10 +279,8 @@
     r.setProperty('--bg', m.theme.background);
     r.setProperty('--fg', m.theme.foreground);
     r.setProperty('--accent', m.theme.cursor);
-    r.setProperty('--wm-op', m.light ? '0.075' : '0.065');
-    r.setProperty('--wm-c1', m.theme.cyan || m.theme.cursor || m.theme.foreground);
-    r.setProperty('--wm-c2', m.theme.magenta || m.theme.blue || m.theme.cursor || m.theme.foreground);
-    r.setProperty('--wm-c3', m.theme.yellow || m.theme.green || m.theme.foreground);
+    r.setProperty('--wm-op', m.light ? '0.11' : '0.09');
+    r.setProperty('--wm-filter', m.light ? 'saturate(0.85) contrast(1.05)' : 'saturate(0.95) brightness(1.05)');
     r.setProperty('--panel', m.light ? 'rgba(255,255,255,.96)' : 'rgba(22,26,34,.96)');
     r.setProperty('--stroke', m.light ? 'rgba(0,0,0,.09)' : 'rgba(255,255,255,.09)');
     r.setProperty('--sel', m.light ? 'rgba(0,0,0,.07)' : 'rgba(255,255,255,.08)');
