@@ -254,6 +254,10 @@ internal sealed class AccountPage : PageBase
             Ui.Col(1, Ui.Text("Lacak folder terminal (SFTP ikut cd)", 13, FontWeights.Medium),
                 Ui.Secondary("Saat connect, GoShell mengirim satu baris pengaturan ke bash/zsh (hanya untuk sesi itu, tidak masuk riwayat, .bashrc tidak diubah) agar SFTP mengikuti folder terminal.", 11.5, true)),
             Toggle(Settings.TrackCwd, false));
+        var sudoRow = Ui.Columns("Auto,*,Auto", 12, Ui.Icon(G.Key, 18, Theme.AccentBrush),
+            Ui.Col(1, Ui.Text("Isi otomatis password saat diminta sudo", 13, FontWeights.Medium),
+                Ui.Secondary("Setelah Anda menjalankan perintah sudo dan server meminta password, GoShell otomatis mengisi password host dari Vault (maks. 1× per perintah agar tidak mengulang bila password berbeda).", 11.5, true)),
+            Toggle(Settings.AutoSudoPassword, true));
         var logAll = new ToggleSwitch { IsOn = Settings.Bool(Settings.LogAll, false), OnContent = "", OffContent = "", MinWidth = 0 };
         logAll.Toggled += (_, _) => { Settings.Set(Settings.LogAll, logAll.IsOn); M.Audit("settings.log", "", logAll.IsOn ? "rekam semua sesi: aktif" : "rekam semua sesi: mati"); };
         var logRow = Ui.Columns("Auto,*,Auto", 12, Ui.Icon(G.Save, 18, Theme.AccentBrush),
@@ -272,7 +276,7 @@ internal sealed class AccountPage : PageBase
             if (f != null) { Settings.Set(Settings.LogDir, f.Path); Render(); }
         });
         var openDir = Ui.Secondary("Buka folder", null, () => { System.IO.Directory.CreateDirectory(SessionRecorder.Dir); Ui.OpenFolder(SessionRecorder.Dir); });
-        _body.Children.Add(Ui.Card(Ui.Col(12, Ui.Text("Terminal", 15, FontWeights.SemiBold), puttyRow, Ui.Divider(), multiRow, Ui.Divider(), cwdRow, Ui.Divider(), logRow, Ui.Row(10, logRaw, pickDir, openDir)), 18, 14));
+        _body.Children.Add(Ui.Card(Ui.Col(12, Ui.Text("Terminal", 15, FontWeights.SemiBold), puttyRow, Ui.Divider(), multiRow, Ui.Divider(), cwdRow, Ui.Divider(), sudoRow, Ui.Divider(), logRow, Ui.Row(10, logRaw, pickDir, openDir)), 18, 14));
 
         // Hosts: status online, ikon, tag OS
         var hostIconBtn = Ui.Secondary(HostIcons.Describe(HostIcons.Global), null, async () =>

@@ -1,6 +1,16 @@
-# Status Implementasi — GoShell v0.6.2
+# Status Implementasi — GoShell v0.7.0
 
-Diperbarui: 2026-11-25. Legenda: ✅ selesai & teruji · 🟡 terkompilasi, **belum diuji end-to-end** · ⬜ belum dikerjakan
+Diperbarui: 2026-11-27. Legenda: ✅ selesai & teruji · 🟡 terkompilasi, **belum diuji end-to-end** · ⬜ belum dikerjakan
+
+### Pembaruan v0.7.0 (Profil Fullname/Email Nextcloud, Role Admin Team & Auto-Fill Password Sudo)
+| Item | Status | Catatan |
+|---|---|---|
+| **Nama Tampilan Nextcloud (Fullname → Email)** (`core/src/sync.rs`, `Nextcloud.cs`, `AppModel.cs`) | ✅ selesai | Mengambil `display-name` & `email` dari `/ocs/v2.php/cloud/user`, menampilkan **Fullname** (atau **Email** bila kosong) di profil akun & otomatis menyegarkan akun yang sudah login |
+| **Daftar Team Menampilkan Fullname / Email** (`core/src/team.rs`, `TeamPage.cs`) | ✅ selesai | Ketua & anggota Team menampilkan `display_name`/`email` (mengambil dari OCS Sharees API, `JoinAnnouncement`, & backfill otomatis saat sync) |
+| **Role `Admin` pada Team** (`core/src/team.rs`, `TeamPage.cs`, `TeamUi.cs`) | ✅ selesai | Ketua Tim dapat menetapkan/mencabut peran **`Admin`** pada anggota aktif (`team_set_member_role`); **Admin** memiliki kewenangan penuh seperti Ketua Tim (kelola aset, undang anggota, review usulan, keluarkan anggota biasa), **kecuali tidak dapat menghapus Ketua Tim, tidak dapat menghapus Admin lain, dan tidak dapat membubarkan/menghapus Tim** |
+| **Isi Otomatis Password `sudo`** (`TerminalSession.cs`, `InfoPages.cs`) | ✅ selesai | Mendeteksi perintah `sudo` + prompt password (`[sudo] password for ...:` / `Password:`), mengisi password host dari Vault secara otomatis (maks. 1× per perintah agar tidak loop, jeda 80ms anti-echo, dapat dimatikan di *Akun → Terminal*) |
+
+---
 
 ### Pembaruan v0.6.2 (Cakupan Snippets Global/Per-Server & Perbaikan UI/UX)
 | Item | Status | Catatan |

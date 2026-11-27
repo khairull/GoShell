@@ -467,8 +467,25 @@ internal sealed class AppModel
         Sync = AccountEmail == null ? SyncKind.Off : SyncKind.Idle;
         SetPhase(Phase.Main);
         if (AccountEmail != null) SyncNow();
+        _ = RefreshNextcloudProfileIfNeededAsync();
         StartAutoSync();
         _ = CheckForUpdates(false);
+    }
+
+    private async Task RefreshNextcloudProfileIfNeededAsync()
+    {
+        if (Nextcloud.Current is not { } nc) return;
+        if (!string.IsNullOrWhiteSpace(nc.DisplayName) || !string.IsNullOrWhiteSpace(nc.Email))
+        {
+            if (ProfileName != nc.PreferredName) { SaveProfile(nc.PreferredName, null); Raise("sync"); }
+            return;
+        }
+        var updated = await Nextcloud.RefreshProfileAsync();
+        if (updated != null && ProfileName != updated.PreferredName)
+        {
+            SaveProfile(updated.PreferredName, null);
+            Raise("sync");
+        }
     }
 
     private DateTimeOffset _rateLimitUntil = DateTimeOffset.MinValue;
@@ -693,7 +710,7 @@ internal sealed class AppModel
     {
         var acc = await Nextcloud.SignIn(server, ct);
         SyncStore.Add(SyncProvider.Nextcloud);
-        SaveProfile(acc.LoginName, null);
+        SaveProfile(acc.PreferredName, null);
         Audit("sync.connect", acc.Display, "GoCloud/Nextcloud (Login Flow v2, app password)");
         return await AfterConnect(acc.Display, SyncProvider.Nextcloud);
     }
@@ -1029,6 +1046,13 @@ internal sealed class AppModel
         var exposed = await _vault.TeamRemoveMember(teamId, memberLogin, RequireNextcloud());
         DataChanged();
         return exposed;
+    }
+
+    public void TeamSetMemberRole(string teamId, string memberLogin, TeamRole role)
+    {
+        if (_vault == null) throw new InvalidOperationException("Vault terkunci");
+        _vault.TeamSetMemberRole(teamId, memberLogin, role);
+        DataChanged();
     }
 
     public async Task TeamLeave(string teamId)

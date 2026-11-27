@@ -16,9 +16,15 @@ internal static class Nextcloud
     private const string Target = "GoShell/nextcloud";
 
     /// <summary>Kredensial tersimpan (Credential Manager, DPAPI).</summary>
-    public sealed record Account(string Server, string LoginName, string AppPassword)
+    public sealed record Account(string Server, string LoginName, string AppPassword, string? DisplayName = null, string? Email = null)
     {
-        public string Display => $"{LoginName} @ {new Uri(Server).Host}";
+        /// <summary>Nama tampilan utama: fullname (DisplayName), jika kosong email, fallback loginName.</summary>
+        public string PreferredName =>
+            !string.IsNullOrWhiteSpace(DisplayName) ? DisplayName!.Trim()
+            : !string.IsNullOrWhiteSpace(Email) ? Email!.Trim()
+            : LoginName;
+
+        public string Display => $"{PreferredName} @ {new Uri(Server).Host}";
         public NextcloudAccount ToCore() => new(Server, LoginName, AppPassword);
     }
 
@@ -37,7 +43,7 @@ internal static class Nextcloud
     /// <summary>Normalkan & validasi URL server (wajib https kecuali localhost untuk uji).</summary>
     public static string NormalizeServer(string input) => GoshellCoreMethods.NextcloudNormalizeServer(input);
 
-    /// <summary>Login Flow v2: buka browser, tunggu pengguna login (maks. 20 menit), simpan app password.</summary>
+    /// <summary>Login Flow v2: buka browser, tunggu pengguna login (maks. 20 menit), simpan app password + profil fullname/email.</summary>
     public static async Task<Account> SignIn(string serverInput, CancellationToken ct)
     {
         var start = await GoshellCoreMethods.NextcloudLoginStart(serverInput);
@@ -47,11 +53,36 @@ internal static class Nextcloud
         {
             await Task.Delay(2000, ct);
             if (await GoshellCoreMethods.NextcloudLoginPoll(start) is not { } a) continue;
-            var acc = new Account(a.Server, a.LoginName, a.AppPassword);
+            string? dn = null, email = null;
+            try
+            {
+                var p = await GoshellCoreMethods.NextcloudUserProfile(a);
+                if (!string.IsNullOrWhiteSpace(p.DisplayName)) dn = p.DisplayName.Trim();
+                if (!string.IsNullOrWhiteSpace(p.Email)) email = p.Email.Trim();
+            }
+            catch { }
+            var acc = new Account(a.Server, a.LoginName, a.AppPassword, dn, email);
             CredentialStore.Save(Target, JsonSerializer.SerializeToUtf8Bytes(acc));
             return acc;
         }
         throw new AuthCancelledException();
+    }
+
+    /// <summary>Segarkan profil fullname & email dari server Nextcloud untuk akun yang sudah login.</summary>
+    public static async Task<Account?> RefreshProfileAsync()
+    {
+        if (Current is not { } cur) return null;
+        try
+        {
+            var p = await GoshellCoreMethods.NextcloudUserProfile(cur.ToCore());
+            var dn = string.IsNullOrWhiteSpace(p.DisplayName) ? null : p.DisplayName.Trim();
+            var em = string.IsNullOrWhiteSpace(p.Email) ? null : p.Email.Trim();
+            if (dn == cur.DisplayName && em == cur.Email) return cur;
+            var updated = cur with { DisplayName = dn, Email = em };
+            CredentialStore.Save(Target, JsonSerializer.SerializeToUtf8Bytes(updated));
+            return updated;
+        }
+        catch { return cur; }
     }
 
     /// <summary>Putuskan: cabut app password di server (best effort), lalu hapus dari PC ini.</summary>

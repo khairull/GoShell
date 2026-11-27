@@ -143,6 +143,7 @@ internal static class Settings
     public const string LogMaxTotalMb = "logs.maxTotalMb";               // total maks folder rekaman, hapus terlama (0 = tanpa batas; default 500)
     public const string AuditRetentionMonths = "audit.retentionMonths";  // simpan audit log N bulan (0 = selamanya; default 12)
     public const string TrackCwd = "terminal.trackCwd";                  // lacak folder kerja (OSC 7) agar SFTP ikut terminal
+    public const string AutoSudoPassword = "terminal.autoSudoPassword";  // isi otomatis password host saat diminta sudo (default aktif)
     public const string X11Display = "x11.display";                      // DISPLAY untuk X11 forwarding (bawaan localhost:0.0)
     public const string History = "terminal.history";                    // simpan riwayat perintah (default aktif)
     public const string LocalShell = "terminal.localShell";              // shell bawaan tab terminal lokal

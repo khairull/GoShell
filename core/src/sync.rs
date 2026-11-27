@@ -186,6 +186,45 @@ pub async fn nextcloud_login_poll(start: NextcloudLoginStart) -> Result<Option<N
     Ok(Some(account))
 }
 
+/// Profil dasar akun Nextcloud (`display-name` & `email`) dari `/ocs/v2.php/cloud/user`.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct NextcloudUserProfile {
+    pub login_name: String,
+    pub display_name: String,
+    pub email: String,
+}
+
+/// Ambil nama lengkap (`display-name`) dan email akun Nextcloud saat ini lewat OCS User API.
+#[uniffi::export(async_runtime = "tokio")]
+pub async fn nextcloud_user_profile(account: NextcloudAccount) -> Result<NextcloudUserProfile, CoreError> {
+    let url = format!("{}/ocs/v2.php/cloud/user?format=json", account.server);
+    let r = nc_req(&account, Method::GET, url)?
+        .header("OCS-APIRequest", "true")
+        .send()
+        .await
+        .map_err(cloud_err)?;
+    if r.status() == StatusCode::UNAUTHORIZED {
+        return Err(CoreError::CloudAuth { provider: "GoCloud".into() });
+    }
+    if !r.status().is_success() {
+        return Err(cloud_err(format!("gagal membaca profil akun Nextcloud (HTTP {})", r.status().as_u16())));
+    }
+    let v: serde_json::Value = serde_json::from_slice(&r.bytes().await.map_err(cloud_err)?).unwrap_or_default();
+    let data = &v["ocs"]["data"];
+    let display_name = data["display-name"]
+        .as_str()
+        .or_else(|| data["displayname"].as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let email = data["email"].as_str().unwrap_or("").trim().to_string();
+    Ok(NextcloudUserProfile {
+        login_name: account.login_name,
+        display_name,
+        email,
+    })
+}
+
 /// Cabut app password di server (best effort dari sisi app: hapus juga kredensial lokal apa pun hasilnya).
 #[uniffi::export(async_runtime = "tokio")]
 pub async fn nextcloud_revoke(account: NextcloudAccount) -> Result<(), CoreError> {

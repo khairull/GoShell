@@ -55,7 +55,30 @@ fn team_err(e: impl std::fmt::Display) -> CoreError {
 #[serde(rename_all = "lowercase")]
 pub enum TeamRole {
     Master,
+    Admin,
     Member,
+}
+
+impl TeamRole {
+    pub fn can_manage(self) -> bool {
+        matches!(self, TeamRole::Master | TeamRole::Admin)
+    }
+}
+
+fn default_member_role() -> TeamRole {
+    TeamRole::Member
+}
+
+fn format_user_display(login: &str, display_name: &str, email: &str) -> String {
+    let dn = display_name.trim();
+    let em = email.trim();
+    if !dn.is_empty() {
+        dn.to_string()
+    } else if !em.is_empty() {
+        em.to_string()
+    } else {
+        login.to_string()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
@@ -131,6 +154,12 @@ pub struct TeamEpochKey {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TeamMemberRecord {
     pub login: String,
+    #[serde(default)]
+    pub display_name: String,
+    #[serde(default)]
+    pub email: String,
+    #[serde(default = "default_member_role")]
+    pub role: TeamRole,
     pub status: TeamMemberStatus,
     #[serde(default)]
     pub ed25519_pk: String,
@@ -143,6 +172,27 @@ pub struct TeamMemberRecord {
     /// dihapus setelah member berstatus Active.
     #[serde(default)]
     pub invite_key_check: Option<String>,
+    #[serde(default)]
+    pub invited_at: i64,
+    #[serde(default)]
+    pub joined_at: Option<i64>,
+}
+
+/// Ringkasan anggota di dalam `data.goshell` agar Admin & anggota mengetahui daftar anggota (fullname/email & role).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TeamDirectoryEntry {
+    pub login: String,
+    #[serde(default)]
+    pub display_name: String,
+    #[serde(default)]
+    pub email: String,
+    #[serde(default = "default_member_role")]
+    pub role: TeamRole,
+    pub status: TeamMemberStatus,
+    #[serde(default)]
+    pub ed25519_pk: String,
+    #[serde(default)]
+    pub x25519_pk: String,
     #[serde(default)]
     pub invited_at: i64,
     #[serde(default)]
@@ -176,6 +226,8 @@ pub struct TeamMembership {
     pub provider: String,
     pub server: String,
     pub master_login: String,
+    #[serde(default)]
+    pub master_display: String,
     pub master_ed25519_pk: String,
     pub master_x25519_pk: String,
     pub epoch: u32,
@@ -238,6 +290,18 @@ pub struct TeamBundle {
     /// Koleksi API Client yang dibagikan ketua ke team (opsional).
     #[serde(default)]
     pub api_shared_json: Option<String>,
+    /// Nama tampilan (fullname/email) Ketua Tim.
+    #[serde(default)]
+    pub master_display: String,
+    /// Daftar login anggota yang ditetapkan sebagai Admin oleh Ketua Tim.
+    #[serde(default)]
+    pub admin_logins: Vec<String>,
+    /// Direktori anggota (fullname/email, role, status) agar Admin & anggota melihat daftar terbaru.
+    #[serde(default)]
+    pub member_directory: Vec<TeamDirectoryEntry>,
+    /// True bila bundle ini adalah pembaruan aset team yang diusulkan oleh Admin (bukan usulan anggota biasa).
+    #[serde(default)]
+    pub is_admin_update: bool,
 }
 
 /// Koleksi API Client yang diterima dari sebuah team.
@@ -259,6 +323,7 @@ pub struct TeamSummary {
     pub provider: String,
     pub server: String,
     pub master_login: String,
+    pub master_display: String,
     pub epoch: u32,
     pub member_count: u32,
     pub pending_proposals: u32,
@@ -268,6 +333,9 @@ pub struct TeamSummary {
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct TeamMemberInfo {
     pub login: String,
+    pub display_name: String,
+    pub email: String,
+    pub role: TeamRole,
     pub status: TeamMemberStatus,
     pub fingerprint: String,
     pub invited_at: i64,
@@ -531,6 +599,8 @@ struct InvitePayload {
     team_name: String,
     master_login: String,
     #[serde(default)]
+    master_display: String,
+    #[serde(default)]
     invited_login: String,
     server: String,
     folder_name: String,
@@ -545,6 +615,10 @@ struct JoinAnnouncement {
     v: u32,
     team_id: String,
     member_login: String,
+    #[serde(default)]
+    display_name: String,
+    #[serde(default)]
+    email: String,
     ed25519_pk: String,
     x25519_pk: String,
     proof_mac: String,
@@ -776,12 +850,23 @@ struct IncomingShare {
     file_target: String,
 }
 
-/// Cari user ID Nextcloud (`shareWith`, `shareType=0`) dari email, nama, atau username lewat OCS Sharee API.
-/// Jika input berupa email (`@`), pencarian wajib menemukan kecocokan tunggal; jika bukan email dan server
-/// menonaktifkan pencarian sharee, fallback memakai input apa adanya sebagai username.
-async fn ocs_resolve_user(a: &NextcloudAccount, query: &str) -> Result<String, CoreError> {
+#[derive(Debug, Clone)]
+struct ResolvedUser {
+    login: String,
+    display_name: String,
+    email: String,
+}
+
+/// Cari user ID Nextcloud (`shareWith`, `shareType=0`) plus nama lengkap (`label`) & email (`shareWithAdditionalInfo`)
+/// lewat OCS Sharee API.
+async fn ocs_resolve_user(a: &NextcloudAccount, query: &str) -> Result<ResolvedUser, CoreError> {
     let q = query.trim();
     let looks_email = q.contains('@');
+    let fallback = || ResolvedUser {
+        login: q.to_string(),
+        display_name: String::new(),
+        email: if looks_email { q.to_string() } else { String::new() },
+    };
     let url = format!(
         "{}/ocs/v2.php/apps/files_sharing/api/v1/sharees?format=json&search={}&itemType=folder&lookup=false&perPage=10",
         a.server,
@@ -793,7 +878,7 @@ async fn ocs_resolve_user(a: &NextcloudAccount, query: &str) -> Result<String, C
             if looks_email {
                 return Err(team_err(format!("gagal mencari akun dengan email '{q}': {e}")));
             }
-            return Ok(q.to_string());
+            return Ok(fallback());
         }
     };
     if r.status() == StatusCode::UNAUTHORIZED {
@@ -806,10 +891,10 @@ async fn ocs_resolve_user(a: &NextcloudAccount, query: &str) -> Result<String, C
                 r.status().as_u16()
             )));
         }
-        return Ok(q.to_string());
+        return Ok(fallback());
     }
     let v: serde_json::Value = serde_json::from_slice(&r.bytes().await.map_err(team_err)?).unwrap_or_default();
-    let mut candidates: Vec<(String, String, String)> = Vec::new(); // (shareWith, label, additionalInfo)
+    let mut candidates: Vec<ResolvedUser> = Vec::new();
     let mut push_arr = |arr: Option<&Vec<serde_json::Value>>| {
         let Some(items) = arr else { return };
         for it in items {
@@ -817,30 +902,36 @@ async fn ocs_resolve_user(a: &NextcloudAccount, query: &str) -> Result<String, C
                 continue;
             }
             let Some(sw) = it["value"]["shareWith"].as_str().filter(|s| !s.is_empty()) else { continue };
-            if candidates.iter().any(|(u, _, _)| u.eq_ignore_ascii_case(sw)) {
+            if candidates.iter().any(|u| u.login.eq_ignore_ascii_case(sw)) {
                 continue;
             }
-            let label = it["label"].as_str().unwrap_or(sw).to_string();
-            let info = it["value"]["shareWithAdditionalInfo"].as_str().unwrap_or("").to_string();
-            candidates.push((sw.to_string(), label, info));
+            let label = it["label"].as_str().unwrap_or("").trim().to_string();
+            let info = it["value"]["shareWithAdditionalInfo"].as_str().unwrap_or("").trim().to_string();
+            let email = if info.contains('@') { info } else if looks_email { q.to_string() } else { String::new() };
+            let display_name = if !label.is_empty() && !label.eq_ignore_ascii_case(sw) { label } else { String::new() };
+            candidates.push(ResolvedUser { login: sw.to_string(), display_name, email });
         }
     };
     push_arr(v["ocs"]["data"]["exact"]["users"].as_array());
     push_arr(v["ocs"]["data"]["users"].as_array());
 
-    // 1. Cocok persis pada username atau additionalInfo (email)
-    if let Some((sw, _, _)) = candidates
+    // 1. Cocok persis pada username atau email
+    if let Some(u) = candidates
         .iter()
-        .find(|(sw, _, info)| sw.eq_ignore_ascii_case(q) || (!info.is_empty() && info.eq_ignore_ascii_case(q)))
+        .find(|u| u.login.eq_ignore_ascii_case(q) || (!u.email.is_empty() && u.email.eq_ignore_ascii_case(q)))
     {
-        return Ok(sw.clone());
+        return Ok(u.clone());
     }
-    // 2. Hasil pencarian tunggal (mis. Nextcloud mencari berdasarkan email tapi tidak mengembalikan email di additionalInfo)
+    // 2. Hasil pencarian tunggal
     if candidates.len() == 1 {
-        return Ok(candidates[0].0.clone());
+        return Ok(candidates[0].clone());
     }
     if candidates.len() > 1 {
-        let list: Vec<String> = candidates.iter().take(5).map(|(sw, lbl, _)| format!("{sw} ({lbl})")).collect();
+        let list: Vec<String> = candidates
+            .iter()
+            .take(5)
+            .map(|u| format!("{} ({})", u.login, format_user_display(&u.login, &u.display_name, &u.email)))
+            .collect();
         return Err(team_err(format!("ditemukan lebih dari satu akun untuk '{q}': {}. Gunakan username spesifik.", list.join(", "))));
     }
     if looks_email {
@@ -848,7 +939,7 @@ async fn ocs_resolve_user(a: &NextcloudAccount, query: &str) -> Result<String, C
             "akun Nextcloud dengan email '{q}' tidak ditemukan di server ini. Pastikan email terdaftar di GoCloud atau gunakan username Nextcloud-nya."
         )));
     }
-    Ok(q.to_string())
+    Ok(fallback())
 }
 
 /// Bagikan folder baca-saja (`permissions=1`, `shareType=0` user) ke `share_with` lewat OCS Share API.
@@ -1102,6 +1193,28 @@ fn build_master_bundle(d: &VaultData, team: &TeamMembership) -> TeamBundle {
             strip_db_secrets(c);
         }
     }
+    let admin_logins: Vec<String> = team
+        .members
+        .iter()
+        .filter(|m| m.status == TeamMemberStatus::Active && m.role == TeamRole::Admin)
+        .map(|m| m.login.clone())
+        .collect();
+    let member_directory: Vec<TeamDirectoryEntry> = team
+        .members
+        .iter()
+        .filter(|m| m.status != TeamMemberStatus::Removed)
+        .map(|m| TeamDirectoryEntry {
+            login: m.login.clone(),
+            display_name: m.display_name.clone(),
+            email: m.email.clone(),
+            role: m.role,
+            status: m.status,
+            ed25519_pk: m.ed25519_pk.clone(),
+            x25519_pk: m.x25519_pk.clone(),
+            invited_at: m.invited_at,
+            joined_at: m.joined_at,
+        })
+        .collect();
     TeamBundle {
         team_id: team.id.clone(),
         team_name: team.name.clone(),
@@ -1113,10 +1226,19 @@ fn build_master_bundle(d: &VaultData, team: &TeamMembership) -> TeamBundle {
         forwards,
         databases,
         api_shared_json: team.api_shared_json.clone(),
+        master_display: team.master_display.clone(),
+        admin_logins,
+        member_directory,
+        is_admin_update: false,
     }
 }
 
 fn build_member_proposal_bundle(d: &VaultData, team: &TeamMembership) -> TeamBundle {
+    if team.role == TeamRole::Admin {
+        let mut b = build_master_bundle(d, team);
+        b.is_admin_update = true;
+        return b;
+    }
     let tid = Some(team.id.as_str());
     let hosts: Vec<Host> = d
         .hosts
@@ -1165,6 +1287,10 @@ fn build_member_proposal_bundle(d: &VaultData, team: &TeamMembership) -> TeamBun
         forwards,
         databases,
         api_shared_json: None,
+        master_display: String::new(),
+        admin_logins: Vec::new(),
+        member_directory: Vec::new(),
+        is_admin_update: false,
     }
 }
 
@@ -1304,10 +1430,51 @@ fn apply_master_bundle(d: &mut VaultData, team_id: &str, bundle: TeamBundle) -> 
         changed = true;
     }
 
-    // 6. Koleksi API Client bersama dari ketua
+    // 6. Koleksi API Client bersama, nama tampilan ketua, role Admin, & direktori anggota
     if let Some(t) = d.teams.iter_mut().find(|x| !x.deleted && x.id == team_id) {
+        let mut meta_changed = false;
         if t.api_shared_json != bundle.api_shared_json {
             t.api_shared_json = bundle.api_shared_json;
+            meta_changed = true;
+        }
+        if !bundle.master_display.is_empty() && t.master_display != bundle.master_display {
+            t.master_display = bundle.master_display;
+            meta_changed = true;
+        }
+        if t.role != TeamRole::Master {
+            let my_login = t.member_login_id.clone().unwrap_or_default();
+            let is_admin = !my_login.is_empty()
+                && bundle.admin_logins.iter().any(|l| l.eq_ignore_ascii_case(&my_login));
+            let next_role = if is_admin { TeamRole::Admin } else { TeamRole::Member };
+            if t.role != next_role {
+                t.role = next_role;
+                meta_changed = true;
+            }
+            if !bundle.member_directory.is_empty() {
+                let next_members: Vec<TeamMemberRecord> = bundle
+                    .member_directory
+                    .into_iter()
+                    .map(|e| TeamMemberRecord {
+                        login: e.login,
+                        display_name: e.display_name,
+                        email: e.email,
+                        role: e.role,
+                        status: e.status,
+                        ed25519_pk: e.ed25519_pk,
+                        x25519_pk: e.x25519_pk,
+                        share_id: None,
+                        invite_key_check: None,
+                        invited_at: e.invited_at,
+                        joined_at: e.joined_at,
+                    })
+                    .collect();
+                if t.members != next_members {
+                    t.members = next_members;
+                    meta_changed = true;
+                }
+            }
+        }
+        if meta_changed {
             t.touch(false);
             changed = true;
         }
@@ -1416,6 +1583,7 @@ fn summarize_team(t: &TeamMembership) -> TeamSummary {
         provider: t.provider.clone(),
         server: t.server.clone(),
         master_login: t.master_login.clone(),
+        master_display: if t.master_display.is_empty() { t.master_login.clone() } else { t.master_display.clone() },
         epoch: t.epoch,
         member_count,
         pending_proposals: pending,
@@ -1485,6 +1653,9 @@ impl Vault {
                         .filter(|m| m.status != TeamMemberStatus::Removed)
                         .map(|m| TeamMemberInfo {
                             login: m.login.clone(),
+                            display_name: m.display_name.clone(),
+                            email: m.email.clone(),
+                            role: m.role,
                             status: m.status,
                             fingerprint: pk_fingerprint(&m.ed25519_pk),
                             invited_at: m.invited_at,
@@ -1494,6 +1665,39 @@ impl Vault {
                 })
                 .unwrap_or_default()
         })
+    }
+
+    /// Tetapkan peran anggota (Admin ↔ Anggota). **Hanya Ketua Tim (Master)** yang berwenang.
+    pub fn team_set_member_role(&self, team_id: String, member_login: String, role: TeamRole) -> Result<(), CoreError> {
+        if role == TeamRole::Master {
+            return Err(CoreError::Invalid { msg: "Peran Ketua Tim tidak dapat ditetapkan lewat ubah peran".into() });
+        }
+        self.mutate(|d| {
+            let t = d
+                .teams
+                .iter_mut()
+                .find(|x| !x.deleted && x.id == team_id && x.role == TeamRole::Master)
+                .ok_or_else(|| CoreError::Invalid { msg: "Hanya Ketua Tim yang dapat menetapkan peran Admin".into() })?;
+            let m = t
+                .members
+                .iter_mut()
+                .find(|m| m.login.eq_ignore_ascii_case(&member_login) && m.status != TeamMemberStatus::Removed)
+                .ok_or(CoreError::NotFound)?;
+            if m.status != TeamMemberStatus::Active {
+                return Err(CoreError::Invalid { msg: "Anggota harus berstatus Aktif sebelum dijadikan Admin".into() });
+            }
+            m.role = role;
+            t.last_pushed_hash = None;
+            t.touch(false);
+            Ok(())
+        })?;
+        audit::record(
+            "team.role",
+            &member_login,
+            &format!("team={team_id} role={}", if role == TeamRole::Admin { "admin" } else { "member" }),
+            true,
+        );
+        Ok(())
     }
 
     /// Daftar semua usulan & data member pada satu team (Pending, Integrated, maupun KeepMember baca-saja).
@@ -1521,9 +1725,9 @@ impl Vault {
     ) -> Result<(), CoreError> {
         self.mutate(|d| {
             if let Some(tid) = &team_id {
-                let is_master = d.teams.iter().any(|t| !t.deleted && t.id == *tid && t.role == TeamRole::Master);
-                if !is_master {
-                    return Err(CoreError::Invalid { msg: "Hanya ketua team yang dapat memasukkan item ke data team".into() });
+                let can_manage = d.teams.iter().any(|t| !t.deleted && t.id == *tid && t.role.can_manage());
+                if !can_manage {
+                    return Err(CoreError::Invalid { msg: "Hanya Ketua Tim atau Admin yang dapat memasukkan item ke data team".into() });
                 }
             }
             if let Some(pid) = &proposed_team_id {
@@ -1564,9 +1768,9 @@ impl Vault {
     /// Terapkan perubahan aset team secara massal dalam satu kali penyimpanan vault (khusus ketua team).
     pub fn team_apply_asset_updates(&self, team_id: String, updates: Vec<TeamAssetUpdate>) -> Result<u32, CoreError> {
         let count = self.mutate(|d| {
-            let is_master = d.teams.iter().any(|t| !t.deleted && t.id == team_id && t.role == TeamRole::Master);
-            if !is_master {
-                return Err(CoreError::Invalid { msg: "Hanya ketua team yang dapat mengelola aset team".into() });
+            let can_manage = d.teams.iter().any(|t| !t.deleted && t.id == team_id && t.role.can_manage());
+            if !can_manage {
+                return Err(CoreError::Invalid { msg: "Hanya Ketua Tim atau Admin yang dapat mengelola aset team".into() });
             }
             let mut changed = 0u32;
             for u in updates {
@@ -1650,7 +1854,7 @@ impl Vault {
             let t_idx = d
                 .teams
                 .iter()
-                .position(|t| !t.deleted && t.id == team_id && t.role == TeamRole::Master)
+                .position(|t| !t.deleted && t.id == team_id && t.role.can_manage())
                 .ok_or(CoreError::NotFound)?;
             let snap = d.teams[t_idx]
                 .member_snapshots
@@ -1778,8 +1982,8 @@ impl Vault {
             let t = d
                 .teams
                 .iter_mut()
-                .find(|x| !x.deleted && x.id == team_id && x.role == TeamRole::Master)
-                .ok_or_else(|| CoreError::Invalid { msg: "Hanya ketua team yang dapat membagikan koleksi API".into() })?;
+                .find(|x| !x.deleted && x.id == team_id && x.role.can_manage())
+                .ok_or_else(|| CoreError::Invalid { msg: "Hanya Ketua Tim atau Admin yang dapat membagikan koleksi API".into() })?;
             t.api_shared_json = json.filter(|s| !s.trim().is_empty());
             t.last_pushed_hash = None;
             t.touch(false);
@@ -1800,7 +2004,7 @@ impl Vault {
                     Some(TeamApiBundle {
                         team_id: t.id.clone(),
                         team_name: t.name.clone(),
-                        is_master: t.role == TeamRole::Master,
+                        is_master: t.role.can_manage(),
                         json: json.clone(),
                     })
                 })
@@ -1830,6 +2034,10 @@ impl Vault {
         let team_id = uuid::Uuid::new_v4().to_string();
         let folder_name = format!("goshell-team-{}", &team_id[..8]);
         let team_key: [u8; 32] = crypto::random();
+        let master_display = match crate::sync::nextcloud_user_profile(account.clone()).await {
+            Ok(p) => format_user_display(&account.login_name, &p.display_name, &p.email),
+            Err(_) => account.login_name.clone(),
+        };
 
         let (identity, team, bundle) = self.mutate(|d| {
             let id = ensure_identity(d);
@@ -1840,6 +2048,7 @@ impl Vault {
                 provider: "nextcloud".into(),
                 server: account.server.clone(),
                 master_login: account.login_name.clone(),
+                master_display: master_display.clone(),
                 master_ed25519_pk: id.ed25519_pk_hex()?,
                 master_x25519_pk: id.x25519_pk_hex()?,
                 epoch: 1,
@@ -1889,12 +2098,13 @@ impl Vault {
         if input.is_empty() {
             return Err(CoreError::Invalid { msg: "Username atau email Nextcloud member tidak boleh kosong".into() });
         }
-        let member_login = ocs_resolve_user(&account, &input).await?;
+        let resolved = ocs_resolve_user(&account, &input).await?;
+        let member_login = resolved.login.clone();
         if member_login.eq_ignore_ascii_case(&account.login_name) {
             return Err(CoreError::Invalid { msg: "Tidak dapat mengundang akun sendiri".into() });
         }
         let team = self.read_data(|d| {
-            d.teams.iter().find(|t| !t.deleted && t.id == team_id && t.role == TeamRole::Master).cloned()
+            d.teams.iter().find(|t| !t.deleted && t.id == team_id && t.role.can_manage()).cloned()
         }).ok_or(CoreError::NotFound)?;
 
         let invite_code = generate_invite_code();
@@ -1906,7 +2116,8 @@ impl Vault {
         let payload = InvitePayload {
             team_id: team.id.clone(),
             team_name: team.name.clone(),
-            master_login: account.login_name.clone(),
+            master_login: team.master_login.clone(),
+            master_display: team.master_display.clone(),
             invited_login: member_login.clone(),
             server: team.server.clone(),
             folder_name: team.folder_name.clone(),
@@ -1937,6 +2148,9 @@ impl Vault {
             t.members.retain(|m| !m.login.eq_ignore_ascii_case(&member_login));
             t.members.push(TeamMemberRecord {
                 login: member_login.clone(),
+                display_name: resolved.display_name.clone(),
+                email: resolved.email.clone(),
+                role: TeamRole::Member,
                 status: TeamMemberStatus::Pending,
                 ed25519_pk: String::new(),
                 x25519_pk: String::new(),
@@ -2017,6 +2231,7 @@ impl Vault {
         };
 
         // Siapkan identitas member & folder outbox (dibagikan baca-saja ke master)
+        let my_profile = crate::sync::nextcloud_user_profile(account.clone()).await.ok();
         let identity = self.mutate(|d| Ok(ensure_identity(d)))?;
         let ed_pk = identity.ed25519_pk_hex()?;
         let x_pk = identity.x25519_pk_hex()?;
@@ -2027,6 +2242,8 @@ impl Vault {
             v: 1,
             team_id: payload.team_id.clone(),
             member_login: join_login.clone(),
+            display_name: my_profile.as_ref().map(|p| p.display_name.clone()).unwrap_or_default(),
+            email: my_profile.as_ref().map(|p| p.email.clone()).unwrap_or_default(),
             ed25519_pk: ed_pk,
             x25519_pk: x_pk,
             proof_mac,
@@ -2056,6 +2273,7 @@ impl Vault {
                 provider: "nextcloud".into(),
                 server: account.server.clone(),
                 master_login: payload.master_login.clone(),
+                master_display: payload.master_display.clone(),
                 master_ed25519_pk: payload.master_ed25519_pk.clone(),
                 master_x25519_pk: payload.master_x25519_pk.clone(),
                 epoch: payload.epoch,
@@ -2109,7 +2327,7 @@ impl Vault {
                 TeamRole::Master => {
                     self.sync_as_master(&team, &identity, &account, &shares, &mut report).await?;
                 }
-                TeamRole::Member => {
+                TeamRole::Admin | TeamRole::Member => {
                     self.sync_as_member(&team, &identity, &account, &shares, &mut report).await?;
                 }
             }
@@ -2118,7 +2336,8 @@ impl Vault {
     }
 
     /// Keluarkan member: cabut share, hapus kunci/undangan member, rotasi kunci team (epoch+1) untuk member tersisa.
-    /// Mengembalikan daftar kredensial yang pernah dapat diakses member tersebut (untuk peringatan rotasi).
+    /// - Ketua Tim (`Master`) dapat mengeluarkan anggota maupun Admin.
+    /// - `Admin` dapat mengeluarkan Anggota biasa (`Member`), tetapi **tidak dapat menghapus Ketua Tim maupun Admin lain**.
     pub async fn team_remove_member(
         self: Arc<Self>,
         team_id: String,
@@ -2129,66 +2348,78 @@ impl Vault {
         let new_key: [u8; 32] = crypto::random();
         let new_key_hex = crypto::hex(&new_key);
 
-        let (share_to_revoke, updated_team, bundle, exposed) = self.mutate(|d| {
+        let (share_to_revoke, updated_team, bundle, exposed, caller_is_master) = self.mutate(|d| {
             let t = d
                 .teams
                 .iter_mut()
-                .find(|x| !x.deleted && x.id == team_id && x.role == TeamRole::Master)
-                .ok_or(CoreError::NotFound)?;
+                .find(|x| !x.deleted && x.id == team_id && x.role.can_manage())
+                .ok_or_else(|| CoreError::Invalid { msg: "Hanya Ketua Tim atau Admin yang dapat mengeluarkan anggota".into() })?;
+            if member_login.eq_ignore_ascii_case(&t.master_login) {
+                return Err(CoreError::Invalid { msg: "Ketua Tim tidak dapat dihapus dari tim".into() });
+            }
+            let caller_master = t.role == TeamRole::Master;
             let m = t
                 .members
                 .iter_mut()
                 .find(|m| m.login.eq_ignore_ascii_case(&member_login) && m.status != TeamMemberStatus::Removed)
                 .ok_or(CoreError::NotFound)?;
+            if !caller_master && m.role != TeamRole::Member {
+                return Err(CoreError::Invalid { msg: "Admin tidak dapat menghapus Ketua Tim atau Admin lain".into() });
+            }
             let share_id = m.share_id.take();
             m.status = TeamMemberStatus::Removed;
             m.invite_key_check = None;
 
-            // Rotasi kunci team (epoch + 1); simpan kunci lama maks. 3 epoch untuk baca usulan transisi
-            t.prev_team_keys.push(TeamEpochKey { epoch: t.epoch, key_hex: t.team_key.clone() });
-            if t.prev_team_keys.len() > 3 {
-                t.prev_team_keys.remove(0);
+            if caller_master {
+                // Rotasi kunci team (epoch + 1); simpan kunci lama maks. 3 epoch untuk baca usulan transisi
+                t.prev_team_keys.push(TeamEpochKey { epoch: t.epoch, key_hex: t.team_key.clone() });
+                if t.prev_team_keys.len() > 3 {
+                    t.prev_team_keys.remove(0);
+                }
+                t.epoch += 1;
+                t.team_key = new_key_hex.clone();
             }
-            t.epoch += 1;
-            t.team_key = new_key_hex.clone();
             t.member_snapshots.retain(|s| !s.member_login.eq_ignore_ascii_case(&member_login));
+            t.last_pushed_hash = None;
             t.touch(false);
             let t_clone = t.clone();
             let bundle = build_master_bundle(d, &t_clone);
             let exposed = exposed_credentials(d, &team_id);
-            Ok((share_id, t_clone, bundle, exposed))
+            Ok((share_id, t_clone, bundle, exposed, caller_master))
         })?;
 
-        if let Some(sid) = share_to_revoke {
-            let _ = ocs_delete_share(&account, &sid).await;
-        }
-        let mhash = member_hash(&member_login);
-        let _ = nc_delete(&account, &format!("GoShell/teams/{}/invite-{mhash}.goshell", updated_team.folder_name)).await;
-        let _ = nc_delete(&account, &format!("GoShell/teams/{}/keys/{mhash}.json", updated_team.folder_name)).await;
+        if caller_is_master {
+            if let Some(sid) = share_to_revoke {
+                let _ = ocs_delete_share(&account, &sid).await;
+            }
+            let mhash = member_hash(&member_login);
+            let _ = nc_delete(&account, &format!("GoShell/teams/{}/invite-{mhash}.goshell", updated_team.folder_name)).await;
+            let _ = nc_delete(&account, &format!("GoShell/teams/{}/keys/{mhash}.json", updated_team.folder_name)).await;
 
-        // Bungkus ulang kunci baru untuk setiap member aktif yang tersisa
-        nc_mkcol_path(&account, &["GoShell", "teams", &updated_team.folder_name, "keys"]).await?;
-        for m in updated_team.members.iter().filter(|m| m.status == TeamMemberStatus::Active && !m.x25519_pk.is_empty()) {
-            let pkt = wrap_key_packet(&updated_team, &identity, &m.x25519_pk)?;
-            nc_put(&account, &format!("GoShell/teams/{}/keys/{}.json", updated_team.folder_name, member_hash(&m.login)), pkt).await?;
-        }
+            // Bungkus ulang kunci baru untuk setiap member aktif yang tersisa
+            nc_mkcol_path(&account, &["GoShell", "teams", &updated_team.folder_name, "keys"]).await?;
+            for m in updated_team.members.iter().filter(|m| m.status == TeamMemberStatus::Active && !m.x25519_pk.is_empty()) {
+                let pkt = wrap_key_packet(&updated_team, &identity, &m.x25519_pk)?;
+                nc_put(&account, &format!("GoShell/teams/{}/keys/{}.json", updated_team.folder_name, member_hash(&m.login)), pkt).await?;
+            }
 
-        // Enkripsi ulang & unggah data.goshell dengan kunci baru
-        let env = seal_envelope("team_data", &updated_team.id, updated_team.epoch, &account.login_name, &identity, &updated_team.team_key, &bundle)?;
-        nc_put(&account, &format!("GoShell/teams/{}/data.goshell", updated_team.folder_name), env).await?;
+            // Enkripsi ulang & unggah data.goshell dengan kunci baru
+            let env = seal_envelope("team_data", &updated_team.id, updated_team.epoch, &account.login_name, &identity, &updated_team.team_key, &bundle)?;
+            nc_put(&account, &format!("GoShell/teams/{}/data.goshell", updated_team.folder_name), env).await?;
+            audit::record("team.key_rotate", &updated_team.name, &format!("epoch={}", updated_team.epoch), true);
+        }
 
         audit::record("team.remove", &member_login, &format!("team={} epoch={}", updated_team.name, updated_team.epoch), true);
-        audit::record("team.key_rotate", &updated_team.name, &format!("epoch={}", updated_team.epoch), true);
         Ok(exposed)
     }
 
-    /// Member keluar dari team: hapus data team lokal dan cabut share folder outbox.
+    /// Member atau Admin keluar dari team: hapus data team lokal dan cabut share folder outbox.
     pub async fn team_leave(self: Arc<Self>, team_id: String, account: NextcloudAccount) -> Result<(), CoreError> {
         let (team_name, outbox_share, short_id) = self.mutate(|d| {
             let t = d
                 .teams
                 .iter_mut()
-                .find(|x| !x.deleted && x.id == team_id && x.role == TeamRole::Member)
+                .find(|x| !x.deleted && x.id == team_id && x.role != TeamRole::Master)
                 .ok_or(CoreError::NotFound)?;
             let name = t.name.clone();
             let sid = t.outbox_share_id.take();
@@ -2273,9 +2504,28 @@ impl Vault {
         let mut keys_by_epoch: Vec<(u32, String)> = team.prev_team_keys.iter().map(|k| (k.epoch, k.key_hex.clone())).collect();
         keys_by_epoch.push((team.epoch, team.team_key.clone()));
 
-        let mut activated: Vec<(String, String, String)> = Vec::new();
+        let mut activated: Vec<(String, String, String, String, String)> = Vec::new();
         let mut new_snaps: Vec<MemberProposalSnapshot> = Vec::new();
+        let mut admin_updates: Vec<TeamBundle> = Vec::new();
         let short_id = &team.id[..8];
+
+        // 0. Lengkapi fullname/email Ketua & anggota lama yang belum terisi (best-effort)
+        let refreshed_master_display = if team.master_display.is_empty() {
+            crate::sync::nextcloud_user_profile(account.clone())
+                .await
+                .ok()
+                .map(|p| format_user_display(&account.login_name, &p.display_name, &p.email))
+        } else {
+            None
+        };
+        let mut refreshed_members: Vec<(String, String, String)> = Vec::new();
+        for m in team.members.iter().filter(|m| m.status != TeamMemberStatus::Removed && m.display_name.is_empty() && m.email.is_empty()) {
+            if let Ok(r) = ocs_resolve_user(account, &m.login).await {
+                if !r.display_name.is_empty() || !r.email.is_empty() {
+                    refreshed_members.push((m.login.clone(), r.display_name, r.email));
+                }
+            }
+        }
 
         // 1. Cek member Pending → verifikasi `join.json` di share masuk dari member itu
         for m in team.members.iter().filter(|m| m.status == TeamMemberStatus::Pending) {
@@ -2307,34 +2557,38 @@ impl Vault {
                 nc_mkcol_path(account, &["GoShell", "teams", &team.folder_name, "keys"]).await?;
                 nc_put(account, &format!("GoShell/teams/{}/keys/{}.json", team.folder_name, member_hash(&m.login)), pkt).await?;
                 let _ = nc_delete(account, &format!("GoShell/teams/{}/invite-{}.goshell", team.folder_name, member_hash(&m.login))).await;
-                activated.push((m.login.clone(), doc.ed25519_pk, doc.x25519_pk));
+                activated.push((m.login.clone(), doc.ed25519_pk, doc.x25519_pk, doc.display_name, doc.email));
                 break;
             }
         }
 
         // 2. Tarik `member.goshell` dari setiap member aktif (termasuk yang baru aktif)
-        let mut active_members: HashMap<String, String> = team
+        let mut active_members: HashMap<String, (String, TeamRole)> = team
             .members
             .iter()
             .filter(|m| m.status == TeamMemberStatus::Active && !m.ed25519_pk.is_empty())
-            .map(|m| (m.login.to_lowercase(), m.ed25519_pk.clone()))
+            .map(|m| (m.login.to_lowercase(), (m.ed25519_pk.clone(), m.role)))
             .collect();
-        for (login, ed_pk, _) in &activated {
-            active_members.insert(login.to_lowercase(), ed_pk.clone());
+        for (login, ed_pk, _, _, _) in &activated {
+            active_members.insert(login.to_lowercase(), (ed_pk.clone(), TeamRole::Member));
         }
 
         let expected_prefix = format!("goshell-out-{short_id}-");
-        for (login_lower, ed_pk) in &active_members {
+        for (login_lower, (ed_pk, m_role)) in &active_members {
             for sh in shares.iter().filter(|s| s.uid_owner.to_lowercase() == *login_lower && s.file_target.contains(&expected_prefix)) {
                 let rel = format!("{}/member.goshell", sh.file_target.trim_start_matches('/'));
                 let Ok(Some(blob)) = nc_get(account, &rel).await else { continue };
                 match open_envelope(&blob, "member_proposals", &team.id, ed_pk, &keys_by_epoch) {
                     Ok((bundle, _)) => {
-                        new_snaps.push(MemberProposalSnapshot {
-                            member_login: sh.uid_owner.clone(),
-                            synced_at: now_ms(),
-                            bundle,
-                        });
+                        if *m_role == TeamRole::Admin && bundle.is_admin_update {
+                            admin_updates.push(bundle);
+                        } else {
+                            new_snaps.push(MemberProposalSnapshot {
+                                member_login: sh.uid_owner.clone(),
+                                synced_at: now_ms(),
+                                bundle,
+                            });
+                        }
                     }
                     Err(e) => report.warnings.push(format!("Usulan dari {} ditolak: {e}", sh.uid_owner)),
                 }
@@ -2342,15 +2596,30 @@ impl Vault {
             }
         }
 
-        // 3. Simpan perubahan member & snapshot di vault master, lalu unggah `data.goshell` HANYA bila isinya berubah
+        // 3. Simpan perubahan member, pembaruan Admin & snapshot di vault master, lalu unggah `data.goshell` HANYA bila isinya berubah
         let (bundle, prev_hash) = self.mutate(|d| {
             let t = d.teams.iter_mut().find(|x| !x.deleted && x.id == team.id).ok_or(CoreError::NotFound)?;
             let mut team_mutated = false;
-            for (login, ed_pk, x_pk) in &activated {
+            if let Some(md) = &refreshed_master_display {
+                if !md.is_empty() && t.master_display != *md {
+                    t.master_display = md.clone();
+                    team_mutated = true;
+                }
+            }
+            for (login, dn, em) in &refreshed_members {
+                if let Some(m) = t.members.iter_mut().find(|m| m.login.eq_ignore_ascii_case(login)) {
+                    if !dn.is_empty() { m.display_name = dn.clone(); }
+                    if !em.is_empty() { m.email = em.clone(); }
+                    team_mutated = true;
+                }
+            }
+            for (login, ed_pk, x_pk, dn, em) in &activated {
                 if let Some(m) = t.members.iter_mut().find(|m| m.login.eq_ignore_ascii_case(login)) {
                     m.status = TeamMemberStatus::Active;
                     m.ed25519_pk = ed_pk.clone();
                     m.x25519_pk = x_pk.clone();
+                    if !dn.is_empty() { m.display_name = dn.clone(); }
+                    if !em.is_empty() { m.email = em.clone(); }
                     m.invite_key_check = None;
                     m.joined_at = Some(now_ms());
                     report.members_activated += 1;
@@ -2380,7 +2649,13 @@ impl Vault {
                 t.touch(false);
             }
             let prev = t.last_pushed_hash.clone();
-            let t_clone = t.clone();
+            // Gabungkan pembaruan aset team yang dikirim oleh Admin terverifikasi
+            for ab in admin_updates {
+                if apply_master_bundle(d, &team.id, ab)? {
+                    report.local_changed = true;
+                }
+            }
+            let t_clone = d.teams.iter().find(|x| !x.deleted && x.id == team.id).ok_or(CoreError::NotFound)?.clone();
             Ok((build_master_bundle(d, &t_clone), prev))
         })?;
 
@@ -2519,5 +2794,15 @@ mod tests {
         // Penyerang menandatangani dengan kuncinya sendiri meski tahu team_key → ditolak
         let forged = seal_envelope("team_data", "t1", 1, "master", &attacker, &key_hex, &bundle).unwrap();
         assert!(open_envelope(&forged, "team_data", "t1", &master_pk, &[(1, key_hex)]).is_err());
+    }
+
+    #[test]
+    fn role_admin_helper_dan_format_display() {
+        assert!(TeamRole::Master.can_manage());
+        assert!(TeamRole::Admin.can_manage());
+        assert!(!TeamRole::Member.can_manage());
+        assert_eq!(format_user_display("sso-51", "Budi Santoso", "budi@go.id"), "Budi Santoso");
+        assert_eq!(format_user_display("sso-51", "", "budi@go.id"), "budi@go.id");
+        assert_eq!(format_user_display("sso-51", "  ", ""), "sso-51");
     }
 }

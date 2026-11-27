@@ -87,7 +87,7 @@ internal sealed class TeamPage : PageBase
         var team = M.Teams.First(t => t.Id == _selectedId);
         _body.Children.Add(OverviewCard(team));
 
-        if (team.Role == TeamRole.Master)
+        if (team.Role is TeamRole.Master or TeamRole.Admin)
         {
             _body.Children.Add(SharedAssetsCard(team));
             _body.Children.Add(MembersCard(team));
@@ -103,17 +103,34 @@ internal sealed class TeamPage : PageBase
         }
     }
 
+    private static string MemberTitle(TeamMemberInfo m) =>
+        !string.IsNullOrWhiteSpace(m.DisplayName) ? m.DisplayName.Trim()
+        : !string.IsNullOrWhiteSpace(m.Email) ? m.Email.Trim()
+        : m.Login;
+
+    private string ResolveMemberLabel(string teamId, string login)
+    {
+        if (M.TeamMembers(teamId).FirstOrDefault(m => m.Login.Equals(login, StringComparison.OrdinalIgnoreCase)) is { } m)
+            return MemberTitle(m);
+        return login;
+    }
+
     private UIElement OverviewCard(TeamSummary t)
     {
-        var roleBadge = t.Role == TeamRole.Master
-            ? Ui.Badge("KETUA", "#A855F7")
-            : Ui.Badge("ANGGOTA", "#06B6D4");
+        var roleBadge = t.Role switch
+        {
+            TeamRole.Master => Ui.Badge("KETUA", "#A855F7"),
+            TeamRole.Admin => Ui.Badge("ADMIN", "#3B82F6"),
+            _ => Ui.Badge("ANGGOTA", "#06B6D4"),
+        };
         var epochBadge = Ui.Pill($"Kunci Epoch {t.Epoch}");
         var titleRow = Ui.Row(8, Ui.Text(t.Name, 17, FontWeights.Bold), roleBadge, epochBadge);
+        var masterLabel = string.IsNullOrWhiteSpace(t.MasterDisplay) ? t.MasterLogin : t.MasterDisplay;
         var meta = Ui.Secondary(
-            $"Ketua: {t.MasterLogin}  ·  Server: {t.Server}  ·  Fingerprint server tetap diverifikasi mandiri per perangkat.",
+            $"Ketua: {masterLabel}  ·  Server: {t.Server}  ·  Fingerprint server tetap diverifikasi mandiri per perangkat.",
             12, true);
 
+        // Admin tidak bisa membubarkan/menghapus Tim — hanya Ketua Tim yang berhak
         Button dangerBtn = t.Role == TeamRole.Master
             ? Ui.Secondary("Bubarkan Team", G.Delete, () => _ = Dissolve(t), Theme.Brush("#E5484D"))
             : Ui.Secondary("Keluar Team", G.SignOut, () => _ = Leave(t), Theme.Brush("#E5484D"));
@@ -159,41 +176,89 @@ internal sealed class TeamPage : PageBase
     private UIElement MembersCard(TeamSummary t)
     {
         var members = M.TeamMembers(t.Id);
+        var isMaster = t.Role == TeamRole.Master;
         var inviteBtn = Ui.Primary("Undang Anggota…", G.Add, () => _ = InviteDialog(t));
         inviteBtn.IsEnabled = !_busy;
         var head = Ui.Columns("*,Auto", 12,
-            Ui.Col(2, Ui.Text($"Anggota Team ({members.Length})", 15, FontWeights.SemiBold),
-                Ui.Secondary("Undangan memakai kode sekali pakai yang disampaikan langsung (chat/telepon) di luar aplikasi.", 12, true)),
+            Ui.Col(2, Ui.Text($"Anggota Team ({members.Length + 1})", 15, FontWeights.SemiBold),
+                Ui.Secondary(
+                    isMaster
+                        ? "Undangan memakai kode sekali pakai. Ketua Tim dapat menetapkan peran Admin pada anggota aktif."
+                        : "Admin dapat mengelola aset & anggota biasa, tetapi tidak dapat menghapus Ketua Tim atau membubarkan Tim.",
+                    12, true)),
             inviteBtn);
 
         var list = Ui.Col(8);
+
+        // Baris Ketua Tim (selalu tampil di atas, tidak pernah punya tombol hapus)
+        var masterLabel = string.IsNullOrWhiteSpace(t.MasterDisplay) ? t.MasterLogin : t.MasterDisplay;
+        list.Children.Add(Ui.HoverCard(Ui.Columns("*,Auto", 12,
+            Ui.Col(2,
+                Ui.Row(8, Ui.Text(masterLabel, 13.5, FontWeights.SemiBold), Ui.Badge("KETUA", "#A855F7")),
+                Ui.Text(masterLabel.Equals(t.MasterLogin, StringComparison.OrdinalIgnoreCase) ? "Pemilik & pengelola utama tim" : $"Akun: {t.MasterLogin}", 11.5, fg: Theme.Text2)),
+            Ui.Pill("Dilindungi")), 10, 10));
+
         if (members.Length == 0)
         {
-            list.Children.Add(Ui.Secondary("Belum ada anggota. Klik \"Undang Anggota…\" untuk menambahkan akun GoCloud/Nextcloud lain.", 12.5));
+            list.Children.Add(Ui.Secondary("Belum ada anggota lain. Klik \"Undang Anggota…\" untuk menambahkan akun GoCloud/Nextcloud.", 12.5));
         }
         else
         {
             foreach (var m in members)
             {
+                var member = m;
                 var memberLogin = m.Login;
+                var title = MemberTitle(m);
                 var isActive = m.Status == TeamMemberStatus.Active;
+                var isAdmin = m.Role == TeamRole.Admin;
+                var roleBadge = isAdmin ? Ui.Badge("ADMIN", "#3B82F6") : Ui.Badge("ANGGOTA", "#06B6D4");
                 var statusBadge = isActive
                     ? Ui.Badge("AKTIF", Theme.Green)
                     : Ui.Badge("MENUNGGU GABUNG", Theme.Orange);
+
+                var emailPart = !string.IsNullOrWhiteSpace(m.Email) && !m.Email.Equals(title, StringComparison.OrdinalIgnoreCase)
+                    ? $"{m.Email}  ·  " : "";
                 var sub = isActive
-                    ? $"Sidik identitas: {m.Fingerprint}"
-                    : "Menunggu anggota memasukkan kode undangan & sinkronisasi";
+                    ? $"{emailPart}Sidik identitas: {m.Fingerprint}"
+                    : $"{emailPart}Menunggu anggota memasukkan kode undangan & sinkronisasi";
+
+                UIElement? roleBtn = null;
+                if (isMaster && isActive)
+                {
+                    var nextRole = isAdmin ? TeamRole.Member : TeamRole.Admin;
+                    roleBtn = Ui.Secondary(isAdmin ? "Cabut Admin" : "Jadikan Admin", G.Shield, () => SetMemberRole(t, member, nextRole))
+                        .With(b => b.IsEnabled = !_busy);
+                }
+
                 UIElement? reinvite = !isActive
                     ? Ui.Secondary("Kode Baru…", G.Refresh, () => _ = ReinviteMember(t, memberLogin)).With(b => b.IsEnabled = !_busy)
                     : null;
-                var rm = Ui.Secondary(isActive ? "Keluarkan" : "Batalkan", G.Delete, () => _ = RemoveMember(t, memberLogin), Theme.Brush("#E5484D"));
-                rm.IsEnabled = !_busy;
+
+                // Ketua bisa mengeluarkan semua anggota; Admin hanya boleh mengeluarkan Anggota biasa (tidak bisa hapus Ketua/Admin)
+                var canRemove = isMaster || (!isAdmin && !memberLogin.Equals(t.MasterLogin, StringComparison.OrdinalIgnoreCase));
+                UIElement? rm = canRemove
+                    ? Ui.Secondary(isActive ? "Keluarkan" : "Batalkan", G.Delete, () => _ = RemoveMember(t, memberLogin), Theme.Brush("#E5484D")).With(b => b.IsEnabled = !_busy)
+                    : null;
+
                 list.Children.Add(Ui.HoverCard(Ui.Columns("*,Auto", 12,
-                    Ui.Col(2, Ui.Row(8, Ui.Text(memberLogin, 13.5, FontWeights.SemiBold), statusBadge), Ui.Text(sub, 11.5, fg: Theme.Text2, mono: isActive)),
-                    Ui.Row(6, reinvite, rm)), 10, 10));
+                    Ui.Col(2, Ui.Row(8, Ui.Text(title, 13.5, FontWeights.SemiBold), roleBadge, statusBadge), Ui.Text(sub, 11.5, fg: Theme.Text2)),
+                    Ui.Row(6, roleBtn, reinvite, rm)), 10, 10));
             }
         }
         return Ui.Card(Ui.Col(12, head, list));
+    }
+
+    private void SetMemberRole(TeamSummary t, TeamMemberInfo member, TeamRole role)
+    {
+        try
+        {
+            M.TeamSetMemberRole(t.Id, member.Login, role);
+            var who = MemberTitle(member);
+            M.Flash(role == TeamRole.Admin
+                ? $"“{who}” ditetapkan sebagai Admin — sinkronkan agar berlaku di perangkatnya"
+                : $"Peran Admin “{who}” dicabut menjadi Anggota — sinkronkan untuk memperbarui");
+        }
+        catch (Exception e) { M.Flash(Errors.Text(e)); }
     }
 
     private UIElement ProposalsCard(TeamSummary t, TeamProposalItem[] pending)
@@ -238,7 +303,7 @@ internal sealed class TeamPage : PageBase
     private UIElement ProposalRow(TeamSummary t, TeamProposalItem p, bool isKeptView)
     {
         var kindBadge = Ui.Badge(KindText(p.Kind), "#3B82F6");
-        var whoBadge = Ui.Pill($"dari {p.MemberLogin}");
+        var whoBadge = Ui.Pill($"dari {ResolveMemberLabel(t.Id, p.MemberLogin)}");
         var secretBadge = p.HasSecrets ? Ui.Badge("BERISI RAHASIA", Theme.Orange) : null;
         var info = Ui.Col(3,
             Ui.Row(6, Ui.Text(p.Label, 13.5, FontWeights.SemiBold), kindBadge, whoBadge, secretBadge),
@@ -279,7 +344,7 @@ internal sealed class TeamPage : PageBase
                 Ui.Pill($"Snippets: {teamSnip}"),
                 Ui.Pill($"Forwards: {teamFwd}"),
                 Ui.Pill($"Database: {teamDb}")),
-            Ui.Secondary($"Anda menerima aset team di atas secara otomatis dari ketua ({t.MasterLogin}). Semua data team bersifat baca-saja; untuk item bertanda \"Tanpa rahasia\", Anda dapat mengisi kredensial Anda sendiri di editor host.", 13, true),
+            Ui.Secondary($"Anda menerima aset team di atas secara otomatis dari ketua ({(string.IsNullOrWhiteSpace(t.MasterDisplay) ? t.MasterLogin : t.MasterDisplay)}). Semua data team bersifat baca-saja; untuk item bertanda \"Tanpa rahasia\", Anda dapat mengisi kredensial Anda sendiri di editor host.", 13, true),
             Ui.Secondary($"Host pribadi yang sedang diusulkan ke team ini: {proposedHosts}. Untuk mengusulkan host pribadi baru, buka editor Host → bagian Team → pilih \"Usulkan ke team\".", 13, true),
             Ui.Secondary("Fingerprint / known_hosts server tidak dibagikan dari ketua — GoShell tetap meminta verifikasi fingerprint saat Anda pertama kali terhubung ke server.", 12, true)));
     }

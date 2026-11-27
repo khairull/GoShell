@@ -79,13 +79,13 @@ internal static class TeamUi
         var teamId = initialTeamId;
         var proposedId = initialProposedId;
         var strip = initialStripSecrets;
-        var masterTeams = m.Teams.Where(t => t.Role == TeamRole.Master).ToArray();
+        var masterTeams = m.Teams.Where(t => t.Role is TeamRole.Master or TeamRole.Admin).ToArray();
         var memberTeams = m.Teams.Where(t => t.Role == TeamRole.Member).ToArray();
         var col = Ui.Col(8, Ui.Text("Team", 12, FontWeights.SemiBold));
 
         if (masterTeams.Length > 0)
         {
-            var cb = new ComboBox { Header = "Bagikan ke team (Ketua)", HorizontalAlignment = HorizontalAlignment.Stretch };
+            var cb = new ComboBox { Header = "Bagikan ke team (Ketua / Admin)", HorizontalAlignment = HorizontalAlignment.Stretch };
             cb.Items.Add("Pribadi (tidak dibagikan)");
             foreach (var t in masterTeams) cb.Items.Add(t.Name);
             var idx = string.IsNullOrEmpty(teamId) ? 0 : Array.FindIndex(masterTeams, t => t.Id == teamId) + 1;

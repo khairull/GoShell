@@ -59,6 +59,19 @@ internal sealed class TerminalSession
     private readonly StringBuilder _pending = new();
     private bool _flushQueued;
 
+    // Auto-fill password sudo: aktif sesaat setelah pengguna menjalankan perintah `sudo` (maks. 1× per perintah agar tidak loop)
+    private readonly StringBuilder _inputLine = new();
+    private readonly StringBuilder _outTail = new();
+    private DateTime _sudoArmedUntil = DateTime.MinValue;
+    private bool _sudoFilledForThisCommand;
+    private static readonly System.Text.RegularExpressions.Regex AnsiStrip =
+        new(@"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)", System.Text.RegularExpressions.RegexOptions.Compiled);
+    private static readonly System.Text.RegularExpressions.Regex SudoCmdRegex =
+        new(@"(?:^|[;&|]\s*)sudo\b", System.Text.RegularExpressions.RegexOptions.Compiled | System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+    private static readonly System.Text.RegularExpressions.Regex SudoPromptRegex =
+        new(@"(\[sudo\]\s*password\s+for\s+[^:\r\n]+:|password\s+for\s+[^:\r\n]+:\s*$|^Password:\s*$)",
+            System.Text.RegularExpressions.RegexOptions.Compiled | System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Multiline);
+
     public TerminalSession(Host host, SshKey? key, Host? jump, string? run, AppModel model, LocalShell? local = null)
     {
         Host = host; _key = key; _jump = jump; _run = run; _model = model; Local = local;
@@ -114,6 +127,7 @@ internal sealed class TerminalSession
                 break;
             case "in":
                 var input = m.GetProperty("d").GetString() ?? "";
+                TrackSudoCommandInput(input);
                 _pty?.Write(input);
                 // Broadcast (multi-exec): ketikan di terminal aktif ikut dikirim ke target — kecuali balasan otomatis
                 // terminal (laporan kursor dsb.) yang hanya relevan untuk server panel ini
@@ -285,8 +299,72 @@ internal sealed class TerminalSession
 
     public void ApplyTheme(string? id) { ThemeId = id; PushTheme(); Changed?.Invoke(); }
 
-    /// <summary>Kirim teks seolah diketik (snippet) — ikut dilacak autocomplete.</summary>
-    public void Send(string text) => Post(new { t = "input", d = text });
+    /// <summary>Kirim teks seolah diketik (snippet) — ikut dilacak autocomplete & deteksi sudo.</summary>
+    public void Send(string text)
+    {
+        TrackSudoCommandInput(text);
+        Post(new { t = "input", d = text });
+    }
+
+    private void TrackSudoCommandInput(string input)
+    {
+        if (IsLocal || string.IsNullOrEmpty(Host.Password)) return;
+        foreach (var ch in input)
+        {
+            if (ch is '\r' or '\n')
+            {
+                var line = _inputLine.ToString().Trim();
+                _inputLine.Clear();
+                if (line.Length > 0 && SudoCmdRegex.IsMatch(line))
+                {
+                    _sudoArmedUntil = DateTime.UtcNow.AddSeconds(12);
+                    _sudoFilledForThisCommand = false;
+                    _outTail.Clear();
+                }
+            }
+            else if (ch is '\u0003' or '\u0015') // Ctrl+C / Ctrl+U
+            {
+                _inputLine.Clear();
+                _sudoArmedUntil = DateTime.MinValue;
+            }
+            else if (ch is '\x7f' or '\b')
+            {
+                if (_inputLine.Length > 0) _inputLine.Length--;
+            }
+            else if (!char.IsControl(ch))
+            {
+                if (_inputLine.Length < 512) _inputLine.Append(ch);
+            }
+        }
+    }
+
+    private void MaybeAutoFillSudoPassword(string chunk)
+    {
+        if (IsLocal || _sudoFilledForThisCommand || DateTime.UtcNow > _sudoArmedUntil) return;
+        if (string.IsNullOrEmpty(Host.Password) || !Settings.Bool(Settings.AutoSudoPassword, true)) return;
+
+        var clean = AnsiStrip.Replace(chunk, "");
+        if (clean.Length == 0) return;
+        _outTail.Append(clean);
+        if (_outTail.Length > 320) _outTail.Remove(0, _outTail.Length - 320);
+
+        var tail = _outTail.ToString();
+        if (!SudoPromptRegex.IsMatch(tail)) return;
+
+        _sudoFilledForThisCommand = true;
+        _sudoArmedUntil = DateTime.MinValue;
+        _outTail.Clear();
+        var pw = Host.Password;
+        // Jeda 80ms agar sudo selesai mematikan echo PTY sebelum password dikirim
+        _ = Task.Delay(80).ContinueWith(_ => _dq.TryEnqueue(() =>
+        {
+            if (State == Status.Connected && _pty != null && !string.IsNullOrEmpty(pw))
+            {
+                _pty.Write(pw + "\r");
+                _model.Flash("Password sudo diisi otomatis");
+            }
+        }));
+    }
 
 #if DEBUG
     public void DebugAccept() => Post(new { t = "acceptAc" });
@@ -400,6 +478,7 @@ internal sealed class TerminalSession
         }
         if (data.Length == 0) return;
         Write(data);
+        MaybeAutoFillSudoPassword(data);
         if (!_gotData)
         {
             _gotData = true;
