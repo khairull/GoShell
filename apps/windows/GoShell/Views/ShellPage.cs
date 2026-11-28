@@ -61,6 +61,7 @@ internal sealed class ShellPage : Grid
     private readonly Action<string> _onChange;
     private Section? _shownSection;
     private bool _shownHome = true;
+    private bool _compactTabTools;
 
     public ShellPage()
     {
@@ -89,6 +90,11 @@ internal sealed class ShellPage : Grid
 
         _onChange = OnChange;
         M.Changed += _onChange;
+        _tabStrip.SizeChanged += (_, e) =>
+        {
+            var compact = e.NewSize.Width < 780;
+            if (compact != _compactTabTools) { _compactTabTools = compact; RenderTabs(); }
+        };
         Retheme();
         SyncTerminals();
     }
@@ -157,12 +163,31 @@ internal sealed class ShellPage : Grid
         return b;
     }
 
+    /// <summary>ScrollViewer vertikal dengan clipping ketat agar item menu tidak pernah bertumpuk dengan footer/quickbar saat jendela kecil.</summary>
+    private static ScrollViewer ClippedScroll(UIElement content, Thickness pad)
+    {
+        var sv = new ScrollViewer
+        {
+            Content = content,
+            Padding = pad,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            VerticalScrollMode = ScrollMode.Enabled,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            HorizontalScrollMode = ScrollMode.Disabled,
+        };
+        sv.SizeChanged += (_, e) => sv.Clip = new RectangleGeometry
+        {
+            Rect = new Windows.Foundation.Rect(0, 0, Math.Max(0, e.NewSize.Width), Math.Max(0, e.NewSize.Height))
+        };
+        return sv;
+    }
+
     private void RenderCollapsedSidebar()
     {
-        var logo = new Image { Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri("ms-appx:///Assets/logo.png")), Width = 32, Height = 32, HorizontalAlignment = HorizontalAlignment.Center };
-        var header = Ui.Col(10, logo, CollapseButton().With(b => b.HorizontalAlignment = HorizontalAlignment.Center));
-        header.Margin = new Thickness(0, 2, 0, 14);
-        var list = Ui.Col(4);
+        var logo = new Image { Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri("ms-appx:///Assets/logo.png")), Width = 30, Height = 30, HorizontalAlignment = HorizontalAlignment.Center };
+        var header = Ui.Col(6, logo, CollapseButton().With(b => b.HorizontalAlignment = HorizontalAlignment.Center));
+        header.Margin = new Thickness(0, 2, 0, 8);
+        var list = Ui.Col(2);
         foreach (var s in SectionInfo.Main)
         {
             var selected = M.ActiveSessionId == null && M.Section == s;
@@ -176,21 +201,21 @@ internal sealed class ShellPage : Grid
                     Width = 7, Height = 7, CornerRadius = new CornerRadius(4), Background = Theme.Brush(s.Tint()),
                     HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, -1, 6, 0)
                 });
-            var b = Ui.Plain(grid, () => M.Navigate(s), new Thickness(0, 7, 0, 7));
-            b.Height = 40;
+            var b = Ui.Plain(grid, () => M.Navigate(s), new Thickness(0, 5, 0, 5));
+            b.Height = 34;
             b.HorizontalAlignment = HorizontalAlignment.Stretch;
             b.Background = selected ? Theme.Ink(0.09) : new SolidColorBrush(Colors.Transparent);
             b.CornerRadius = new CornerRadius(10);
             ToolTipService.SetToolTip(b, n > 0 ? $"{s.Title()} ({n})" : s.Title());
             list.Children.Add(b);
         }
-        var scroll = new ScrollViewer { Content = list, Padding = new Thickness(10, 0, 10, 0), VerticalScrollBarVisibility = ScrollBarVisibility.Hidden };
-        var avatar = Ui.Plain(Ui.Avatar(M.ProfileName, M.AccountEmail, 30).With(a => a.HorizontalAlignment = HorizontalAlignment.Center), () => M.Navigate(Section.Account), new Thickness(6));
+        var scroll = ClippedScroll(list, new Thickness(10, 0, 10, 0));
+        var avatar = Ui.Plain(Ui.Avatar(M.ProfileName, M.AccountEmail, 28).With(a => a.HorizontalAlignment = HorizontalAlignment.Center), () => M.Navigate(Section.Account), new Thickness(5));
         avatar.HorizontalAlignment = HorizontalAlignment.Center;
-        avatar.Margin = new Thickness(0, 0, 0, 12);
+        avatar.Margin = new Thickness(0, 0, 0, 8);
         ToolTipService.SetToolTip(avatar, $"{M.ProfileName ?? M.AccountEmail ?? "Tanpa akun"} · {M.SyncStatusText}");
         var quick = QuickBar(vertical: true);
-        quick.Margin = new Thickness(0, 8, 0, 8);
+        quick.Margin = new Thickness(0, 6, 0, 4);
         _sidebar.Child = Ui.Rows("Auto,*,Auto,Auto", 0, header, scroll, quick, avatar);
     }
 
@@ -201,8 +226,8 @@ internal sealed class ShellPage : Grid
     {
         Button Btn(string glyph, string tint, string tip, Action click)
         {
-            var b = Ui.IconBtn(glyph, tip, click, Theme.Brush(tint), size: 15);
-            b.Width = 40; b.Height = 36;
+            var b = Ui.IconBtn(glyph, tip, click, Theme.Brush(tint), size: vertical ? 14 : 15);
+            b.Width = vertical ? 38 : 40; b.Height = vertical ? 32 : 36;
             b.HorizontalAlignment = HorizontalAlignment.Center;
             b.BorderBrush = Theme.Brush(tint, 0.35);
             b.BorderThickness = new Thickness(1);
@@ -222,7 +247,7 @@ internal sealed class ShellPage : Grid
             Btn(G.Lock, Theme.Orange, "Kunci vault (Ctrl+Shift+L)", M.Lock),
             Btn(G.Info, Theme.Accent, "Tentang", () => _ = AboutDialog.Show()),
         };
-        var g = new Grid { RowSpacing = 6, ColumnSpacing = 6 };
+        var g = new Grid { RowSpacing = vertical ? 4 : 6, ColumnSpacing = 6 };
         for (int i = 0; i < buttons.Length; i++)
         {
             if (vertical) { g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); Grid.SetRow(buttons[i], i); }
@@ -244,12 +269,12 @@ internal sealed class ShellPage : Grid
         };
         var name = Ui.Col(1, Ui.Text("GoShell", 15, FontWeights.Bold), Ui.Row(5, Ui.Text("SSH Client", 10.5, fg: Theme.Text2), version));
         var header = Ui.Columns("Auto,*,Auto,Auto", 6, logo, name, AppearanceButton(), CollapseButton());
-        header.Margin = new Thickness(16, 2, 10, 16);
+        header.Margin = new Thickness(16, 2, 10, 12);
 
         var list = Ui.Col(3);
         list.Children.Add(QuickBar(vertical: false).With(g => g.Margin = new Thickness(2, 0, 2, 10)));
         foreach (var s in SectionInfo.Main) list.Children.Add(SidebarRow(s));
-        var scroll = new ScrollViewer { Content = list, Padding = new Thickness(10, 0, 10, 0), VerticalScrollBarVisibility = ScrollBarVisibility.Hidden };
+        var scroll = ClippedScroll(list, new Thickness(10, 0, 10, 0));
 
         var bottom = Ui.Col(0);
         if (M.Update is { } u && !M.UpdateDismissed) bottom.Children.Add(UpdateCard(u));
@@ -347,32 +372,47 @@ internal sealed class ShellPage : Grid
             Content = tabs, HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
             HorizontalScrollMode = ScrollMode.Enabled, VerticalScrollMode = ScrollMode.Disabled
         };
-        var right = Ui.Row(6);
+        tabScroll.SizeChanged += (_, e) => tabScroll.Clip = new RectangleGeometry
+        {
+            Rect = new Windows.Foundation.Rect(0, 0, Math.Max(0, e.NewSize.Width), Math.Max(0, e.NewSize.Height))
+        };
+        var compact = _compactTabTools;
+        var toolPad = compact ? new Thickness(7, 5, 7, 5) : new Thickness(10, 5, 10, 5);
+        var right = Ui.Row(compact ? 3 : 6);
         if (M.ActiveSession is { IsLocal: false })
         {
             var on = M.ShowServerInfo;
-            var info = Ui.Plain(Ui.Row(6, Ui.Icon("\uE9D9", 12, on ? Theme.AccentBrush : Theme.Text2), Ui.Text("Info server", 12, on ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal, on ? Theme.AccentBrush : Theme.Text2)),
-                () => M.ToggleServerInfo(), new Thickness(10, 5, 10, 5));
+            var infoContent = compact
+                ? (UIElement)Ui.Icon("\uE9D9", 13, on ? Theme.AccentBrush : Theme.Text2)
+                : Ui.Row(6, Ui.Icon("\uE9D9", 12, on ? Theme.AccentBrush : Theme.Text2), Ui.Text("Info server", 12, on ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal, on ? Theme.AccentBrush : Theme.Text2));
+            var info = Ui.Plain(infoContent, () => M.ToggleServerInfo(), toolPad);
             if (on) info.Background = Theme.Brush(Theme.Accent, 0.14);
-            ToolTipService.SetToolTip(info, "Spesifikasi & grafik server (Ctrl+Shift+I)");
+            ToolTipService.SetToolTip(info, "Info server — spesifikasi & grafik (Ctrl+Shift+I)");
             right.Children.Add(info);
         }
         if (M.ActiveSessionId != null)
         {
             // Broadcast / multi-exec: oranye saat aktif
-            var bc = Ui.Plain(Ui.Row(6, Ui.Icon("", 12, M.Broadcast ? Theme.Brush(Theme.Orange) : Theme.Text2),
+            var bcContent = compact
+                ? (UIElement)Ui.Icon("", 13, M.Broadcast ? Theme.Brush(Theme.Orange) : Theme.Text2)
+                : Ui.Row(6, Ui.Icon("", 12, M.Broadcast ? Theme.Brush(Theme.Orange) : Theme.Text2),
                     Ui.Text(M.Broadcast ? "Broadcast AKTIF" : "Broadcast", 12, M.Broadcast ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal,
-                        M.Broadcast ? Theme.Brush(Theme.Orange) : Theme.Text2)),
-                () => _ = M.ToggleBroadcast(), new Thickness(10, 5, 10, 5));
+                        M.Broadcast ? Theme.Brush(Theme.Orange) : Theme.Text2));
+            var bc = Ui.Plain(bcContent, () => _ = M.ToggleBroadcast(), toolPad);
             if (M.Broadcast) bc.Background = Theme.Brush(Theme.Orange, 0.16);
-            ToolTipService.SetToolTip(bc, M.Broadcast ? "Matikan broadcast" : "Kirim ketikan ke semua panel split / semua terminal yang tersambung");
+            ToolTipService.SetToolTip(bc, M.Broadcast ? "Broadcast AKTIF (klik untuk matikan)" : "Broadcast — kirim ketikan ke semua panel split / terminal tersambung");
             right.Children.Add(bc);
-            right.Children.Add(AutocompleteMenu());
+            right.Children.Add(AutocompleteMenu(compact));
             var activeHostId = M.ActiveSession?.IsLocal == false ? M.ActiveSession.Host.Id : null;
             var matchingSnippets = M.Snippets.Where(s => SnippetScopes.MatchesHost(s.Id, activeHostId)).ToList();
             if (matchingSnippets.Count > 0)
             {
-                var sn = new DropDownButton { Content = Ui.Row(6, Ui.Icon(G.Code, 12), Ui.Text("Snippet", 12)), Background = new SolidColorBrush(Colors.Transparent), BorderThickness = new Thickness(0) };
+                var sn = new DropDownButton
+                {
+                    Content = compact ? (UIElement)Ui.Icon(G.Code, 13) : Ui.Row(6, Ui.Icon(G.Code, 12), Ui.Text("Snippet", 12)),
+                    Padding = compact ? new Thickness(6, 4, 6, 4) : new Thickness(8, 4, 8, 4),
+                    Background = new SolidColorBrush(Colors.Transparent), BorderThickness = new Thickness(0)
+                };
                 var f = new MenuFlyout();
                 var specific = matchingSnippets.Where(s => !SnippetScopes.IsGlobal(s.Id)).ToList();
                 var global = matchingSnippets.Where(s => SnippetScopes.IsGlobal(s.Id)).ToList();
@@ -390,16 +430,17 @@ internal sealed class ShellPage : Grid
                     f.Items.Add(item);
                 }
                 sn.Flyout = f;
-                ToolTipService.SetToolTip(sn, "Jalankan snippet di tab ini (Global & khusus server ini)");
+                ToolTipService.SetToolTip(sn, "Snippet — jalankan perintah cepat di tab ini");
                 right.Children.Add(sn);
             }
             // Akses cepat Kamus CLI & Shortcut di kanan atas terminal
             var dictOn = M.ShowDictionary;
-            var dictBtn = Ui.Plain(
-                Ui.Row(6,
+            var dictContent = compact
+                ? (UIElement)Ui.Icon("\uE82D", 13, dictOn ? Theme.AccentBrush : Theme.Text2)
+                : Ui.Row(6,
                     Ui.Icon("\uE82D", 12, dictOn ? Theme.AccentBrush : Theme.Text2),
-                    Ui.Text("Kamus", 12, dictOn ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal, dictOn ? Theme.AccentBrush : Theme.Text2)),
-                () => M.ToggleDictionary(), new Thickness(10, 5, 10, 5));
+                    Ui.Text("Kamus", 12, dictOn ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal, dictOn ? Theme.AccentBrush : Theme.Text2));
+            var dictBtn = Ui.Plain(dictContent, () => M.ToggleDictionary(), toolPad);
             if (dictOn) dictBtn.Background = Theme.Brush(Theme.Accent, 0.14);
             ToolTipService.SetToolTip(dictBtn, "Kamus cepat CLI & Shortcut Nano / Vim / Ubuntu (Ctrl+Shift+K)");
             right.Children.Add(dictBtn);
@@ -423,8 +464,8 @@ internal sealed class ShellPage : Grid
         addMenu.Items.Add(serial);
         add.Flyout = addMenu;
         ToolTipService.SetToolTip(add, $"Terminal lokal — {LocalShell.Default.Name} (Ctrl+Shift+T)");
-        var tabsAndAdd = Ui.Columns("Auto,Auto", 6, tabScroll, add);
-        tabsAndAdd.HorizontalAlignment = HorizontalAlignment.Left;
+        var tabsAndAdd = Ui.Columns("*,Auto", 6, tabScroll, add);
+        tabsAndAdd.HorizontalAlignment = HorizontalAlignment.Stretch;
         var strip = Ui.Columns("Auto,*,Auto", 6, home, tabsAndAdd, right);
         strip.Padding = new Thickness(10, 0, 10, 0);
         _tabStrip.Child = strip;
@@ -508,12 +549,15 @@ internal sealed class ShellPage : Grid
         return chip;
     }
 
-    private UIElement AutocompleteMenu()
+    private UIElement AutocompleteMenu(bool compact = false)
     {
         var on = Settings.Bool(Settings.Autocomplete, !Settings.Bool(Settings.LinuxMode, true));
         var b = new DropDownButton
         {
-            Content = Ui.Row(6, Ui.Icon(on ? "" : "", 12, on ? Theme.AccentBrush : Theme.Text2), Ui.Text("Autocomplete", 12, fg: on ? Theme.AccentBrush : Theme.Text2)),
+            Content = compact
+                ? (UIElement)Ui.Icon(on ? "" : "", 13, on ? Theme.AccentBrush : Theme.Text2)
+                : Ui.Row(6, Ui.Icon(on ? "" : "", 12, on ? Theme.AccentBrush : Theme.Text2), Ui.Text("Autocomplete", 12, fg: on ? Theme.AccentBrush : Theme.Text2)),
+            Padding = compact ? new Thickness(6, 4, 6, 4) : new Thickness(8, 4, 8, 4),
             Background = new SolidColorBrush(Colors.Transparent), BorderThickness = new Thickness(0)
         };
         var f = new MenuFlyout();
