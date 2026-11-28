@@ -445,9 +445,22 @@ internal static class Ui
 
     public static void CopyText(string s)
     {
-        var dp = new Windows.ApplicationModel.DataTransfer.DataPackage();
-        dp.SetText(s);
-        Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(dp);
+        for (int attempt = 0; attempt < 4; attempt++)
+        {
+            try
+            {
+                var dp = new Windows.ApplicationModel.DataTransfer.DataPackage();
+                dp.SetText(s);
+                Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(dp);
+                Windows.ApplicationModel.DataTransfer.Clipboard.Flush();
+                return;
+            }
+            catch when (attempt < 3)
+            {
+                System.Threading.Thread.Sleep(25);
+            }
+            catch { return; }
+        }
     }
 
     /// <summary>

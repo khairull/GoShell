@@ -10,6 +10,7 @@
     fontFamily: '"Cascadia Mono", "Cascadia Code", Consolas, monospace',
     fontSize: 13.5, lineHeight: 1.12, cursorBlink: true, scrollback: 10000,
     allowProposedApi: true, allowTransparency: true, macOptionIsMeta: false, rightClickSelectsWord: false,
+    windowsMode: true,
   });
   const fit = new FitAddon.FitAddon();
   term.loadAddon(fit);
@@ -172,7 +173,27 @@
   }
 
   // Mode terminal: linux = perilaku PuTTY/Termius (bawaan), false = gaya Windows Terminal
-  const mode = { linux: true, lastCopy: '' };
+  const mode = { linux: true, lastCopy: '', lastCopyAt: 0 };
+
+  // Ambil teks terseleksi yang bersih (hilangkan spasi padding kanan dari ConPTY, pertahankan indentasi kiri)
+  function getCleanSelection() {
+    if (!term.hasSelection()) return '';
+    const raw = term.getSelection();
+    if (!raw) return '';
+    return raw.replace(/\r\n/g, '\n').replace(/[ \t]+$/gm, '');
+  }
+
+  function copySelection(force = false) {
+    const s = getCleanSelection();
+    if (!s) return;
+    const now = Date.now();
+    // Cegah duplikasi dari event beruntun (mouseup + onSelectionChange) dalam 250ms,
+    // tetapi tetap izinkan menyalin ulang teks yang sama di lain waktu.
+    if (!force && s === mode.lastCopy && (now - mode.lastCopyAt) < 250) return;
+    mode.lastCopy = s;
+    mode.lastCopyAt = now;
+    post({ t: 'copy', s });
+  }
 
   // ---- Keyboard ----
   term.attachCustomKeyEventHandler((e) => {
@@ -187,13 +208,13 @@
     // Salin / tempel. Mode Linux (PuTTY/Termius): Ctrl+C & Ctrl+V selalu ke shell, salin/tempel lewat
     // Ctrl+Shift+C/V atau Ctrl/Shift+Insert. Mode Windows: Ctrl+C menyalin bila ada blok, Ctrl+V menempel.
     const isC = e.key === 'c' || e.key === 'C', isV = e.key === 'v' || e.key === 'V';
-    if (e.ctrlKey && e.shiftKey && !e.altKey && isC) { if (term.hasSelection()) post({ t: 'copy', s: term.getSelection() }); e.preventDefault(); return false; }
+    if (e.ctrlKey && e.shiftKey && !e.altKey && isC) { if (term.hasSelection()) copySelection(true); e.preventDefault(); return false; }
     if (e.ctrlKey && e.shiftKey && !e.altKey && isV) { e.preventDefault(); post({ t: 'paste' }); return false; }
     if (!mode.linux) {
-      if (e.ctrlKey && !e.altKey && isC && term.hasSelection()) { post({ t: 'copy', s: term.getSelection() }); term.clearSelection(); e.preventDefault(); return false; }
+      if (e.ctrlKey && !e.altKey && isC && term.hasSelection()) { copySelection(true); term.clearSelection(); e.preventDefault(); return false; }
       if (e.ctrlKey && !e.altKey && isV) { e.preventDefault(); post({ t: 'paste' }); return false; }
     }
-    if (e.ctrlKey && e.key === 'Insert') { if (term.hasSelection()) post({ t: 'copy', s: term.getSelection() }); return false; }
+    if (e.ctrlKey && e.key === 'Insert') { if (term.hasSelection()) copySelection(true); return false; }
     if (e.shiftKey && e.key === 'Insert') { post({ t: 'paste' }); return false; }
     // Pintasan app (diteruskan ke C#)
     if (e.ctrlKey && e.key === 'Tab') { e.preventDefault(); post({ t: 'key', k: e.shiftKey ? 'prevTab' : 'nextTab' }); return false; }
@@ -252,18 +273,27 @@
 
   // Mouse mode Linux (PuTTY/Termius): blok = salin otomatis, klik kanan / klik tengah = tempel,
   // Shift + klik kanan = menu. Mode Windows: klik kanan = menu.
-  el.addEventListener('mouseup', (e) => {
-    if (!mode.linux || e.button !== 0) return;
-    setTimeout(() => {
-      if (!term.hasSelection()) return;
-      const s = term.getSelection();
-      if (s && s !== mode.lastCopy) { mode.lastCopy = s; post({ t: 'copy', s }); }
-    }, 0);
-  });
-  term.onSelectionChange(() => { if (!term.hasSelection()) mode.lastCopy = ''; });
+  let dragging = false;
+  let selCopyTimer = 0;
   el.addEventListener('mousedown', (e) => {
+    if (e.button === 0) dragging = true;
     // Klik tengah: cegah autoscroll browser, tempel seperti di X11/PuTTY
     if (e.button === 1 && mode.linux) { e.preventDefault(); post({ t: 'paste' }); }
+  });
+  // Dengarkan mouseup pada window agar drag yang berakhir di luar area #term tetap tersalin utuh,
+  // dan tunggu 30ms agar SelectionService xterm.js menyelesaikan seleksi akhir (termasuk double/triple-click).
+  window.addEventListener('mouseup', (e) => {
+    if (e.button !== 0 || !dragging) return;
+    dragging = false;
+    if (!mode.linux) return;
+    clearTimeout(selCopyTimer);
+    selCopyTimer = setTimeout(() => copySelection(false), 30);
+  });
+  term.onSelectionChange(() => {
+    if (!term.hasSelection()) { mode.lastCopy = ''; return; }
+    if (!mode.linux || dragging) return;
+    clearTimeout(selCopyTimer);
+    selCopyTimer = setTimeout(() => copySelection(false), 80);
   });
   el.addEventListener('auxclick', (e) => { if (e.button === 1) e.preventDefault(); });
   el.addEventListener('contextmenu', (e) => {
@@ -300,7 +330,7 @@
       case 'input': term.input(m.d, true); break;
       case 'paste': if (m.d) term.paste(m.d); term.focus(); break;
       case 'selectAll': term.selectAll(); break;
-      case 'copySel': if (term.hasSelection()) post({ t: 'copy', s: term.getSelection() }); break;
+      case 'copySel': if (term.hasSelection()) copySelection(true); break;
       case 'reset': term.reset(); reset(); break;
       case 'focus': term.focus(); refit(); break;
       case 'fit': refit(); break;

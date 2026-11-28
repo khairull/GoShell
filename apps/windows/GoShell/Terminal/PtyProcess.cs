@@ -103,16 +103,36 @@ internal sealed class PtyProcess : ITerminalBackend
         Exited?.Invoke((int)code);
     }
 
+    private readonly object _writeLock = new();
+
     public void Write(string text)
     {
-        if (_input == null || _disposed) return;
-        try
+        if (_input == null || _disposed || string.IsNullOrEmpty(text)) return;
+        var b = Encoding.UTF8.GetBytes(text);
+        // Ketikan normal (<= 256 byte) ditulis langsung tanpa jeda; paste panjang dipecah bertahap
+        // di thread latar agar buffer input ConPTY tidak memotong karakter.
+        if (b.Length <= 256)
         {
-            var b = Encoding.UTF8.GetBytes(text);
-            _input.Write(b, 0, b.Length);
-            _input.Flush();
+            lock (_writeLock)
+            {
+                if (_input == null || _disposed) return;
+                try { _input.Write(b, 0, b.Length); _input.Flush(); } catch { }
+            }
+            return;
         }
-        catch { }
+        System.Threading.Tasks.Task.Run(() =>
+        {
+            lock (_writeLock)
+            {
+                for (int off = 0; off < b.Length; off += 256)
+                {
+                    if (_input == null || _disposed) return;
+                    int len = Math.Min(256, b.Length - off);
+                    try { _input.Write(b, off, len); _input.Flush(); } catch { return; }
+                    if (off + len < b.Length) Thread.Sleep(4);
+                }
+            }
+        });
     }
 
     public void Resize(int cols, int rows)
