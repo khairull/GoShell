@@ -70,41 +70,9 @@ internal sealed class TerminalSession
     private int _reconnectAttempt;
     private CancellationTokenSource? _reconnectCts;
 
-    // Auto-isi password sudo — AMAN (lihat komentar MaybeAutoFillSudoPassword):
-    // - siaga hanya karena perintah yang DIEKSEKUSI pengguna (ketikan/riwayat/tempel/snippet/broadcast) berisi sudo,
-    //   bukan karena teks di output server;
-    // - diisi diam-diam hanya bila perintah itu dijalankan dari prompt ASLI server ini (user@host yang dipelajari saat
-    //   connect) — ssh bersarang / prompt tak dikenal → minta konfirmasi (digabung untuk broadcast);
-    // - prompt harus prompt sudo untuk username host ini, dan menjadi baris pertama setelah perintah;
-    // - password yang diisi ditulis langsung ke panel ini (tidak pernah ikut broadcast), tercatat di audit.
-    private readonly StringBuilder _inputLine = new();
-    private readonly StringBuilder _outTail = new();     // output sejak Enter terakhir (deteksi prompt)
-    private readonly StringBuilder _screenTail = new();  // output terakhir (perkiraan baris layar)
-    private DateTime _sudoArmedUntil = DateTime.MinValue;
-    private DateTime _lastSudoFillUtc = DateTime.MinValue;
-    private bool _sudoFilledForThisCommand;
-    private bool _sudoAwaitingConfirm;
-    private string _sudoCommand = "";
-    private bool _sudoAtHome;
-    private string? _homeHost;
-    private static readonly System.Text.RegularExpressions.Regex AnsiStrip =
-        new(@"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]", System.Text.RegularExpressions.RegexOptions.Compiled);
-    private static readonly System.Text.RegularExpressions.Regex SudoCmdRegex =
-        new(@"(?:^|[;&|]\s*)sudo\b", System.Text.RegularExpressions.RegexOptions.Compiled | System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-    /// <summary>"sudo" sebagai kata perintah di baris layar (setelah prompt), mis. "admin@web01:~$ sudo su".</summary>
-    private static readonly System.Text.RegularExpressions.Regex SudoInScreenRegex =
-        new(@"(?:^|[\s;&|$#>\]])sudo\b", System.Text.RegularExpressions.RegexOptions.Compiled | System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-    private static readonly System.Text.RegularExpressions.Regex UserAtHostRegex =
-        new(@"(?<u>[A-Za-z0-9._-]+)@(?<h>[A-Za-z0-9._-]+)", System.Text.RegularExpressions.RegexOptions.Compiled);
-    private static readonly System.Text.RegularExpressions.Regex ExplicitSudoPromptRegex =
-        new(@"^\[sudo\]\s*(?:password|kata\s+sandi|passwort|mot\s+de\s+passe)(?:\s+(?:for|untuk|für|de|pour)\s+(?<u>[^:\s]+))?\s*:$",
-            System.Text.RegularExpressions.RegexOptions.Compiled | System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-    private static readonly System.Text.RegularExpressions.Regex GenericSudoPromptRegex =
-        new(@"^(?:password\s+for\s+(?<u>[^:\s]+)|kata\s+sandi\s+untuk\s+(?<u>[^:\s]+)|password)\s*:$",
-            System.Text.RegularExpressions.RegexOptions.Compiled | System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-    private static readonly System.Text.RegularExpressions.Regex SudoFailRegex =
-        new(@"(Sorry,\s*try\s*again|incorrect\s*password|Maaf,\s*coba\s*lagi|authentication\s*failure)",
-            System.Text.RegularExpressions.RegexOptions.Compiled | System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+    // Auto-isi password sudo: aturan pengamannya ada di SudoGuard (bisa diuji unit).
+    // Password yang diisi ditulis langsung ke koneksi panel ini (tidak pernah ikut broadcast) dan tercatat di audit.
+    private SudoGuard _sudo = new(null); // dibuat ulang (dengan username host) setiap connect
 
     public TerminalSession(Host host, SshKey? key, Host? jump, string? run, AppModel model, LocalShell? local = null)
     {
@@ -344,7 +312,7 @@ internal sealed class TerminalSession
     /// <summary>Kirim teks seolah diketik (snippet) — ikut dilacak autocomplete & deteksi sudo.</summary>
     public void Send(string text)
     {
-        TrackSudoCommandInput(text);
+        // Pelacakan sudo terjadi di pesan 'in' (term.input memicu onData), jadi tidak dilacak di sini
         Post(new { t = "input", d = text });
     }
 
@@ -353,153 +321,31 @@ internal sealed class TerminalSession
     private void TrackSudoCommandInput(string input, string? screenLine = null)
     {
         if (IsLocal) return;
-        foreach (var ch in input)
-        {
-            if (ch is '\r' or '\n')
-            {
-                var typed = _inputLine.ToString().Trim();
-                _inputLine.Clear();
-                var screen = (screenLine ?? LastScreenLine()).Trim();
-                LearnHomePrompt(screen);
-                _sudoFilledForThisCommand = false;
-                _sudoAwaitingConfirm = false;
-                var isSudo = (typed.Length > 0 && SudoCmdRegex.IsMatch(typed)) || SudoInScreenRegex.IsMatch(screen);
-                if (isSudo)
-                {
-                    _sudoArmedUntil = DateTime.UtcNow.AddSeconds(15);
-                    _outTail.Clear();
-                    _sudoCommand = typed.Length > 0 ? typed : CommandFromScreen(screen);
-                    _sudoAtHome = IsHomePrompt(screen);
-                }
-                else _sudoArmedUntil = DateTime.MinValue;
-            }
-            else if (ch is '\u0003' or '\u0015') // Ctrl+C / Ctrl+U
-            {
-                _inputLine.Clear();
-                _sudoArmedUntil = DateTime.MinValue;
-                _sudoFilledForThisCommand = false;
-                _sudoAwaitingConfirm = false;
-            }
-            else if (ch is '\x7f' or '\b')
-            {
-                if (_inputLine.Length > 0) _inputLine.Length--;
-            }
-            else if (!char.IsControl(ch))
-            {
-                if (_inputLine.Length < 512) _inputLine.Append(ch);
-            }
-        }
-    }
-
-    /// <summary>Baris terakhir output (perkiraan baris layar) bila baris dari xterm tidak tersedia (mis. panel target broadcast).</summary>
-    private string LastScreenLine()
-    {
-        var t = _screenTail.ToString();
-        var i = t.LastIndexOf('\n');
-        var line = i >= 0 ? t[(i + 1)..] : t;
-        var r = line.LastIndexOf('\r');
-        if (r >= 0 && r < line.Length - 1) line = line[(r + 1)..];
-        return line;
-    }
-
-    /// <summary>Pelajari prompt asli server ini (user@host) dari baris pertama yang memuat username host ini.</summary>
-    private void LearnHomePrompt(string screen)
-    {
-        if (_homeHost != null || string.IsNullOrEmpty(Host.Username)) return;
-        foreach (System.Text.RegularExpressions.Match m in UserAtHostRegex.Matches(screen))
-        {
-            if (m.Index > 60) break;
-            if (m.Groups["u"].Value.Equals(Host.Username, StringComparison.OrdinalIgnoreCase)) { _homeHost = m.Groups["h"].Value; return; }
-        }
-    }
-
-    /// <summary>Perintah dijalankan dari prompt asli server ini (bukan dari ssh bersarang ke server lain).</summary>
-    private bool IsHomePrompt(string screen)
-    {
-        if (_homeHost == null || string.IsNullOrEmpty(Host.Username)) return false;
-        var token = $"{Host.Username}@{_homeHost}";
-        var idx = screen.IndexOf(token, StringComparison.OrdinalIgnoreCase);
-        if (idx < 0 || idx > 60) return false;
-        // Setelah token harus batas prompt (bukan mis. "admin@web01x")
-        var end = idx + token.Length;
-        if (end < screen.Length && (char.IsLetterOrDigit(screen[end]) || screen[end] is '.' or '-' or '_')) return false;
-        var s = SudoInScreenRegex.Match(screen);
-        return !s.Success || idx < s.Index;
-    }
-
-    private static string CommandFromScreen(string screen)
-    {
-        var s = SudoInScreenRegex.Match(screen);
-        return s.Success ? screen[(s.Index + (char.IsWhiteSpace(screen[s.Index]) || "$#>]|;&".Contains(screen[s.Index]) ? 1 : 0))..].Trim() : "";
-    }
-
-    private static string CleanLine(string l)
-    {
-        var r = l.LastIndexOf('\r');
-        if (r >= 0 && r < l.TrimEnd().Length - 1) l = l[(r + 1)..];
-        return l.Trim(' ', '\t', '\r');
+        _sudo.OnInput(input, screenLine);
     }
 
     private void MaybeAutoFillSudoPassword(string chunk)
     {
         if (IsLocal) return;
-        var clean = AnsiStrip.Replace(chunk, "");
-        if (clean.Length == 0) return;
-        _screenTail.Append(clean);
-        if (_screenTail.Length > 2000) _screenTail.Remove(0, _screenTail.Length - 2000);
-        if (!Settings.Bool(Settings.AutoSudoPassword, true)) return;
-        if (DateTime.UtcNow > _sudoArmedUntil || _sudoFilledForThisCommand || _sudoAwaitingConfirm) return;
-        _outTail.Append(clean);
-        if (_outTail.Length > 600) _outTail.Remove(0, _outTail.Length - 600);
-        if ((DateTime.UtcNow - _lastSudoFillUtc).TotalSeconds < 3.0) return;
-
-        var tail = _outTail.ToString();
-        // Jangan isi ulang bila sudo baru saja menolak password (cegah loop & lockout PAM)
-        if (SudoFailRegex.IsMatch(tail)) { Disarm(); return; }
-
-        var lines = tail.Split('\n').Select(CleanLine).Where(l => l.Length > 0).ToList();
-        if (lines.Count == 0) return;
-        var prompt = lines[^1];
-        var m = ExplicitSudoPromptRegex.Match(prompt);
-        if (!m.Success) m = GenericSudoPromptRegex.Match(prompt);
-        if (!m.Success) return;
-        // Prompt sudo selalu muncul SEBELUM perintah berjalan: yang boleh mendahuluinya hanya gema perintah itu sendiri.
-        // Teks prompt palsu dari output program (cat/tail log) didahului baris lain → tidak diisi.
-        if (lines.Take(lines.Count - 1).Any(o => _sudoCommand.Length == 0 || !o.EndsWith(_sudoCommand, StringComparison.OrdinalIgnoreCase)))
+        var verdict = _sudo.OnOutput(chunk);
+        if (verdict == SudoVerdict.None || !Settings.Bool(Settings.AutoSudoPassword, true))
         {
-            Disarm();
+            if (verdict != SudoVerdict.None) _sudo.Disarm();
             return;
         }
-        // Prompt untuk user lain (mis. di server lain lewat ssh bersarang) → bukan password host ini
-        var user = m.Groups["u"].Success ? m.Groups["u"].Value : "";
-        if (user.Length > 0 && !user.Equals(Host.Username, StringComparison.OrdinalIgnoreCase))
+        if (string.IsNullOrEmpty(CurrentHostPassword())) { _sudo.Disarm(); return; } // tidak ada password tersimpan: ketik sendiri
+        switch (verdict)
         {
-            Disarm();
-            _model.Flash($"Prompt sudo untuk user \"{user}\" — password {Host.Title()} tidak diisi");
-            return;
+            case SudoVerdict.Fill:
+                FillSudoPassword("otomatis");
+                break;
+            case SudoVerdict.OtherUser:
+                _model.Flash($"Prompt sudo untuk user \"{_sudo.PromptUser}\" — password {Host.Title()} tidak diisi");
+                break;
+            case SudoVerdict.Confirm:
+                _model.RequestSudoConfirm(this, _sudo.Reason);
+                break;
         }
-        if (string.IsNullOrEmpty(CurrentHostPassword())) { Disarm(); return; } // tidak ada password tersimpan: ketik sendiri
-
-        // Diam-diam hanya bila prompt jelas menyebut username host ini (mis. "[sudo] password for admin:").
-        // "Password:" polos bisa milik program lain (mis. `sudo ssh ...` ke server lain) → minta konfirmasi.
-        if (_sudoAtHome && user.Length > 0) FillSudoPassword("otomatis");
-        else
-        {
-            _sudoAwaitingConfirm = true;
-            var reason = _homeHost == null
-                ? "prompt shell tidak dikenali (tidak memuat user@host)"
-                : !_sudoAtHome
-                    ? $"perintah tidak dijalankan dari prompt {Host.Username}@{_homeHost} (mungkin ssh bersarang ke server lain)"
-                    : "prompt \"Password:\" tidak menyebut nama user (bisa milik program lain)";
-            _model.RequestSudoConfirm(this, reason);
-        }
-    }
-
-    private void Disarm()
-    {
-        _sudoFilledForThisCommand = true;
-        _sudoArmedUntil = DateTime.MinValue;
-        _sudoAwaitingConfirm = false;
     }
 
     /// <summary>Isi password sudo host panel ini — ditulis langsung ke koneksi panel ini, tidak lewat broadcast.</summary>
@@ -507,30 +353,37 @@ internal sealed class TerminalSession
     {
         var pw = CurrentHostPassword();
         if (string.IsNullOrEmpty(pw)) return;
-        _sudoFilledForThisCommand = true;
-        _sudoAwaitingConfirm = false;
-        _sudoArmedUntil = DateTime.MinValue;
-        _lastSudoFillUtc = DateTime.UtcNow;
-        _outTail.Clear();
-        // Jeda singkat agar sudo selesai mematikan echo PTY sebelum password dikirim
-        _ = Task.Delay(80).ContinueWith(_ => _dq.TryEnqueue(() =>
+        _sudo.MarkFilled();
+        // Jeda singkat agar sudo selesai mematikan echo PTY; lalu pastikan prompt sudo MASIH menunggu —
+        // bila sudah tidak (mis. teks prompt hanya tercetak dari file lalu shell kembali), password tidak dikirim.
+        _ = Task.Delay(150).ContinueWith(_ => _dq.TryEnqueue(() =>
         {
             if (State != Status.Connected || _pty == null) return;
+            if (!_sudo.PromptStillWaiting())
+            {
+                _model.Flash($"Prompt sudo {Host.Title()} sudah tidak menunggu — password tidak dikirim");
+                return;
+            }
             _pty.Write(pw + "\r");
             _model.Flash($"Password sudo diisi ({Host.Title()})");
             _model.Audit("sudo.autofill", $"{Host.Username}@{Host.Hostname}", how);
         }));
     }
 
-    /// <summary>Panel ini sedang menunggu konfirmasi pengisian password sudo.</summary>
-    public bool SudoAwaitingConfirm => _sudoAwaitingConfirm && !_sudoFilledForThisCommand;
+    /// <summary>Panel ini sedang menunggu konfirmasi pengisian password sudo (belum kedaluwarsa).</summary>
+    public bool SudoAwaitingConfirm => _sudo.AwaitingConfirm;
 
-    /// <summary>Pengguna menyetujui pengisian dari dialog konfirmasi (maks. 2 menit setelah prompt).</summary>
+    /// <summary>Jawaban dialog konfirmasi. Diisi hanya bila belum kedaluwarsa dan prompt sudo masih menunggu.</summary>
     public void ConfirmSudoFill(bool fill)
     {
-        if (!SudoAwaitingConfirm) return;
-        if (fill && DateTime.UtcNow - _lastSudoFillUtc > TimeSpan.FromSeconds(3)) FillSudoPassword("konfirmasi");
-        else Disarm();
+        if (!_sudo.AwaitingConfirm)
+        {
+            if (fill) _model.Flash($"Konfirmasi sudo {Host.Title()} kedaluwarsa — password tidak dikirim");
+            _sudo.Disarm();
+            return;
+        }
+        if (fill) FillSudoPassword("konfirmasi");
+        else _sudo.Disarm();
     }
 
     /// <summary>Ketikan broadcast dari panel aktif: diperlakukan sebagai ketikan pengguna di panel ini.</summary>
@@ -609,7 +462,9 @@ internal sealed class TerminalSession
             return;
         }
         // Peringatan X11 ditampilkan setelah data pertama (lihat Flush)
-        _x11Missing = Host.X11Forwarding && !X11.ServerRunning();
+        _x11Missing = SshCommand.ForwardingAllowed(Host) && Host.X11Forwarding && !X11.ServerRunning();
+        // Setiap koneksi baru: pelajari ulang prompt asli, lupakan riwayat ssh bersarang
+        _sudo = new SudoGuard(Host.Username);
         State = Status.Connecting;
         ExitCode = null;
         Changed?.Invoke();

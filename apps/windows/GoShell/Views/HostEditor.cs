@@ -122,15 +122,15 @@ internal sealed class HostEditor : Grid
                 ProposedTeamId = _teamSel.PrimaryProposedTeamId,
                 StripSecrets = _teamSel.StripSecrets,
             };
-        if (M.Save(MergeWithLatest(h)) is not { } saved) return;
+        if (M.Save(MergeWithLatest(NoTeamForwarding(h))) is not { } saved) return;
         int extraCount = 0;
         if (!IsMemberReadOnly && _teamSel != null)
         {
             foreach (var extraTid in _teamSel.ExtraTeamIds)
-                if (M.Save(baseHost with { Id = "", TeamId = extraTid, ProposedTeamId = null, StripSecrets = _teamSel.StripSecrets }) != null)
+                if (M.Save(NoTeamForwarding(baseHost with { Id = "", TeamId = extraTid, ProposedTeamId = null, StripSecrets = _teamSel.StripSecrets })) != null)
                     extraCount++;
             foreach (var extraPid in _teamSel.ExtraProposedTeamIds)
-                if (M.Save(baseHost with { Id = "", TeamId = null, ProposedTeamId = extraPid, StripSecrets = false }) != null)
+                if (M.Save(NoTeamForwarding(baseHost with { Id = "", TeamId = null, ProposedTeamId = extraPid, StripSecrets = false })) != null)
                     extraCount++;
         }
         M.Edit(null);
@@ -330,6 +330,10 @@ internal sealed class HostEditor : Grid
         return b;
     }
 
+    /// <summary>Host team / usulan ke team disimpan tanpa agent forwarding & X11.</summary>
+    private static Host NoTeamForwarding(Host h) =>
+        SshCommand.ForwardingAllowed(h) ? h : h with { AgentForwarding = false, X11Forwarding = false };
+
     private void RenderAdvanced()
     {
         var chevron = Ui.Icon(_showAdvanced ? G.ChevronDown : G.ChevronRight, 11, Theme.Text2);
@@ -339,6 +343,8 @@ internal sealed class HostEditor : Grid
         var fwd = new ToggleSwitch { IsOn = _h.AgentForwarding, OnContent = "", OffContent = "", MinWidth = 0 };
         fwd.Toggled += (_, _) => _h = _h with { AgentForwarding = fwd.IsOn };
         var fwdRow = Ui.Columns("Auto,*,Auto", 10, Ui.Icon(G.Forward, 13, Theme.Text3), Ui.Text("Agent Forwarding", 13), fwd);
+        // Host team: kedua opsi dikunci mati (diberlakukan juga saat simpan & saat connect)
+        var teamHost = !SshCommand.ForwardingAllowed(_original);
         var x11 = new ToggleSwitch { IsOn = _h.X11Forwarding, OnContent = "", OffContent = "", MinWidth = 0 };
         x11.Toggled += async (_, _) =>
         {
@@ -358,6 +364,14 @@ internal sealed class HostEditor : Grid
                 Ui.Secondary($"Aplikasi grafis Linux tampil di Windows. Butuh X server (VcXsrv/X410/Xming) di {X11.Display}.", 11, true),
                 Ui.Text("⚠ Mode trusted: server ini bisa membaca ketikan & layar X lokalmu — hanya untuk server tepercaya.", 11, fg: Theme.Brush(Theme.Orange))),
             x11);
+        UIElement x11Block = x11Row;
+        if (teamHost)
+        {
+            fwd.IsOn = false; fwd.IsEnabled = false;
+            x11.IsOn = false; x11.IsEnabled = false;
+            x11Block = Ui.Col(6, x11Row,
+                Ui.Secondary("Host team: Agent Forwarding & X11 selalu nonaktif agar server team tidak bisa memakai SSH key atau layar anggota.", 11, true));
+        }
 
         var startup = Ui.Field("Startup snippet (dijalankan setelah login)", _h.StartupSnippet ?? "", mono: true);
         startup.TextChanged += (_, _) => _h = _h with { StartupSnippet = startup.Text.Length == 0 ? null : startup.Text };
@@ -391,7 +405,7 @@ internal sealed class HostEditor : Grid
             () => { _h = _h with { Env = [.. _h.Env, new EnvVar("", "")] }; RenderAdvanced(); });
         addEnv.HorizontalAlignment = HorizontalAlignment.Left;
 
-        _advancedCard.Child = EditorCard(null, head, fwdRow, x11Row, FieldRow(G.Terminal, startup), pickers, env, addEnv);
+        _advancedCard.Child = EditorCard(null, head, fwdRow, x11Block, FieldRow(G.Terminal, startup), pickers, env, addEnv);
     }
 
     /// <summary>Proxy SOCKS5 / HTTP untuk mencapai server (mis. jaringan kantor).</summary>

@@ -35,6 +35,9 @@ jobs:
         working-directory: core
         run: cargo test --lib
 
+      - name: Tes pengaman auto-sudo (C#)
+        run: dotnet run --project apps/windows/GoShell.Tests
+
       - name: Build goshell-core (DLL ARM64 + x64 + binding C#)
         shell: pwsh
         run: ./scripts/build-core-windows.ps1

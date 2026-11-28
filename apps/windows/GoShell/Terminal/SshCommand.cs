@@ -39,6 +39,9 @@ internal sealed class SshCommand
     public static bool SshAvailable => File.Exists(Path.Combine(Environment.SystemDirectory, "OpenSSH", "ssh.exe"));
 
     /// <param name="noTty">true untuk proses tanpa terminal (port forwarding): semua prompt lewat askpass/dialog.</param>
+    /// <summary>Agent forwarding & X11 hanya untuk host pribadi; host team (termasuk usulan ke team) selalu tanpa keduanya.</summary>
+    public static bool ForwardingAllowed(Host host) => string.IsNullOrEmpty(host.TeamId) && string.IsNullOrEmpty(host.ProposedTeamId);
+
     public SshCommand(Host host, SshKey? key, Host? jump, IEnumerable<string>? extra = null, bool noTty = false)
     {
         GoshellCoreMethods.ValidateHost(host);
@@ -50,9 +53,11 @@ internal sealed class SshCommand
         // known_hosts dari vault GoShell (tersinkron), bukan ~/.ssh/known_hosts
         Args.AddRange(["-o", KnownHostsOption()]);
         if (!string.IsNullOrEmpty(host.Username)) Args.AddRange(["-l", host.Username]);
-        if (host.AgentForwarding) Args.Add("-A");
+        // Host team: agent forwarding & X11 tidak pernah diaktifkan (server dipilih pengelola team, bukan pengguna)
+        var fwdOk = ForwardingAllowed(host);
+        if (fwdOk && host.AgentForwarding) Args.Add("-A");
         // X11: trusted (-Y) karena OpenSSH Windows tidak punya xauth untuk forwarding untrusted (-X)
-        if (host.X11Forwarding) Args.AddRange(["-Y", "-o", "ForwardX11Trusted=yes"]);
+        if (fwdOk && host.X11Forwarding) Args.AddRange(["-Y", "-o", "ForwardX11Trusted=yes"]);
         // Jump host: ProxyCommand eksplisit (bukan -J) agar kebijakan host key GoShell juga berlaku untuk
         // jump host, dan jump host bisa memakai key-nya sendiri. Data sudah divalidasi (ValidateHost).
         var grant = new AskpassBroker.Grant { TargetHost = host.Hostname.Trim() };
@@ -120,7 +125,7 @@ internal sealed class SshCommand
         Env["COLORTERM"] = "truecolor";
         Env["LANG"] = host.Charset.Equals("UTF-8", StringComparison.OrdinalIgnoreCase) ? "en_US.UTF-8" : "C";
         foreach (var (k, v) in proxyEnv) Env[k] = v;
-        if (host.X11Forwarding) Env["DISPLAY"] = X11.Display;
+        if (fwdOk && host.X11Forwarding) Env["DISPLAY"] = X11.Display;
         // Askpass dipakai bila ada rahasia tersimpan atau tidak ada terminal. Tanpa keduanya, ssh bertanya
         // langsung di tab terminal (termasuk konfirmasi fingerprint host baru).
         // Rahasia TIDAK masuk environment: hanya nama pipe + token broker (lihat AskpassBroker).

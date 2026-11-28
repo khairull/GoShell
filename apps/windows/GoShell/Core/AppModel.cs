@@ -1505,26 +1505,34 @@ internal sealed class AppModel
 
     private readonly List<(TerminalSession Session, string Reason)> _sudoAsks = [];
     private bool _sudoAskScheduled;
+    private bool _sudoDialogOpen;
 
     /// <summary>
     /// Panel yang prompt sudo-nya tidak bisa dipastikan milik server panel itu (ssh bersarang / prompt tak dikenal)
-    /// meminta konfirmasi. Permintaan dari beberapa panel (broadcast) dalam ~1 detik digabung jadi satu dialog.
+    /// meminta konfirmasi. Permintaan dari beberapa panel (broadcast) dalam ~1 detik digabung jadi satu dialog;
+    /// permintaan yang datang saat dialog terbuka ditampilkan setelah dialog itu ditutup.
     /// </summary>
     public void RequestSudoConfirm(TerminalSession s, string reason)
     {
         if (_sudoAsks.Any(a => a.Session == s)) return;
         _sudoAsks.Add((s, reason));
-        if (_sudoAskScheduled) return;
+        ScheduleSudoConfirm(1000);
+    }
+
+    private void ScheduleSudoConfirm(int delayMs)
+    {
+        if (_sudoAskScheduled || _sudoDialogOpen) return;
         _sudoAskScheduled = true;
-        _ = Task.Delay(1000).ContinueWith(_ => _dq.TryEnqueue(() => _ = ShowSudoConfirm()));
+        _ = Task.Delay(delayMs).ContinueWith(_ => _dq.TryEnqueue(() => _ = ShowSudoConfirm()));
     }
 
     private async Task ShowSudoConfirm()
     {
-        var asks = _sudoAsks.Where(a => a.Session.SudoAwaitingConfirm).ToList();
-        _sudoAsks.Clear();
         _sudoAskScheduled = false;
-        if (asks.Count == 0) return;
+        // Permintaan yang kedaluwarsa / sudah dijawab dengan mengetik sendiri dibuang
+        _sudoAsks.RemoveAll(a => !a.Session.SudoAwaitingConfirm);
+        if (_sudoAsks.Count == 0 || _sudoDialogOpen) return;
+        var asks = _sudoAsks.ToList();
         var boxes = new List<(TerminalSession S, Microsoft.UI.Xaml.Controls.CheckBox Box)>();
         var col = Ui.Col(8, Ui.Secondary("Server berikut meminta password sudo, tetapi GoShell tidak bisa memastikan prompt-nya " +
                                           "berasal dari server panel itu sendiri. Isi hanya bila kamu yakin.", 12.5, true));
@@ -1538,9 +1546,32 @@ internal sealed class AppModel
             boxes.Add((s, cb));
             col.Children.Add(cb);
         }
+        col.Children.Add(Ui.Secondary($"Dialog ini tertutup sendiri setelah {(int)SudoGuard.ConfirmTimeout.TotalSeconds} detik. " +
+                                      "Password dikirim hanya bila prompt sudo masih menunggu.", 11, true));
         var d = Ui.Dialog(asks.Count == 1 ? "Isi password sudo?" : $"Isi password sudo untuk {asks.Count} server?", col.With(c => c.Width = 460), "Isi yang dicentang", "Lewati");
-        var ok = await d.ShowAsync() == Microsoft.UI.Xaml.Controls.ContentDialogResult.Primary;
-        foreach (var (s, cb) in boxes) s.ConfirmSudoFill(ok && cb.IsChecked == true);
+        Microsoft.UI.Xaml.Controls.ContentDialogResult res;
+        _sudoDialogOpen = true;
+        try
+        {
+            // Jangan biarkan dialog menggantung: setelah batas waktu, tutup (= Lewati)
+            _ = Task.Delay(SudoGuard.ConfirmTimeout).ContinueWith(_ => _dq.TryEnqueue(() => { try { d.Hide(); } catch { } }));
+            res = await d.ShowAsync();
+        }
+        catch (Exception)
+        {
+            // WinUI hanya mengizinkan satu ContentDialog terbuka (mis. sedang ada prompt password SSH): coba lagi nanti
+            _sudoDialogOpen = false;
+            ScheduleSudoConfirm(1500);
+            return;
+        }
+        _sudoDialogOpen = false;
+        var ok = res == Microsoft.UI.Xaml.Controls.ContentDialogResult.Primary;
+        foreach (var (s, cb) in boxes)
+        {
+            _sudoAsks.RemoveAll(a => a.Session == s);
+            s.ConfirmSudoFill(ok && cb.IsChecked == true);
+        }
+        if (_sudoAsks.Count > 0) ScheduleSudoConfirm(300);
     }
 
     /// <summary>Dipanggil saat pengguna mengklik/mengetik di sebuah panel: jadikan panel aktif tanpa keluar dari split.</summary>

@@ -62,12 +62,17 @@ async fn team_nextcloud_end_to_end() {
             .expect("jalankan mock"),
     );
     let server = format!("http://127.0.0.1:{port}");
-    for _ in 0..50 {
+    // Tunggu mock siap. Saat seluruh suite berjalan (CPU/disk sibuk) Python bisa butuh lebih dari 5 detik untuk
+    // start; dulu tes lanjut tanpa server dan gagal acak. Sekarang tunggu hingga 30 detik dan gagal dengan jelas.
+    let mut ready = false;
+    for _ in 0..300 {
         if goshell_core::nextcloud_login_start(server.clone()).await.is_ok() {
+            ready = true;
             break;
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
+    assert!(ready, "mock Nextcloud tidak siap dalam 30 detik (lihat {})", dir.join("mock.log").display());
 
     let acc_master = NextcloudAccount { server: server.clone(), login_name: "master".into(), app_password: "pw-master".into() };
     let acc_m1 = NextcloudAccount { server: server.clone(), login_name: "member1".into(), app_password: "pw-member1".into() };
