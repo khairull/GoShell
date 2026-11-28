@@ -242,10 +242,23 @@
   let lastF3 = 0;
   el.addEventListener('keydown', (e) => { if (e.key === 'F3') lastF3 = Date.now(); }, true);
   const AUTO_REPLY = /^(?:\x1b\[\??\d+;\d+R|\x1b\[\??\d+n|\x1b\[[?>=]?[\d;]*c|\x1b\[[IO]|\x1b\[\??[\d;]*\$y|\x1b\[\d+(?:;\d+)*t|\x1b\[\?\d+u|\x1b\[<\d+;\d+;\d+[Mm]|\x1b\][\d;]*[^\x07\x1b]*(?:\x07|\x1b\\)|\x1bP[^\x1b]*\x1b\\|\x1b_[^\x1b]*\x1b\\)+$/;
+  // Teks baris kursor saat ini (termasuk baris yang terbungkus), tanpa spasi kanan
+  function currentLine() {
+    try {
+      const b = term.buffer.active;
+      let y = b.baseY + b.cursorY;
+      let line = b.getLine(y);
+      while (line && line.isWrapped && y > 0) { y--; line = b.getLine(y); }
+      let s = '';
+      for (let i = y; i <= b.baseY + b.cursorY; i++) { const l = b.getLine(i); if (l) s += l.translateToString(true); }
+      return s.slice(-1000);
+    } catch (_) { return ''; }
+  }
   term.onData((d) => {
     const isF3Combo = (Date.now() - lastF3) < 80 && /^\x1b\[1;[2-8]R$/.test(d);
     const auto = !isF3Combo && AUTO_REPLY.test(d);
-    post({ t: 'in', d, auto });
+    // Saat Enter: kirim baris layar (prompt + perintah) — dipakai pengaman auto-isi sudo
+    post({ t: 'in', d, auto, line: (!auto && d.indexOf('\r') >= 0) ? currentLine() : undefined });
     if (!auto) consume(d);
   });
   // Seret-lepas file dari Explorer: host (C#) mendapat path aslinya lewat postMessageWithAdditionalObjects

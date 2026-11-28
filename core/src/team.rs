@@ -1299,8 +1299,15 @@ fn build_member_proposal_bundle(d: &VaultData, team: &TeamMembership) -> TeamBun
 
 /// Gabungkan `bundle` dari master ke vault member. Tidak pernah menyentuh `known_hosts`.
 /// Untuk item `strip_secrets == true`, kredensial lokal yang sudah diisi member dipertahankan.
+/// Record lokal boleh diperbarui oleh data team hanya bila memang milik team itu (atau usulan member ke team itu).
+/// Record pribadi yang kebetulan ber-ID sama tidak boleh tertimpa data team.
+fn owned_by_team(local_team: &Option<String>, local_proposed: &Option<String>, team_id: &str) -> bool {
+    local_team.as_deref() == Some(team_id) || local_proposed.as_deref() == Some(team_id)
+}
+
 fn apply_master_bundle(d: &mut VaultData, team_id: &str, bundle: TeamBundle) -> Result<bool, CoreError> {
     let mut changed = false;
+    let mut skipped = 0u32;
 
     // 1. Hosts (validasi semua host sebelum masuk ke vault!)
     let incoming_host_ids: HashSet<String> = bundle.hosts.iter().map(|h| h.id.clone()).collect();
@@ -1308,8 +1315,16 @@ fn apply_master_bundle(d: &mut VaultData, team_id: &str, bundle: TeamBundle) -> 
         if !h.deleted {
             validate::validate_host(h.clone())?;
         }
+        // Host dari team tidak boleh membuka akses ke SSH agent / layar X anggota: server tujuan dipilih
+        // pengelola team, jadi agent forwarding & X11 selalu dimatikan di sisi anggota.
+        h.agent_forwarding = false;
+        h.x11_forwarding = false;
         h.team_id = Some(team_id.to_string());
         h.proposed_team_id = None;
+        if d.hosts.iter().any(|x| x.id == h.id && !owned_by_team(&x.team_id, &x.proposed_team_id, team_id)) {
+            skipped += 1;
+            continue;
+        }
         if let Some(local) = d.hosts.iter_mut().find(|x| x.id == h.id) {
             if h.strip_secrets && !h.deleted {
                 // Pertahankan kredensial lokal milik member
@@ -1340,6 +1355,10 @@ fn apply_master_bundle(d: &mut VaultData, team_id: &str, bundle: TeamBundle) -> 
     for mut k in bundle.keys {
         k.team_id = Some(team_id.to_string());
         k.proposed_team_id = None;
+        if d.keys.iter().any(|x| x.id == k.id && !owned_by_team(&x.team_id, &x.proposed_team_id, team_id)) {
+            skipped += 1;
+            continue;
+        }
         if let Some(local) = d.keys.iter_mut().find(|x| x.id == k.id) {
             if k.strip_secrets && !k.deleted {
                 k.private_key = local.private_key.clone();
@@ -1364,6 +1383,10 @@ fn apply_master_bundle(d: &mut VaultData, team_id: &str, bundle: TeamBundle) -> 
     for mut s in bundle.snippets {
         s.team_id = Some(team_id.to_string());
         s.proposed_team_id = None;
+        if d.snippets.iter().any(|x| x.id == s.id && !owned_by_team(&x.team_id, &x.proposed_team_id, team_id)) {
+            skipped += 1;
+            continue;
+        }
         if let Some(local) = d.snippets.iter_mut().find(|x| x.id == s.id) {
             if *local != s {
                 *local = s;
@@ -1392,6 +1415,10 @@ fn apply_master_bundle(d: &mut VaultData, team_id: &str, bundle: TeamBundle) -> 
         }
         f.team_id = Some(team_id.to_string());
         f.proposed_team_id = None;
+        if d.forwards.iter().any(|x| x.id == f.id && !owned_by_team(&x.team_id, &x.proposed_team_id, team_id)) {
+            skipped += 1;
+            continue;
+        }
         if let Some(local) = d.forwards.iter_mut().find(|x| x.id == f.id) {
             if *local != f {
                 *local = f;
@@ -1415,6 +1442,10 @@ fn apply_master_bundle(d: &mut VaultData, team_id: &str, bundle: TeamBundle) -> 
         }
         c.team_id = Some(team_id.to_string());
         c.proposed_team_id = None;
+        if d.databases.iter().any(|x| x.id == c.id && !owned_by_team(&x.team_id, &x.proposed_team_id, team_id)) {
+            skipped += 1;
+            continue;
+        }
         if let Some(local) = d.databases.iter_mut().find(|x| x.id == c.id) {
             if c.strip_secrets && !c.deleted {
                 c.password = local.password.clone();
@@ -1483,6 +1514,9 @@ fn apply_master_bundle(d: &mut VaultData, team_id: &str, bundle: TeamBundle) -> 
         }
     }
 
+    if skipped > 0 {
+        crate::audit::record("team.skip_conflict", team_id, &format!("{skipped} item team dilewati: ID sama dengan data pribadi"), false);
+    }
     Ok(changed)
 }
 
@@ -2764,6 +2798,45 @@ impl Vault {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn host_json(id: &str, label: &str, team: Option<&str>) -> Host {
+        serde_json::from_value(serde_json::json!({
+            "id": id, "hostname": "10.0.0.9", "label": label, "tags": [], "color": "#22C55E",
+            "port": 22, "username": "root", "auth": "password", "password": "rahasia",
+            "agent_forwarding": true, "x11_forwarding": true, "team_id": team,
+            "updated_at": 1, "deleted": false
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn data_team_tidak_menimpa_milik_pribadi_dan_mematikan_agent_x11() {
+        let mut d = VaultData::default();
+        d.hosts.push(host_json("pribadi-1", "Server pribadi", None));
+        d.hosts.push(host_json("tim-1", "Lama", Some("t1")));
+        let bundle = TeamBundle {
+            team_id: "t1".into(), team_name: "Tim".into(), epoch: 1, updated_at: 5,
+            hosts: vec![
+                host_json("pribadi-1", "Diambil alih team", None), // ID bentrok dengan host pribadi
+                host_json("tim-1", "Diperbarui", None),
+                host_json("tim-2", "Baru", None),
+            ],
+            ..Default::default()
+        };
+        apply_master_bundle(&mut d, "t1", bundle).unwrap();
+        let get = |id: &str| d.hosts.iter().find(|h| h.id == id).unwrap().clone();
+        let p = get("pribadi-1");
+        assert_eq!(p.label, "Server pribadi", "host pribadi tidak boleh tertimpa");
+        assert!(p.team_id.is_none());
+        assert!(p.agent_forwarding, "host pribadi tetap seperti aslinya");
+        for id in ["tim-1", "tim-2"] {
+            let h = get(id);
+            assert_eq!(h.team_id.as_deref(), Some("t1"));
+            assert!(!h.agent_forwarding && !h.x11_forwarding, "{id}: agent forwarding & X11 dari team harus mati");
+        }
+        assert_eq!(get("tim-1").label, "Diperbarui");
+        assert_eq!(d.hosts.iter().filter(|h| h.id == "pribadi-1").count(), 1, "tidak boleh ada duplikat ID");
+    }
 
     #[test]
     fn sealed_box_x25519_roundtrip_dan_tamper_ditolak() {

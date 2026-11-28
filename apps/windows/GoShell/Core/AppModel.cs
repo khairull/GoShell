@@ -1501,6 +1501,48 @@ internal sealed class AppModel
         Raise("sessions");
     }
 
+    // MARK: Konfirmasi auto-isi sudo (digabung untuk broadcast)
+
+    private readonly List<(TerminalSession Session, string Reason)> _sudoAsks = [];
+    private bool _sudoAskScheduled;
+
+    /// <summary>
+    /// Panel yang prompt sudo-nya tidak bisa dipastikan milik server panel itu (ssh bersarang / prompt tak dikenal)
+    /// meminta konfirmasi. Permintaan dari beberapa panel (broadcast) dalam ~1 detik digabung jadi satu dialog.
+    /// </summary>
+    public void RequestSudoConfirm(TerminalSession s, string reason)
+    {
+        if (_sudoAsks.Any(a => a.Session == s)) return;
+        _sudoAsks.Add((s, reason));
+        if (_sudoAskScheduled) return;
+        _sudoAskScheduled = true;
+        _ = Task.Delay(1000).ContinueWith(_ => _dq.TryEnqueue(() => _ = ShowSudoConfirm()));
+    }
+
+    private async Task ShowSudoConfirm()
+    {
+        var asks = _sudoAsks.Where(a => a.Session.SudoAwaitingConfirm).ToList();
+        _sudoAsks.Clear();
+        _sudoAskScheduled = false;
+        if (asks.Count == 0) return;
+        var boxes = new List<(TerminalSession S, Microsoft.UI.Xaml.Controls.CheckBox Box)>();
+        var col = Ui.Col(8, Ui.Secondary("Server berikut meminta password sudo, tetapi GoShell tidak bisa memastikan prompt-nya " +
+                                          "berasal dari server panel itu sendiri. Isi hanya bila kamu yakin.", 12.5, true));
+        foreach (var (s, reason) in asks)
+        {
+            var cb = new Microsoft.UI.Xaml.Controls.CheckBox
+            {
+                IsChecked = false,
+                Content = Ui.Col(1, Ui.Text($"Isi password {s.Host.Title()} ({s.Host.Username}@{s.Host.Hostname})", 13), Ui.Secondary(reason, 11, true)),
+            };
+            boxes.Add((s, cb));
+            col.Children.Add(cb);
+        }
+        var d = Ui.Dialog(asks.Count == 1 ? "Isi password sudo?" : $"Isi password sudo untuk {asks.Count} server?", col.With(c => c.Width = 460), "Isi yang dicentang", "Lewati");
+        var ok = await d.ShowAsync() == Microsoft.UI.Xaml.Controls.ContentDialogResult.Primary;
+        foreach (var (s, cb) in boxes) s.ConfirmSudoFill(ok && cb.IsChecked == true);
+    }
+
     /// <summary>Dipanggil saat pengguna mengklik/mengetik di sebuah panel: jadikan panel aktif tanpa keluar dari split.</summary>
     public void PaneFocused(TerminalSession s)
     {
