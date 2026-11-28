@@ -35,8 +35,16 @@ internal static class Config
     public static readonly string UpdateRepo = Meta("UpdateRepo");
     /// <summary>Kunci publik Ed25519 (format OpenSSH) penanda tangan SHA256SUMS.txt. Diisi saat build (-p:UpdatePublicKey=...).</summary>
     public static readonly string UpdatePublicKey = Meta("UpdatePublicKey");
-    /// <summary>Updater hanya aktif bila repo resmi DAN kunci penanda tangan ditanam di build ini.</summary>
+    /// <summary>Build versi Microsoft Store (MSIX): update hanya lewat Store.</summary>
+    public const bool IsStoreBuild =
+#if STORE_BUILD
+        true;
+#else
+        false;
+#endif
+    /// <summary>Updater hanya aktif bila repo resmi DAN kunci penanda tangan ditanam di build ini (tidak pernah di versi Store).</summary>
     public static bool UpdatesConfigured =>
+        !IsStoreBuild &&
         System.Text.RegularExpressions.Regex.IsMatch(UpdateRepo, @"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$") && UpdatePublicKey.StartsWith("ssh-ed25519 ");
     /// <summary>Halaman proyek, hanya bila repo resmi diatur saat build (kosong = tautan disembunyikan).
     /// Tidak ada alamat bawaan agar app tidak mengarahkan pengguna ke repo yang bukan milik GoShell.</summary>

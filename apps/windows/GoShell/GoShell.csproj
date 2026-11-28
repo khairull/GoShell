@@ -26,6 +26,22 @@
     <NoWarn>$(NoWarn);CS8618;CS8625;CS8600;CS8602;CS8603;CS8604;CS0618</NoWarn>
   </PropertyGroup>
 
+  <!-- Versi Microsoft Store (MSIX): dotnet publish -p:StoreBuild=true (lihat scripts\build-windows-store.ps1).
+       Microsoft yang menandatangani paket saat diterbitkan; updater internal mati (update lewat Store). -->
+  <PropertyGroup Condition="'$(StoreBuild)' == 'true'">
+    <WindowsPackageType>MSIX</WindowsPackageType>
+    <DefaultLanguage>id-ID</DefaultLanguage>
+    <GenerateAppxPackageOnBuild>true</GenerateAppxPackageOnBuild>
+    <AppxPackageSigningEnabled>false</AppxPackageSigningEnabled>
+    <AppxBundle>Never</AppxBundle>
+    <GenerateTestArtifacts>false</GenerateTestArtifacts>
+    <DefineConstants>$(DefineConstants);STORE_BUILD</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(StoreBuild)' != 'true'">
+    <AppxManifest Remove="Package.appxmanifest" />
+    <None Remove="Package.appxmanifest" />
+  </ItemGroup>
+
   <ItemGroup>
     <!-- OAuth Client ID Google (opsional): dotnet publish -p:GoogleClientID=xxx.apps.googleusercontent.com -->
     <AssemblyMetadata Include="GoogleClientID" Value="$(GoogleClientID)" />
