@@ -29,8 +29,8 @@ class SessionManager(private val context: Context) {
     fun hold() { held++; refreshService() }
     fun unhold() { held = (held - 1).coerceAtLeast(0); refreshService() }
 
-    fun open(label: String, target: SshTarget, themeName: String? = null): SshTermSession {
-        val s = SshTermSession(context, UUID.randomUUID().toString(), label, target, initialTheme = themeName)
+    fun open(label: String, target: SshTarget, themeName: String? = null, onSudoAudit: ((String) -> Unit)? = null): SshTermSession {
+        val s = SshTermSession(context, UUID.randomUUID().toString(), label, target, initialTheme = themeName, onSudoAudit = onSudoAudit)
         s.onBroadcastWrite = if (_broadcast.value) ::broadcastBytes else null
         _sessions.value = _sessions.value + s
         _active.value = s.id
@@ -57,7 +57,8 @@ class SessionManager(private val context: Context) {
     }
 
     fun broadcastBytes(bytes: ByteArray) {
-        _sessions.value.forEach { it.writeDirect(bytes) }
+        // Setiap sesi melacak siaga SudoGuard-nya sendiri dari input broadcast yang diterima
+        _sessions.value.forEach { it.writeDirect(bytes, trackSudoInput = true) }
     }
 
     fun close(id: String) {

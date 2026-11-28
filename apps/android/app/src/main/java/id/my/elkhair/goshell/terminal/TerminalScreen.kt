@@ -146,7 +146,7 @@ fun TerminalScreen(
     var termView by remember { mutableStateOf<TerminalView?>(null) }
     val state by session.state.collectAsState()
     val termTheme by session.theme.collectAsState()
-    val sudoPrompt by session.sudoPrompt.collectAsState()
+    val sudoConfirmReason by session.sudoConfirmReason.collectAsState()
     val sudoNotice by session.sudoNotice.collectAsState()
     val recording by session.recording.collectAsState()
 
@@ -251,15 +251,18 @@ fun TerminalScreen(
                 TextButton(onClick = { manager.toggleBroadcast() }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) { Text("Matikan", color = Color(0xFFFB923C), fontSize = 12.sp) }
             }
         }
-        if (sudoPrompt && session.hasPassword) {
+        if (sudoConfirmReason != null && session.hasPassword) {
             Row(
                 Modifier.fillMaxWidth().background(Color(0xFF2A1748)).padding(horizontal = 12.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(Icons.Rounded.Key, null, tint = Color(0xFFC4B5FD), modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("Permintaan password sudo terdeteksi", color = Color(0xFFECE7F6), fontSize = 12.sp, modifier = Modifier.weight(1f))
-                Button(onClick = { session.sendSudoPassword() }, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp)) { Text("Kirim password", fontSize = 12.sp) }
+                Column(Modifier.weight(1f)) {
+                    Text("Konfirmasi password sudo", color = Color(0xFFECE7F6), fontSize = 12.sp)
+                    Text(sudoConfirmReason ?: "", color = Color(0xFFB7ADCF), fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+                Button(onClick = { session.confirmSudoPassword() }, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp)) { Text("Kirim", fontSize = 12.sp) }
                 IconButton(onClick = { session.dismissSudoPrompt() }, modifier = Modifier.size(28.dp)) { Icon(Icons.Rounded.Close, "Tutup", tint = Color(0xFFB7ADCF), modifier = Modifier.size(16.dp)) }
             }
         } else if (sudoNotice != null) {

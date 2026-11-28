@@ -64,7 +64,7 @@ async fn sync_gocloud_end_to_end() {
     );
     let server = format!("http://127.0.0.1:{port}");
     let mut started = None;
-    for _ in 0..50 {
+    for _ in 0..300 {
         match goshell_core::nextcloud_login_start(server.clone()).await {
             Ok(s) => {
                 started = Some(s);
@@ -73,7 +73,8 @@ async fn sync_gocloud_end_to_end() {
             Err(_) => tokio::time::sleep(Duration::from_millis(100)).await,
         }
     }
-    let start = started.expect("mock Nextcloud tidak menjawab");
+    assert!(started.is_some(), "mock Nextcloud tidak siap dalam 30 detik");
+    let start = started.unwrap();
 
     // 1. Login Flow v2
     assert!(goshell_core::nextcloud_login_poll(start.clone()).await.unwrap().is_none(), "belum login di browser");

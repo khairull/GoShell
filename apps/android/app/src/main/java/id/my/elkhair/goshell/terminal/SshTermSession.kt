@@ -30,9 +30,10 @@ import java.util.Locale
 /**
  * Satu tab terminal: [TerminalEmulator] Termux di sisi tampilan, [ShellSession] core Rust di sisi jaringan.
  *
- * Fitur v1.1:
+ * Fitur v1.1.1:
  * - Tema warna terminal ([TerminalThemes])
- * - Deteksi prompt password `sudo` + isi otomatis (dengan jeda anti-loop) atau kirim satu ketuk
+ * - Pengaman auto-isi password `sudo` ([SudoGuard]: hanya siaga dari perintah user, anti prompt palsu/nested SSH,
+ *   cek ulang 150 ms sebelum kirim, batas waktu konfirmasi 60 detik, audit `sudo.autofill` tanpa password)
  * - Rekaman sesi terminal dalam format asciicast v2 (`.cast`)
  * - Broadcast input ke semua tab terbuka (lewat callback [onBroadcastWrite])
  */
@@ -42,6 +43,7 @@ class SshTermSession(
     val label: String,
     private val target: SshTarget,
     initialTheme: String? = null,
+    private val onSudoAudit: ((mode: String) -> Unit)? = null,
     private val env: List<EnvVar> = emptyList(),
 ) : TermSession() {
 
@@ -63,11 +65,11 @@ class SshTermSession(
     private val _theme = MutableStateFlow(TerminalThemes.resolve(initialTheme))
     val theme: StateFlow<TermTheme> = _theme
 
-    /** `true` saat prompt password `sudo` terdeteksi dan password host tersedia untuk dikirim. */
-    private val _sudoPrompt = MutableStateFlow(false)
-    val sudoPrompt: StateFlow<Boolean> = _sudoPrompt
+    /** Non-null saat prompt password `sudo` butuh konfirmasi pengguna (menyimpan alasan konfirmasi). */
+    private val _sudoConfirmReason = MutableStateFlow<String?>(null)
+    val sudoConfirmReason: StateFlow<String?> = _sudoConfirmReason
 
-    /** Pesan singkat saat password sudo otomatis dikirim. */
+    /** Pesan singkat saat password sudo otomatis dikirim atau ditolak (mis. user lain). */
     private val _sudoNotice = MutableStateFlow<String?>(null)
     val sudoNotice: StateFlow<String?> = _sudoNotice
 
@@ -86,9 +88,8 @@ class SshTermSession(
     private var cols = 80
     private var rows = 24
 
-    // Deteksi prompt sudo
-    private val recentOutput = StringBuilder()
-    private var lastAutoSudoMs = 0L
+    // Pengaman auto-isi sudo (logika murni, diuji 22 skenario di SudoGuardTest)
+    private val sudoGuard = SudoGuard(target.username)
 
     // Perekam sesi (asciicast v2)
     private var recWriter: BufferedWriter? = null
@@ -142,7 +143,13 @@ class SshTermSession(
     }
 
     /** Kirim byte langsung ke sesi ini saja (dipakai juga oleh mode broadcast). */
-    fun writeDirect(bytes: ByteArray) {
+    fun writeDirect(bytes: ByteArray, trackSudoInput: Boolean = false) {
+        if (trackSudoInput && hasPassword) {
+            sudoGuard.onInput(String(bytes, Charsets.UTF_8), currentScreenLine())
+            if (!sudoGuard.awaitingConfirm && _sudoConfirmReason.value != null) {
+                _sudoConfirmReason.value = null
+            }
+        }
         val s = shell ?: return
         runCatching { s.write(bytes) }
     }
@@ -152,17 +159,38 @@ class SshTermSession(
         emulator?.paste(text)
     }
 
-    /** Kirim password host untuk menjawab prompt `sudo`. */
-    fun sendSudoPassword() {
+    /** Kirim password host setelah pengguna mengonfirmasi prompt `sudo` (dengan cek kedaluwarsa & prompt masih menunggu). */
+    fun confirmSudoPassword() {
         val pw = target.password ?: return
-        _sudoPrompt.value = false
-        lastAutoSudoMs = System.currentTimeMillis()
-        recentOutput.setLength(0)
-        writeDirect((pw + "\r").toByteArray(Charsets.UTF_8))
+        val wasWaiting = _sudoConfirmReason.value != null
+        _sudoConfirmReason.value = null
+        if (!wasWaiting) return
+        // Untuk konfirmasi dari SudoGuard (atau saat auto-sudo dimatikan), pastikan prompt masih menunggu & belum kedaluwarsa
+        if (!sudoGuard.promptStillWaiting()) {
+            showSudoNotice("Prompt sudo sudah tidak aktif — password tidak dikirim")
+            return
+        }
+        sudoGuard.markFilled()
+        writeDirect((pw + "\r").toByteArray(Charsets.UTF_8), trackSudoInput = false)
+        onSudoAudit?.invoke("konfirmasi")
+        showSudoNotice("Password sudo dikirim")
     }
 
     fun dismissSudoPrompt() {
-        _sudoPrompt.value = false
+        sudoGuard.disarm()
+        _sudoConfirmReason.value = null
+    }
+
+    private fun showSudoNotice(msg: String) {
+        _sudoNotice.value = msg
+        main.postDelayed({ if (_sudoNotice.value == msg) _sudoNotice.value = null }, 3500L)
+    }
+
+    private fun currentScreenLine(): String? {
+        val em = emulator ?: return null
+        return runCatching {
+            em.screen.getSelectedText(0, em.cursorRow, (em.mColumns - 1).coerceAtLeast(0), em.cursorRow)
+        }.getOrNull()
     }
 
     /** Mulai merekam output sesi ke file asciicast v2 (`.cast`) di cache privat aplikasi. */
@@ -211,27 +239,41 @@ class SshTermSession(
     }
 
     private fun inspectForSudo(data: ByteArray) {
-        if (target.password.isNullOrEmpty()) return
-        val clean = ANSI_REGEX.replace(String(data, Charsets.UTF_8), "")
-        if (clean.isEmpty()) return
-        recentOutput.append(clean)
-        if (recentOutput.length > 320) recentOutput.delete(0, recentOutput.length - 320)
-        val tail = recentOutput.toString().trimEnd()
-        val isSudoPrompt = SUDO_PROMPT_REGEX.containsMatchIn(tail)
-        if (isSudoPrompt) {
-            val now = System.currentTimeMillis()
-            if (Prefs.autoSudo(context) && now - lastAutoSudoMs > 4000L) {
-                lastAutoSudoMs = now
-                recentOutput.setLength(0)
-                _sudoPrompt.value = false
-                writeDirect((target.password + "\r").toByteArray(Charsets.UTF_8))
-                _sudoNotice.value = "Password sudo dikirim otomatis"
-                main.postDelayed({ _sudoNotice.value = null }, 3000L)
-            } else {
-                _sudoPrompt.value = true
+        if (!hasPassword) return
+        val verdict = sudoGuard.onOutput(String(data, Charsets.UTF_8))
+        when (verdict) {
+            SudoVerdict.NONE -> {
+                if (_sudoConfirmReason.value != null && (!sudoGuard.awaitingConfirm || !sudoGuard.promptStillWaiting())) {
+                    _sudoConfirmReason.value = null
+                }
             }
-        } else if (clean.contains('\n') && _sudoPrompt.value) {
-            _sudoPrompt.value = false
+            SudoVerdict.OTHER_USER -> {
+                _sudoConfirmReason.value = null
+                showSudoNotice("Prompt sudo untuk user lain (${sudoGuard.promptUser}) — tidak diisi")
+            }
+            SudoVerdict.CONFIRM -> {
+                _sudoConfirmReason.value = sudoGuard.reason
+                // Batalkan dialog konfirmasi otomatis setelah batas waktu 60 detik
+                main.postDelayed({
+                    if (!sudoGuard.awaitingConfirm) _sudoConfirmReason.value = null
+                }, SudoGuard.CONFIRM_TIMEOUT_MS + 500L)
+            }
+            SudoVerdict.FILL -> {
+                if (!Prefs.autoSudo(context)) {
+                    _sudoConfirmReason.value = "Isi otomatis dimatikan — ketuk untuk mengirim password sudo"
+                    return
+                }
+                // Jeda ±150 ms lalu pastikan prompt sudo masih menunggu sebelum mengirim password
+                main.postDelayed({
+                    val pw = target.password ?: return@postDelayed
+                    if (sudoGuard.promptStillWaiting()) {
+                        sudoGuard.markFilled()
+                        writeDirect((pw + "\r").toByteArray(Charsets.UTF_8), trackSudoInput = false)
+                        onSudoAudit?.invoke("otomatis")
+                        showSudoNotice("Password sudo dikirim otomatis")
+                    }
+                }, 150L)
+            }
         }
     }
 
@@ -248,7 +290,8 @@ class SshTermSession(
         override fun onClosed(exitCode: UInt?, error: String?) {
             main.post {
                 stopRecording()
-                _sudoPrompt.value = false
+                sudoGuard.disarm()
+                _sudoConfirmReason.value = null
                 _state.value = State.Closed(
                     error?.let { "Koneksi terputus: $it" } ?: "Sesi selesai" + (exitCode?.let { " (exit $it)" } ?: "")
                 )
@@ -264,7 +307,7 @@ class SshTermSession(
     override fun write(data: ByteArray, offset: Int, count: Int) {
         val bytes = data.copyOfRange(offset, offset + count)
         val b = onBroadcastWrite
-        if (b != null) b(bytes) else writeDirect(bytes)
+        if (b != null) b(bytes) else writeDirect(bytes, trackSudoInput = true)
     }
 
     override fun titleChanged(oldTitle: String?, newTitle: String?) {}
@@ -309,9 +352,6 @@ class SshTermSession(
     companion object {
         private const val TAG = "GoShellTerm"
         const val SCROLLBACK = 5000
-        private val ANSI_REGEX = Regex("\u001B\\[[0-9;?]*[ -/]*[@-~]")
-        // Cocokkan `[sudo] password for user:` atau `Password:` di akhir baris (setelah perintah sudo)
-        private val SUDO_PROMPT_REGEX = Regex("""(\[sudo\]\s*password\s+for\s+[^:\r\n]+:|sudo.*password.*:)\s*$""", RegexOption.IGNORE_CASE)
     }
 }
 

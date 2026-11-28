@@ -120,7 +120,12 @@ private fun Root(app: GoShellApp, requestNotifications: () -> Unit) {
     fun openHost(a: HostAction) {
         when (a) {
             is HostAction.Terminal -> {
-                app.sessions.open(a.host.label.ifBlank { a.host.hostname }, HostTargets.target(v, a.host), themeName = a.host.terminalTheme)
+                app.sessions.open(
+                    a.host.label.ifBlank { a.host.hostname },
+                    HostTargets.target(v, a.host),
+                    themeName = a.host.terminalTheme,
+                    onSudoAudit = { mode -> v.audit("sudo.autofill", "${a.host.username}@${a.host.hostname}", mode, true) },
+                )
                 v.audit("ssh.open.android", "${a.host.username}@${a.host.hostname}:${a.host.port}", a.host.label, true)
                 requestNotifications()
                 if (!wide) page = Page.Terminal

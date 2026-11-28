@@ -15,8 +15,8 @@ android {
         applicationId = "id.my.elkhair.goshell"
         minSdk = 28
         targetSdk = 36
-        versionCode = 110
-        versionName = "1.1.0"
+        versionCode = 111
+        versionName = "1.1.1"
         // armeabi-v7a: HP 32-bit lama (mis. Galaxy A10s) masih dipakai di lapangan
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
     }
@@ -82,4 +82,5 @@ dependencies {
     // Google Drive (appDataFolder) lewat Google Identity Services — token berumur pendek, tanpa client secret
     implementation("com.google.android.gms:play-services-auth:21.3.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.10.2")
+    testImplementation("junit:junit:4.13.2")
 }

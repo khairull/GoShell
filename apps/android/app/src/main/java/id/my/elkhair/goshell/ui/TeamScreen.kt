@@ -123,7 +123,7 @@ fun TeamScreen(app: GoShellApp, vault: Vault, onChanged: () -> Unit, onBack: () 
                                 Column(Modifier.weight(1f)) {
                                     Text(t.name, style = MaterialTheme.typography.titleMedium)
                                     Text(
-                                        "${if (t.role == TeamRole.MASTER) "Ketua" else "Anggota"} · ${t.memberCount} anggota · epoch ${t.epoch}",
+                                        "${when (t.role) { TeamRole.MASTER -> "Ketua"; TeamRole.ADMIN -> "Admin"; TeamRole.MEMBER -> "Anggota" }} · ${t.memberCount} anggota · epoch ${t.epoch}",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
@@ -154,7 +154,7 @@ fun TeamScreen(app: GoShellApp, vault: Vault, onChanged: () -> Unit, onBack: () 
                         Column(Modifier.weight(1f)) {
                             Text(t.name, style = MaterialTheme.typography.headlineSmall)
                             Text(
-                                "${if (t.role == TeamRole.MASTER) "Anda adalah Ketua Team" else "Anggota · Ketua: ${t.masterLogin}"} · ${t.server.substringAfter("://")}",
+                                "${when (t.role) { TeamRole.MASTER -> "Anda adalah Ketua Team"; TeamRole.ADMIN -> "Admin · Ketua: ${t.masterDisplay.ifBlank { t.masterLogin }}"; TeamRole.MEMBER -> "Anggota · Ketua: ${t.masterDisplay.ifBlank { t.masterLogin }}" }} · ${t.server.substringAfter("://")}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -190,8 +190,10 @@ fun TeamScreen(app: GoShellApp, vault: Vault, onChanged: () -> Unit, onBack: () 
                     item { Text("Belum ada anggota lain.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 } else {
                     items(members, key = { it.login }) { m ->
+                        val label = m.displayName.takeIf { it.isNotBlank() && !it.equals(m.login, true) }
+                            ?: m.email.ifBlank { m.displayName.ifBlank { m.login } }
                         ListItem(
-                            headlineContent = { Text(m.login) },
+                            headlineContent = { Text(label + if (m.role == TeamRole.ADMIN) " · Admin" else "") },
                             supportingContent = {
                                 Text(
                                     when (m.status) {
