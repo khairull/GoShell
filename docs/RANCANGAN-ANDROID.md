@@ -215,9 +215,9 @@ Tambahan: tombol volume sebagai Ctrl/Esc (opsional), bar snippet satu sentuh, pa
 **Sehari-hari:** buka app → buka vault → tarik & merge (bila online) → pakai → perubahan disimpan lokal →
 unggah (`If-Match`; 412 → tarik, merge, ulangi). Offline: pakai salinan lokal, unggah saat online.
 
-- Google: OAuth Client ID tipe **Android** (package name + SHA-256 sertifikat signing), scope `openid email profile drive.appdata`.
-- GoCloud bawaan: `https://gocloud.gorontaloprov.go.id`.
-- Audit: `sync.push|pull|conflict`.
+- Google: OAuth Client ID tipe **Android** (package `id.my.elkhair.goshell` + SHA-1 sertifikat penandatangan: Play App Signing kunci klasik, post-quantum beta, kunci sebelumnya, dan upload/rilis) di project Google Cloud `goshell` (`625349121618`, status *In production*), scope `openid email profile drive.appdata`.
+- Nextcloud / GoCloud: alamat server bawaan `https://` (diisi manual oleh pengguna); nama tampil akun mengambil **Full Name (`displayname`)** lewat OCS API `/ocs/v2.php/cloud/user`, fallback ke email lalu username.
+- Audit: `sync.push|pull|conflict`, `sudo.autofill`, `team.skip_conflict`.
 
 ## 9. Fase & Kriteria Selesai
 
@@ -355,7 +355,36 @@ Iterasi 4 (2026-11-22) — identitas & tampilan:
 - 🟢 Klien database (tab DB): koneksi dari vault (tambah/ubah/hapus, TLS terverifikasi bawaan + peringatan, CA kustom,
   lewat tunnel SSH), editor query, hasil berbentuk tabel, daftar tabel (ketuk = pratinjau 100 baris). Diuji dengan SQLite
   lokal (create/insert/select). 🟡 PostgreSQL/MySQL/SQL Server/Redis/MongoDB/ClickHouse belum diuji (tanpa server DB/Docker).
-- ⬜ Feature flag Cargo untuk driver DB (ukuran APK): belum — lihat ukuran APK rilis di bawah.
+- ⬜ Feature flag Cargo untuk driver DB (ukuran APK): belum — AAB Play Store membagi unduhan per ABI secara otomatis.
+
+### Riwayat Rilis Produksi (v1.0.0 – v1.1.1)
+
+#### v1.0.0 (`versionCode = 100`, 2026-11-22)
+- Rilis produksi pertama bertanda tangan kunci rilis (`CN=GoShell, O=eLKhair dev, C=ID`), paket `id.my.elkhair.goshell`, 3 ABI (`arm64-v8a`, `armeabi-v7a`, `x86_64`), AAB + APK + aset Play Store.
+
+#### v1.0.1 (`versionCode = 101`, 2026-11-24)
+- Perbaikan diagnostik otorisasi Google Drive (`GoogleDrive.kt`): menampilkan kode status `ApiException` & alasan galat yang dapat ditindaklanjuti serta logcat `GoShellGoogle`.
+- Penuntasan konfigurasi OAuth Android di Google Cloud Console (`625349121618`): seluruh SHA-1 Play App Signing (kunci klasik, post-quantum beta, kunci sebelumnya `C6:0F:11:…`, dan upload key) terdaftar dan login Google Drive versi Play Store berfungsi penuh.
+
+#### v1.0.2 (`versionCode = 102`, 2026-11-25)
+- **Kompatibilitas `VAULT_SCHEMA = 3`** dengan GoShell Desktop: field Team & API Client dipertahankan utuh saat baca/gabung/simpan.
+- **Cadangan vault otomatis** berotasi (`vault.goshell.bak1`–`bak5`, maks. 1× per 60 detik) sebelum menimpa vault.
+- **Desain ulang halaman login (`UnlockScreen.kt`):** responsif 2 kolom pada tablet lanskap (brand & ringkasan fitur kiri, kartu form kanan), hapus subjudul *"Klien SSH aman · vault terenkripsi"*, teks *"Pulihkan dari Nextcloud/GoCloud"*, default server `https://` (ketik manual).
+- **Split-screen tablet yang dapat digeser (*resizable*):** pegangan seret vertikal (`16dp`, ketuk 2× untuk toggle) dengan mode bilah ikon host ringkas (`CompactHostsRail`, `72dp`) saat digeser mendekati ujung kiri.
+- **Ikon aplikasi diperkecil (70%)** di semua densitas (`mdpi`–`xxxhdpi`) agar logo `#` proporsional di *safe zone* adaptive icon.
+
+#### v1.1.0 (`versionCode = 110`, 2026-11-27)
+- **Sinkronisasi `core` dari GoShell Desktop (v0.6.2):** modul penuh `team.rs`, `server_info.rs` (`check_server_updates`), dan profil akun Nextcloud (`nextcloud_user_profile` untuk Full Name/email).
+- **Manajemen Team (`TeamScreen.kt`):** buat team, undang anggota (salin kode undangan), gabung, sinkronisasi team, review/setujui/tolak usulan, cabut anggota, keluar/bubarkan, badge `TEAM` di daftar Host, serta tata letak 2 panel di tablet.
+- **Editor Teks SFTP + Auto-Upload (`SftpScreen.kt`):** edit file teks `≤ 1 MB` langsung di aplikasi (2 panel di tablet lanskap).
+- **API Client Ringan (`ApiClientScreen.kt`):** membaca koleksi & environment `api_store_json` dari GoShell Desktop, substitusi `{{variabel}}`, kirim HTTP, pratinjau JSON rapi (2 panel di tablet).
+- **Database 2 panel + Ekspor CSV/JSON** (`DatabaseScreen.kt`), **Status Online Host** (TCP ping + ms di `HostsScreen.kt`), **Cek Pembaruan Paket Server** (`ServerInfoScreen.kt`).
+- **Terminal:** 7 tema warna (`TerminalThemes.kt`, tersinkron via `Host.terminalTheme`), **Broadcast** multi-tab, **Rekaman Sesi** asciicast v2 (`.cast`), pintasan keyboard fisik (`Ctrl+Tab`, `Ctrl+B`, `Ctrl+Shift+V`), serta penghapusan teks `core 0.1.0` pada halaman Tentang.
+
+#### v1.1.1 (`versionCode = 111`, 2026-11-29) — Rilis Terkini
+- **P1.1 Pengaman Auto-Isi Password `sudo` (`SudoGuard.kt` + 22 unit test JVM di `SudoGuardTest.kt`):** port penuh dari `SudoGuard.cs` Windows v0.7.7 — siaga 15 detik hanya dari perintah `sudo` yang dieksekusi pengguna, validasi baris terakhir setelah `\n`, gema perintah, kecocokan username host, wajib konfirmasi untuk `Password:` polos atau sesi SSH/telnet/mosh bersarang, cek ulang ±150 ms sebelum kirim, batas konfirmasi 60 detik, anti-lockout PAM, dan audit `sudo.autofill` tanpa password.
+- **P1.2 Pengaman Data Team (`core/src/team.rs` v0.7.7):** cegah data team menimpa record pribadi ber-ID sama (`owned_by_team` + audit `team.skip_conflict`), paksa `agent_forwarding = false` & `x11_forwarding = false` untuk semua host team, dukungan peran `Admin` dan tampilan nama lengkap/email anggota (`TeamScreen.kt`), terverifikasi unit test Rust `data_team_tidak_menimpa_milik_pribadi_dan_mematikan_agent_x11`.
+- **P3 Perapian:** versi crate `core/Cargo.toml` disamakan ke `1.1.1`; timeout mock Nextcloud di `core/tests/sync_nextcloud.rs` dinaikkan ke 30 detik (`300 × 100 ms`).
 
 ## 10. Pengujian
 
@@ -390,9 +419,9 @@ Iterasi 4 (2026-11-22) — identitas & tampilan:
 
 ## 13. Keputusan Terbuka
 
-| # | Pertanyaan | Usulan |
+| # | Pertanyaan | Status / Keputusan |
 |---|---|---|
-| T1 | Distribusi: Play Store, APK internal (MDM/unduhan Pemprov), atau keduanya? | Mulai APK internal; Play Store menyusul |
+| T1 | Distribusi: Play Store, APK internal, atau keduanya? | ✅ Keduanya: AAB bertanda tangan untuk Google Play Store + APK rilis untuk instalasi langsung |
 | T2 | Package name / application ID | ✅ Diputuskan 2026-11-22: `id.my.elkhair.goshell` |
-| T3 | Waktu kunci otomatis bawaan | 60 dtk background, 5 mnt idle |
-| T4 | Perangkat dinas yang akan dipakai uji | Perlu daftar merek/versi Android |
+| T3 | Waktu kunci otomatis bawaan | ✅ 60 dtk background (5 mnt saat membuka dialog eksternal), 5 mnt idle |
+| T4 | Perangkat uji nyata | ✅ Diuji di Galaxy Tab A11+ (`SM-X230`, landscape tablet), Galaxy A33 5G (Android 16), dan Galaxy A10s (`SM-A107F`, 32-bit `armeabi-v7a`) |

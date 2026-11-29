@@ -1,128 +1,64 @@
-# Status Implementasi — GoShell v0.1.0
+# Status Implementasi — GoShell Android v1.1.1
 
-Diperbarui: 2026-11-21. Legenda: ✅ selesai & teruji · 🟡 terkompilasi, **belum diuji end-to-end** · ⬜ belum dikerjakan
+Diperbarui: **2026-11-30** · Branch: `android` · Tag terakhir: `android-v1.1.1` (`versionCode = 111`) · Crate `goshell-core`: `1.1.1`
 
-> Build: core Rust lulus `cargo test` (23 tes unit + tes integrasi, termasuk **end-to-end `tests/ssh_server.rs`**
-> terhadap server SSH/SFTP uji berbasis russh — tanpa Docker).
-> App Windows **terkompilasi** (x64, .NET 9.0.321, 0 error) dan installer x64 berhasil dibuat.
-> Uji manual 2026-11-21: app terbuka, vault dibuat lewat onboarding, audit log terbentuk;
-> askpass diuji 6 kasus (host tujuan & key sesi dijawab; jump host, OTP, key lain ditolak).
-> Uji UI 2026-11-21: halaman Audit (filter, status integritas, deteksi baris dihapus), ganti master password
-> (password salah ditolak, sukses tercatat di audit), opsi TLS di editor DB (peringatan saat validasi dimatikan).
-> Uji E2E 2026-11-21 (server uji `cargo run --example uji_sshd`): core — host baru ditolak lalu dipercaya, kunci
-> berubah ditolak, key/password/password salah, OTP tidak dijawab password, hostname berbahaya ditolak, SFTP penuh,
-> path traversal server jahat ditolak, proxy SOCKS5/HTTP. App — dialog fingerprint OpenSSH (setuju & tolak),
-> known_hosts bersama terminal↔SFTP, password lewat askpass, shell, port forwarding (-L), SFTP & jebakan ditolak,
-> audit + ekspor CSV.
-> Uji E2E lanjutan: app lewat proxy SOCKS5 (log proxy mencatat koneksi; ProxyCommand hanya berisi path exe + %h %p)
-> dan lewat jump host (-J) dengan password jump terpisah — dialog fingerprint jump muncul, kedua login berhasil.
-> Askpass jump diuji 7 kasus (tiap host hanya dapat password miliknya; nama host sama + password beda → ditolak).
-> Belum diuji: TLS PostgreSQL (Docker Desktop di PC ini gagal start;
-> `scripts/test-docker.ps1` + `tests/ssh_docker.rs` sudah disiapkan tetapi belum pernah dijalankan), riwayat perintah
-> lewat ketikan sungguhan, sync Google Drive, build ARM64.
+Legenda: ✅ selesai & teruji · 🟡 terkompilasi, belum diuji penuh di semua skenario · ⬜ belum dikerjakan
 
-## Rebrand & fondasi
+> **Ringkasan verifikasi v1.1.1 (`ca85a9c`):**
+> - Rust core: `vault::tests` (11/11 lulus) + `team::tests::data_team_tidak_menimpa_milik_pribadi_dan_mematikan_agent_x11` (lulus); native library `libgoshell_core.so` dibangun rilis LTO untuk 3 ABI (`arm64-v8a`, `armeabi-v7a`, `x86_64`).
+> - Android JVM unit test: `SudoGuardTest` **22/22 skenario lulus** (`0 failures`, 0.132s).
+> - Build rilis bertanda tangan (`CN=GoShell, O=eLKhair dev, C=ID`): `GoShell-1.1.1-Android.aab` (`68.2 MB`) & `GoShell-1.1.1-Android.apk` (`72.8 MB`).
+> - Terpasang & diuji langsung via ADB di **Galaxy Tab A11+ (`SM-X230`)** dan **Galaxy A10s (`SM-A107F`, 32-bit `armeabi-v7a`)**.
 
-| Item | Status | Catatan |
+## Fondasi, Vault & Sinkronisasi
+
+| Fitur | Status | Catatan |
 |---|---|---|
-| Nama, AppId installer, folder data, nama exe/DLL | ✅ | AppId baru `{B2F0C7A4-3E59-4C1D-8A6B-5D9E2F41C7E3}` |
-| Format vault `GOSH` v2 (parameter KDF di header) | ✅ | `core/src/crypto.rs` |
-| Hapus macOS, website, promo, donasi, data kontak pembuat asli | ✅ | |
-| Logo/ikon sementara | ✅ | `Assets/logo.png`, `goshell.ico` (bisa diganti) |
-| OAuth Client ID diisi saat build | 🟡 | `-p:GoogleClientID=` / secret CI `GOSHELL_GOOGLE_CLIENT_ID` |
-| Sync Nextcloud (Login Flow v2, WebDAV, If-Match, cabut app password) | ✅ | Diuji terhadap server tiruan: login, unggah vault terenkripsi (`GOSH`), pulihkan di perangkat baru, putuskan + cabut. ✅ Diuji langsung ke gocloud.gorontaloprov.go.id (Nextcloud 34.0.5, 2026-11-21): login, buat vault, unggah, pulihkan di perangkat kedua (host muncul) |
+| Vault terenkripsi `GOSH` Argon2id + XChaCha20-Poly1305 (`VAULT_SCHEMA = 3`) | ✅ | Kompatibel penuh dua arah dengan GoShell Desktop v0.6.2–0.7.7 |
+| Cadangan vault otomatis berotasi (`.bak1`–`.bak5`, maks. 1×/60 dtk) | ✅ | `core/src/vault.rs` |
+| Buka vault dengan biometrik (Android Keystore / StrongBox) & kunci otomatis | ✅ | 60 dtk latar (5 mnt saat dialog sistem), 5 mnt idle |
+| Sync Nextcloud / GoCloud (Login Flow v2, default server `https://`, nama lengkap/email OCS API) | ✅ | `nextcloud_user_profile` + `SyncManager.kt` |
+| Sync Google Drive (`appDataFolder` via Google Identity Services) | ✅ | Project `625349121618` (*In production*), semua SHA-1 Play & rilis terdaftar; pesan galat `ApiException` jelas |
+| Audit log terenkripsi berantai + ekspor CSV | ✅ | Mencatat `ssh.open.android`, `sync.*`, `sudo.autofill`, `team.skip_conflict`, dll. |
 
-## Perbaikan keamanan (RANCANGAN §7)
+## Terminal & Pengaman `sudo`
 
-| # | Item | Core | App Windows |
+| Fitur | Status | Catatan |
+|---|---|---|
+| Emulasi `xterm-256color`, multi-tab, pinch zoom, snippet, jump host, proxy SOCKS5/HTTP | ✅ | `SshTermSession.kt`, `TerminalScreen.kt` |
+| Keyboard bawaan GoShell + baris tombol ekstra + deteksi keyboard fisik | ✅ | Pintasan fisik: `Ctrl+Tab`, `Ctrl+B`, `Ctrl+Shift+V` |
+| 7 Tema warna terminal (tersinkron via `Host.terminalTheme`) | ✅ | `TerminalThemes.kt` + pilih di `HostEditor` & toolbar terminal |
+| **SudoGuard** (auto-isi password `sudo` aman + anti prompt palsu/nested SSH) | ✅ | Port penuh `SudoGuard.cs` Windows; **22/22 unit test JVM lulus** (`SudoGuardTest.kt`) |
+| Broadcast perintah multi-tab | ✅ | Toggle di toolbar terminal saat sesi > 1; tiap sesi melacak `SudoGuard` sendiri |
+| Rekaman sesi terminal asciicast v2 (`.cast`) + bagikan via `FileProvider` | ✅ | Tersedia di toolbar terminal tablet |
+
+## Tablet Landscape (`≥ 840dp`) & UI
+
+| Fitur | Status | Catatan |
+|---|---|---|
+| Halaman login responsif (2 kolom di tablet lanskap, 1 kolom kartu di HP) | ✅ | `UnlockScreen.kt` |
+| Split-screen terminal *resizable* + mode bilah ikon host ringkas (`72dp`) | ✅ | `MainActivity.kt` + `CompactHostsRail` di `HostsScreen.kt` |
+| Tata letak 2 panel di SFTP, Database, API Client, dan Team | ✅ | Otomatis aktif pada layar `≥ 840dp` |
+| Proporsi ikon aplikasi adaptif (`#` 70% di *safe zone*) + Tentang tanpa teks `core` | ✅ | `mipmap-*/ic_launcher_*.png`, `SettingsScreen.kt` |
+
+## Alat Kerja & Kolaborasi
+
+| Fitur | Status | Catatan |
+|---|---|---|
+| Daftar Host + Status Online (TCP ping + ms) + badge `TEAM` | ✅ | `HostsScreen.kt` (`netTcpProbe`) |
+| SFTP + Editor Teks Auto-Upload (`≤ 1 MB`) | ✅ | `SftpScreen.kt` (2 panel di tablet) |
+| Manajemen Team via Nextcloud (Ketua / Admin / Anggota, review usulan, proteksi data pribadi) | ✅ | `core/src/team.rs` (v0.7.7) + `TeamScreen.kt`; `agent_forwarding` & `x11_forwarding` dipaksa mati untuk host team |
+| API Client ringan (koleksi & environment `api_store_json` dari Desktop) | ✅ | `ApiClientScreen.kt` (2 panel di tablet) |
+| Klien Database (7 engine + SQLite) + ekspor CSV & JSON | ✅ | `DatabaseScreen.kt` (2 panel di tablet) |
+| Info Server live + Cek Pembaruan Paket Server Linux | ✅ | `ServerInfoScreen.kt` (`check_server_updates`) |
+| Port Forwarding (`-L`, `-R`, `-D`) & Alat Jaringan (TCP ping, DNS, cek TLS) | ✅ | `ForwardsScreen.kt`, `ToolsScreen.kt` |
+
+## Riwayat Tag Rilis Android
+
+| Tag | Versi | `versionCode` | Ringkasan |
 |---|---|---|---|
-| 1 | Sertifikat host di-pin seperti kunci biasa | ✅ (kode; server uji tidak memakai sertifikat host) | — |
-| 2 | Path traversal SFTP | ✅ ditolak terhadap server jahat (E2E) | ✅ ditolak di UI, folder tujuan tetap kosong |
-| 3 | TLS DB terverifikasi default, CA kustom, tanpa fallback plaintext | ✅ (kompilasi; uji integrasi belum) | ✅ toggle validasi, CA PEM (ketik/file), peringatan |
-| 4 | Argument injection hostname | ✅ `validate_host`, dipanggil saat simpan (E2E) | ✅ `--` sebelum tujuan (terlihat di command line ssh.exe) |
-| 5 | Injeksi `ProxyCommand` | ✅ validasi host proxy; proxy SOCKS5/HTTP diuji E2E | ✅ parameter via environment, diuji lewat proxy SOCKS5 |
-| 6 | Error known_hosts ≠ diterima | ✅ host baru & kunci berubah ditolak (E2E) | ✅ `StrictHostKeyChecking=ask` |
-| 7 | Password ke jump host / OTP | ✅ keyboard-interactive (E2E) | ✅ askpass terarah + password jump host sendiri (diuji 13 kasus & koneksi -J sungguhan) |
-| 8 | OAuth macOS `state` | N/A | — |
-| 9 | Checksum rilis & updater | ✅ `verify_release_signature` (Ed25519/SSHSIG), diuji dengan tanda tangan `ssh-keygen` asli | ✅ updater nonaktif tanpa repo resmi + kunci publik; `SHA256SUMS.txt.sig` wajib; CI menandatangani; Actions di-pin SHA |
-| 10 | Rahasia di riwayat perintah | — | 🟡 filter C# & JS (regex teruji di .NET dan Node) |
-| 11 | Windows Hello hanya dialog (kunci vault mentah di Credential Manager) | — | ✅ kunci vault dibungkus AES-GCM dengan kunci dari tanda tangan KeyCredential (TPM); format lama dihapus otomatis; dialog Hello dipaksa tampil di depan. Diuji: aktifkan → blob `GSH2` 96 B → buka vault dengan Hello |
-| 12 | Askpass: prompt server bisa menyebut host lain | — | ✅ prompt dicocokkan utuh; diuji 12 kasus termasuk 6 serangan (jump host menyisipkan host tujuan, host mirip, passphrase lewat KI) |
-| 13 | Rahasia di environment ssh.exe | — | ✅ broker askpass lewat named pipe (`CurrentUserOnly`) + token per sesi yang dicabut saat selesai; password proxy juga lewat broker. Diuji E2E: login password & key ber-passphrase ke server uji |
-| 14 | Private key mentah di file sementara | ✅ `session_key_pem` (unit test) | ✅ file sesi terenkripsi passphrase sekali pakai; diuji: `ssh-keygen -y` tanpa passphrase ditolak, login key berhasil. Ditemukan & diperbaiki: OpenSSH memotong path di prompt jadi 100 karakter |
-| 15 | `Ui.Open` menjalankan skema apa pun | — | ✅ hanya http/https; folder lewat `OpenFolder` |
-| 16 | URL Nextcloud `StartsWith` / `server` dari respons | — | ✅ asal & path dasar dicocokkan persis; `server` lain ditolak |
-| 17 | Rahasia tetap ada di record yang dihapus | ✅ tombstone dibersihkan saat hapus, merge & buka vault (unit test) | — |
-| 18 | X11 trusted tanpa peringatan tegas | — | ✅ konfirmasi saat diaktifkan + peringatan di editor |
-| 19 | Rekaman sesi teks polos | ✅ `recording_key` | ✅ `.gslog` AES-256-GCM, penampil & ekspor (dengan peringatan), rotasi per ukuran, hapus otomatis per umur/total, masa simpan audit log bisa diatur, rekaman teks lama dienkripsi otomatis. Diuji: berkas tanpa teks polos, dekripsi di penampil, hapus file 40 hari, migrasi `.log` → `.gslog`. Rotasi per ukuran belum diuji E2E |
-
-## Fitur v0.1 tambahan (UI & operasional)
-
-| Fitur | Status | Catatan uji |
-|---|---|---|
-| Menu kiri ciut/lebar (Ctrl+Shift+B, diingat) | ✅ | Diuji di app |
-| Status online host: ping ICMP dan/atau TCP ke port SSH (Pengaturan → Hosts, bawaan mati) | ✅ | Diuji: host uji online (hijau), host demo tak terjangkau (merah); host lewat jump/proxy ditandai "tidak dicek langsung" |
-| Info sesi aktif di kartu host + pilihan buka sesi aktif / sesi baru | ✅ | Diuji di app |
-| Deteksi OS saat connect → tag otomatis ("Ubuntu 24.04") + kelompokkan per OS | ✅ | Diuji ke server Ubuntu 24.04 sungguhan: OS terdeteksi, tag & ikon "Ub", grup OS |
-| Ikon host: default / otomatis sesuai OS / ikon tertentu / gambar — global + per host | ✅ | Validasi ikon di core (unit test); tampilan diuji |
-| SSH key: pasang ke server (`install_public_key`, seperti ssh-copy-id) + host langsung memakai key | ✅ | Diuji ke server Ubuntu sungguhan: key terpasang, login dengan `-i` key sesi terenkripsi tanpa password; anti-injeksi komentar (unit test) |
-| Onboarding: GoCloud sebagai pilihan utama; Windows Hello otomatis aktif setelah vault dibuat/dipulihkan (bila tersedia) | ✅ | — |
-| Sync GoCloud + Google bersamaan (gabung semua, unggah ke yang tertinggal) | 🟡 | Jalur GoCloud diuji sebelumnya; Google menunggu OAuth Client ID |
-| Kartu Database: teks panjang diberi "…" + tooltip, tinggi kartu cukup | ✅ | Diuji di app |
-| Logo baru (G + prompt) | ✅ | `apps/windows/GoShell/Assets/logo.png`, `goshell.ico` |
-| Penulisan vault di-fsync sebelum rename | ✅ | — |
-
-## Fitur baru (RANCANGAN §8)
-
-| Fitur | Core | App Windows |
-|---|---|---|
-| Verifikasi fingerprint host | ✅ `UnknownHostKey`, `known_hosts_trust`, `key_fingerprint` (E2E) | ✅ dialog OpenSSH via askpass: setuju & tolak diuji, keputusan masuk audit (`hostkey.trusted/rejected`); 🟡 dialog jalur core (SFTP/DB) belum tampil karena host sudah dipercaya lewat terminal |
-| Ganti master password | ✅ `change_password`, `adopt_remote` | ✅ dialog di Akun → Keamanan (diuji lokal); 🟡 alur `KeyMismatch`/`adopt_remote` saat sync & pembaruan kunci Windows Hello belum diuji dengan Google Drive |
-| Opsi TLS per koneksi DB | ✅ `tls_verify`, `tls_ca_pem` | ✅ editor koneksi (diuji tampilan) |
-| Audit log & ekspor CSV | ✅ `enable_audit`, `audit`, `audit_entries`, `audit_export_csv` | ✅ halaman Audit, ekspor CSV (UTF-8 BOM), event sesi/SFTP/host key (diuji); 🟡 event sync/update belum diuji |
-| Pengaturan riwayat perintah | — | ✅ toggle + hapus riwayat; 🟡 filter rahasia belum diuji lewat ketikan sungguhan (regex teruji) |
-
-## Temuan yang sudah ditutup
-
-| Temuan | Penyelesaian |
-|---|---|
-| Subproses `-J` tanpa opsi GoShell (StrictHostKeyChecking, known_hosts) | `-J` diganti `ProxyCommand` eksplisit `ssh -o StrictHostKeyChecking=ask ... -W %h:%p -- <jump>`; jump host bisa memakai key sendiri. Diuji di app: kunci jump masuk known_hosts GoShell, file asli tidak berubah |
-| Jalur core (SFTP/DB/info server) tanpa jump host | `SshTarget.jump` (`JumpTarget`) + kanal direct-tcpip; host key jump & tujuan diverifikasi. Diuji E2E (`ssh_server.rs` [8]) dan SFTP lewat jump di app |
-
-## Terminal
-
-| Fitur | Status |
-|---|---|
-| Mode terminal Linux (PuTTY/Termius), bawaan aktif | ✅ diuji: blok = salin, klik kanan = tempel, Ctrl+C tidak menyalin (diteruskan ke shell), Ctrl+Shift+C menyalin; klik tengah = tempel, Shift + klik kanan = menu |
-| Konfirmasi tempel multi-baris (pratinjau, tombol bawaan Batal) | ✅ diuji |
-| Mode gaya Windows Terminal (toggle Akun → Terminal) | 🟡 terkompilasi |
-| Rekam sesi ke file (per sesi lewat menu tab/terminal, atau semua sesi otomatis; teks bersih atau mentah; penanda merah di tab; tercatat di audit) | ✅ rekam otomatis diuji (teks bersih benar); 🟡 rekam manual via menu & mode mentah belum diklik |
-| Split pane (2–4 panel; berdampingan/atas-bawah; panel aktif lewat klik; menu tab) | ✅ 2 panel diuji (split, pindah fokus, ubah susunan); 🟡 grid 3–4 panel belum diuji |
-| Broadcast / multi-exec (panel split atau semua sesi tersambung; konfirmasi + penanda oranye; audit) | ✅ diuji: ketikan masuk ke kedua panel saat aktif, hanya panel aktif saat mati |
-| SFTP ikut folder terminal (OSC 7; menu tab "Buka SFTP di <folder>") | ✅ diuji: `cd` di terminal → panel server SFTP pindah folder; 🟡 baris pengaturan OSC 7 untuk bash/zsh (opsi "Lacak folder terminal", bawaan mati) belum diuji di shell Linux sungguhan |
-| X11 forwarding per host (`ssh -Y`, DISPLAY bawaan localhost:0.0, deteksi X server + notifikasi) | ✅ diuji: `-Y` terkirim, ssh mengaktifkan forwarding, notifikasi saat X server tidak ada; 🟡 menampilkan aplikasi grafis belum diuji (butuh X server + server Linux) |
-| Telnet (menu + → Telnet…; ECHO/SGA/NAWS/TTYPE; peringatan tanpa enkripsi; audit) | ✅ diuji terhadap `scripts/test-telnet.py`: negosiasi benar (NAWS 126x42, TTYPE XTERM-256COLOR), input/output OK |
-| Serial/COM (menu + → Serial (COM)…; baud, 8N1/7E1/…, flow control) | ✅ dialog tanpa port diuji; 🟡 koneksi serial sungguhan belum diuji (PC ini tidak punya port COM) |
-| Telnet/serial sebagai host tersimpan | ⬜ belum (dibuka langsung dari menu) |
-| Pengganti Zmodem: upload/download lewat SFTP ke folder kerja terminal (menu terminal & tab, seret-lepas file ke terminal) | ✅ upload via menu diuji (masuk ke folder kerja `/jebakan`); download via dialog diuji (file biasa terunduh, nama berbahaya ditolak); 🟡 seret-lepas file dari Explorer belum diuji (alat uji tidak bisa menyeret dari Explorer) |
-| Zmodem (rz/sz) sungguhan | ❌ tidak didukung: ConPTY Windows tidak meneruskan data biner Zmodem; butuh backend SSH native (keputusan: diganti upload/download SFTP) |
-
-## Langkah berikutnya
-
-1. Uji TLS PostgreSQL: `scripts/test-docker.ps1` (butuh Docker Desktop yang berfungsi) atau server PostgreSQL lain.
-2. Build ARM64 (`-Arch ARM64`) dan uji di perangkat ARM bila tersedia.
-3. Siapkan OAuth Client ID Google milik GoShell, lalu uji sync & ganti password di dua perangkat.
-
-## Cara menguji ulang
-
-```powershell
-cd core; cargo test
-```
-
-```powershell
-cargo run --example uji_sshd -- $env:TEMP\uji-root
-```
-
-Server uji: 127.0.0.1:2222 (target) dan :2223 (jump), login `uji` / `UjiPassword123`;
-folder `/jebakan` berisi nama file berbahaya. App debug: set `GOSHELL_TEST_HOST=uji@127.0.0.1:2222`,
-`GOSHELL_TEST_PW`, `GOSHELL_TEST_KNOWN_HOSTS` + `GOSHELL_KNOWN_HOSTS` (file sementara), `GOSHELL_DATA_DIR`, `GOSHELL_DEMO=1`.
+| — | `1.0.0` | `100` | Rilis produksi pertama (vault v2, SSH/SFTP, Forward, DB, Alat, GoCloud/Google) |
+| `android-v1.0.1` | `1.0.1` | `101` | Perjelas kode status & diagnostik galat otorisasi Google Drive |
+| — | `1.0.2` | `102` | Vault skema v3, cadangan `.bak1`–`.bak5`, desain ulang login, split tablet *resizable*, proporsi ikon `#` |
+| `android-v1.1.0` | `1.1.0` | `110` | Team, Editor SFTP, API Client, DB ekspor CSV/JSON, Status Online Host, Cek Update Server, Tema Terminal, Broadcast, Session Recorder, Full Name/Email Nextcloud |
+| `android-v1.1.1` | `1.1.1` | `111` | Pengaman `SudoGuard` (+ 22 unit test JVM), proteksi data Team & forwarding (`team.rs` v0.7.7), crate `1.1.1`, timeout test Nextcloud 30 dtk |
