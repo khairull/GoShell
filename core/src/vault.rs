@@ -322,6 +322,20 @@ impl Vault {
             Ok(())
         })
     }
+
+    /// Metadata diagram database (tata letak, warna/grup, keterangan) — JSON terenkripsi di vault, ikut sync.
+    pub fn db_meta(&self) -> Option<String> {
+        self.data.lock().unwrap().db_meta_json.clone()
+    }
+
+    /// Simpan metadata diagram database ke vault terenkripsi.
+    pub fn set_db_meta(&self, json: String) -> Result<(), CoreError> {
+        self.mutate(|d| {
+            d.db_meta_json = Some(json);
+            d.db_meta_updated_at = now_ms();
+            Ok(())
+        })
+    }
 }
 
 /// Vault yang dipakai sebagai penyimpanan known_hosts (lihat [`Vault::enable_known_hosts`]).
@@ -841,6 +855,13 @@ impl Vault {
         } else if data.api_store_updated_at > remote.api_store_updated_at {
             remote_api_outdated = true;
         }
+        if remote.db_meta_updated_at > data.db_meta_updated_at {
+            data.db_meta_json = remote.db_meta_json;
+            data.db_meta_updated_at = remote.db_meta_updated_at;
+            api_changed = true;
+        } else if data.db_meta_updated_at > remote.db_meta_updated_at {
+            remote_api_outdated = true;
+        }
         let scrubbed = scrub_tombstones(&mut data);
         let outcome = SyncOutcome {
             local_changed: results.iter().any(|r| r.0) || scrubbed || schema_changed || identity_changed || api_changed,
@@ -1019,6 +1040,26 @@ mod tests {
         assert!(v2.keys().is_empty());
         assert_eq!(v2.hosts().into_iter().find(|x| x.id == h.id).unwrap().key_id, None);
         fs::remove_file(path).ok();
+    }
+
+    #[test]
+    fn db_meta_ikut_sync_terbaru_menang() {
+        let a_path = tmp_path("meta-a");
+        let b_path = tmp_path("meta-b");
+        let a = Vault::create(a_path.clone(), "rahasia123".into()).unwrap();
+        fs::write(&b_path, a.encrypted_blob().unwrap()).unwrap();
+        let b = Vault::unlock(b_path.clone(), "rahasia123".into()).unwrap();
+        a.set_db_meta("{\"v\":1}".into()).unwrap();
+        let out = b.merge_remote(a.encrypted_blob().unwrap()).unwrap();
+        assert!(out.local_changed);
+        assert_eq!(b.db_meta().as_deref(), Some("{\"v\":1}"));
+        std::thread::sleep(std::time::Duration::from_millis(3));
+        b.set_db_meta("{\"v\":2}".into()).unwrap();
+        // A (lebih lama) menerima versi B; B tidak tertimpa oleh salinan A yang lama
+        assert!(b.merge_remote(a.encrypted_blob().unwrap()).unwrap().remote_outdated);
+        a.merge_remote(b.encrypted_blob().unwrap()).unwrap();
+        assert_eq!(a.db_meta().as_deref(), Some("{\"v\":2}"));
+        let _ = (fs::remove_file(a_path), fs::remove_file(b_path));
     }
 
     #[test]

@@ -958,7 +958,7 @@ async fn ocs_resolve_user(a: &NextcloudAccount, query: &str) -> Result<ResolvedU
     }
     if looks_email {
         return Err(team_err(format!(
-            "akun Nextcloud dengan email '{q}' tidak ditemukan di server ini. Pastikan email terdaftar di GoCloud atau gunakan username Nextcloud-nya."
+            "akun Nextcloud dengan email '{q}' tidak ditemukan di server ini. Pastikan email terdaftar di GoCloud/Nextcloud atau gunakan username Nextcloud-nya."
         )));
     }
     Ok(fallback())
@@ -2362,7 +2362,7 @@ impl Vault {
         }
         let (share, payload, mac_key) = matched.ok_or_else(|| {
             let diag = if total_shares == 0 {
-                format!("tidak ada folder share masuk di akun GoCloud '{}' — pastikan share dari master sudah masuk ke akun ini", account.login_name)
+                format!("tidak ada folder share masuk di akun GoCloud/Nextcloud '{}' — pastikan share dari master sudah masuk ke akun ini", account.login_name)
             } else if invite_files_tried == 0 {
                 format!("ditemukan {total_shares} share masuk ({team_shares_seen} folder team), tetapi belum ada berkas undangan yang terbaca")
             } else {

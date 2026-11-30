@@ -182,7 +182,7 @@ pub async fn nextcloud_login_poll(start: NextcloudLoginStart) -> Result<Option<N
     }
     let field = |k: &str| v[k].as_str().filter(|s| !s.is_empty()).map(str::to_string).ok_or_else(|| cloud_err(format!("{k} kosong")));
     let account = NextcloudAccount { server: start.server, login_name: field("loginName")?, app_password: field("appPassword")? };
-    crate::audit::record("sync.login", &nc_label(&account), "GoCloud (Nextcloud Login Flow v2)", true);
+    crate::audit::record("sync.login", &nc_label(&account), "GoCloud/Nextcloud (Login Flow v2)", true);
     Ok(Some(account))
 }
 
@@ -233,7 +233,7 @@ pub async fn nextcloud_revoke(account: NextcloudAccount) -> Result<(), CoreError
         .send()
         .await
         .map_err(cloud_err)?;
-    crate::audit::record("sync.disconnect", &nc_label(&account), "GoCloud: app password dicabut", r.status().is_success());
+    crate::audit::record("sync.disconnect", &nc_label(&account), "GoCloud/Nextcloud: app password dicabut", r.status().is_success());
     if !r.status().is_success() && r.status() != StatusCode::UNAUTHORIZED {
         return Err(cloud_err(format!("pencabutan app password gagal (HTTP {})", r.status().as_u16())));
     }

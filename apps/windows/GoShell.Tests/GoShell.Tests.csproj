@@ -10,5 +10,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="..\GoShell\Terminal\SudoGuard.cs" Link="SudoGuard.cs" />
+    <Compile Include="..\GoShell\Core\SchemaModel.cs" Link="SchemaModel.cs" />
+    <Compile Include="..\GoShell\Core\DocxWriter.cs" Link="DocxWriter.cs" />
   </ItemGroup>
 </Project>

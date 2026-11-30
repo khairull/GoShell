@@ -86,7 +86,7 @@ internal static class Config
 
     public static string VaultPath => Path.Combine(DataDir, "vault.goshell");
 
-    /// <summary>Awalan bawaan alamat server Nextcloud/GoCloud (pengguna melengkapi domainnya).</summary>
+    /// <summary>Awalan bawaan alamat server GoCloud/Nextcloud (pengguna melengkapi domainnya).</summary>
     public const string NextcloudServer = "https://";
 
     /// <summary>Audit log per perangkat (terenkripsi, tidak disinkron).</summary>
@@ -175,8 +175,8 @@ internal static class Errors
         CoreException.WeakPassword => "Master password minimal 10 karakter",
         CoreException.KeyMismatch => "Salinan vault di cloud memakai master password lain",
         CoreException.VaultTooNew v => $"Vault ini dibuat oleh GoShell versi yang lebih baru (skema {v.found}, didukung {v.supported}). Perbarui GoShell.",
-        CoreException.CloudAuth ca => $"Sesi login {ca.provider} berakhir — hubungkan ulang di Akun",
-        CoreException.RateLimited rl => $"{rl.provider} membatasi permintaan sementara (HTTP 429) — coba lagi dalam {Math.Ceiling(rl.retryAfterSecs / 60.0)} menit",
+        CoreException.CloudAuth ca => $"Sesi login {SyncStore.Display(ca.provider)} berakhir — hubungkan ulang di Akun",
+        CoreException.RateLimited rl => $"{SyncStore.Display(rl.provider)} membatasi permintaan sementara (HTTP 429) — coba lagi dalam {Math.Ceiling(rl.retryAfterSecs / 60.0)} menit",
         CoreException.Cloud cl => $"Cloud: {cl.msg}",
         CoreException.SyncConflict => "Salinan vault di cloud baru saja berubah dari perangkat lain — sync akan diulang",
         CoreException.HostKeyConflict hc => $"Ada lebih dari satu kunci tepercaya untuk {hc.host}:{hc.port} ({hc.fingerprints}). Selesaikan di halaman Known Hosts.",
@@ -292,7 +292,7 @@ internal static class CredentialStore
 
     /// <summary>
     /// Build debug dengan folder data uji (GOSHELL_DATA_DIR) memakai target kredensial TERPISAH, agar uji tidak pernah
-    /// membaca/menimpa kredensial GoShell asli (app password GoCloud, token Google, kunci Windows Hello).
+    /// membaca/menimpa kredensial GoShell asli (app password GoCloud/Nextcloud, token Google, kunci Windows Hello).
     /// </summary>
     internal static string Scoped(string target)
     {

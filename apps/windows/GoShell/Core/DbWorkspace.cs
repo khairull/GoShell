@@ -129,7 +129,6 @@ internal sealed class DbWorkspace : IDisposable
 
     public sealed record RedisKeyInfo(string Key, string Type, long Ttl, string ValuePreview, string FullValue);
 
-    public sealed record SchemaDiffItem(string Kind, string Table, string Detail, string Sql);
 
     public static string TabTitle(Tab t) => t switch { Tab.Overview => "Ringkasan", Tab.Browse => "Telusuri", Tab.Structure => "Struktur", Tab.Search => "Cari", Tab.Diagram => "Diagram (ERD/UML)", _ => "SQL" };
     public static string TabGlyph(Tab t) => t switch { Tab.Overview => G.Apps, Tab.Browse => G.Table, Tab.Structure => G.Structure, Tab.Search => G.Search, Tab.Diagram => G.Grid, _ => G.Code };
@@ -306,50 +305,67 @@ internal sealed class DbWorkspace : IDisposable
             ? (Conn.Engine.SupportsStructure() ? [Tab.Browse, Tab.Structure, Tab.Search, Tab.Sql, Tab.Diagram] : [Tab.Browse, Tab.Sql])
             : (SelectedDb != null && Conn.Engine.IsSql() ? [Tab.Overview, Tab.Diagram, Tab.Sql] : [Tab.Overview, Tab.Sql]));
 
-    public List<Views.DbDiagramView.TableSchema>? DiagramTables { get; private set; }
-    public List<Views.DbDiagramView.Relation>? DiagramRelations { get; private set; }
+    /// <summary>Skema database terpilih untuk diagram & ekspor (dibaca massal, termasuk komentar & indeks).</summary>
+    public SchemaSnapshot? DiagramSnapshot { get; private set; }
     public string? DiagramDb { get; private set; }
     public bool DiagramLoading { get; private set; }
+    public string? DiagramProgress { get; private set; }
 
     public async Task LoadDiagramAsync(bool force = false)
     {
         if (_session == null || SelectedDb is not { } db || !Conn.Engine.IsSql()) return;
-        if (!force && DiagramDb == db && DiagramTables != null) return;
+        if (!force && DiagramDb == db && DiagramSnapshot != null) return;
         DiagramLoading = true; Error = null; Raise();
         try
         {
-            if (!DbTables.TryGetValue(db, out var tbls)) { await LoadTables(db); DbTables.TryGetValue(db, out tbls); }
-            tbls ??= [];
-            var fks = await _session.ForeignKeys(db);
-            var fkCols = fks.Select(r => (r.FromTable.ToLowerInvariant(), r.FromColumn.ToLowerInvariant())).ToHashSet();
-            var list = new List<Views.DbDiagramView.TableSchema>();
-            foreach (var t in tbls.Take(80))
-            {
-                var cols = new List<Views.DbDiagramView.ColumnSchema>();
-                try
-                {
-                    var cr = await _session.Columns(t.Schema, t.Name);
-                    foreach (var row in cr.Rows)
-                    {
-                        var cname = row.Length > 0 ? row[0] ?? "" : "";
-                        var ctype = row.Length > 1 ? row[1] ?? "" : "";
-                        var cnull = row.Length > 2 ? (row[2] ?? "YES").Equals("YES", StringComparison.OrdinalIgnoreCase) : true;
-                        var ckey = row.Length > 3 ? row[3] ?? "" : "";
-                        var isPk = ckey.Contains("PRI", StringComparison.OrdinalIgnoreCase) || ckey.Contains("PK", StringComparison.OrdinalIgnoreCase);
-                        var isFk = fkCols.Contains((t.Name.ToLowerInvariant(), cname.ToLowerInvariant()));
-                        if (cname.Length > 0) cols.Add(new Views.DbDiagramView.ColumnSchema(cname, ctype, isPk, isFk, cnull));
-                    }
-                }
-                catch { }
-                list.Add(new Views.DbDiagramView.TableSchema(t.Name, t.IsView, cols));
-            }
-            DiagramTables = list;
-            DiagramRelations = fks.Select(r => new Views.DbDiagramView.Relation(r.FromTable, r.FromColumn, r.ToTable, r.ToColumn, r.ConstraintName)).ToList();
+            DiagramSnapshot = await CaptureSchemaAsync(db, msg => { DiagramProgress = msg; Raise(); });
             DiagramDb = db;
         }
         catch (Exception e) { Error = Errors.Text(e); }
         DiagramLoading = false;
+        DiagramProgress = null;
         Raise();
+    }
+
+    /// <summary>Baca skema lengkap satu database (tabel, kolom, komentar, indeks, relasi).</summary>
+    public async Task<SchemaSnapshot> CaptureSchemaAsync(string? db = null, Action<string>? progress = null)
+    {
+        if (_session == null) throw new InvalidOperationException("Belum tersambung");
+        db ??= SelectedDb ?? ActiveDatabase ?? UserDatabases.FirstOrDefault() ?? "";
+        if (!DbTables.TryGetValue(db, out var tbls) || (!Conn.Engine.ListsAcrossDatabases() && ActiveDatabase != db))
+        {
+            await LoadTables(db);
+            DbTables.TryGetValue(db, out tbls);
+        }
+        return await DbSchemaCapture.CaptureAsync(_session, Conn, db, tbls ?? [], progress);
+    }
+
+    /// <summary>DDL semua tabel & view di satu database (urut: tabel dulu, lalu view).</summary>
+    public async Task<string> FullDdlAsync(string db, SchemaSnapshot snap)
+    {
+        if (_session == null) throw new InvalidOperationException("Belum tersambung");
+        if (!DbTables.TryGetValue(db, out var tbls) || (!Conn.Engine.ListsAcrossDatabases() && ActiveDatabase != db))
+        {
+            await LoadTables(db);
+            DbTables.TryGetValue(db, out tbls);
+        }
+        var sb = new StringBuilder();
+        sb.AppendLine($"-- DDL {db} ({Conn.Engine.Title()}) dari {Conn.Title()}");
+        sb.AppendLine($"-- Dibuat GoShell {DateTime.Now:yyyy-MM-dd HH:mm:ss} · {tbls?.Length ?? 0} objek");
+        sb.AppendLine();
+        foreach (var t in (tbls ?? []).OrderBy(x => x.IsView).ThenBy(x => x.Name, StringComparer.OrdinalIgnoreCase))
+        {
+            string ddl;
+            try { ddl = (await _session.TableDdl(t.Schema, t.Name)).Trim(); }
+            catch (Exception e) { ddl = ""; sb.AppendLine($"-- {t.Name}: DDL tidak bisa dibaca ({Errors.Text(e)})"); }
+            if (ddl.Length == 0 && snap.Tables.FirstOrDefault(x => x.Name == t.Name && x.Schema == t.Schema) is { } st && !st.IsView)
+                ddl = "-- (disusun dari struktur yang terbaca)\n" + SchemaDiff.CreateTableSql(st, Conn.Engine.Dialect());
+            if (ddl.Length == 0) continue;
+            sb.AppendLine($"-- {(t.IsView ? "View" : "Tabel")}: {t.Name}");
+            sb.AppendLine(ddl.EndsWith(';') ? ddl : ddl + ";");
+            sb.AppendLine();
+        }
+        return sb.ToString();
     }
 
     public async Task<string> TableDdlAsync(DbTable t) =>
@@ -1206,79 +1222,9 @@ internal sealed class DbWorkspace : IDisposable
 
     public async Task<(List<SchemaDiffItem> Diffs, string MigrationSql)> CompareSchemaWithAsync(DbWorkspace target)
     {
-        var diffs = new List<SchemaDiffItem>();
-        var sqlSb = new StringBuilder();
-        sqlSb.AppendLine($"-- Schema Diff: {Conn.Title()} ({SelectedDb ?? ActiveDatabase})  →  {target.Conn.Title()} ({target.SelectedDb ?? target.ActiveDatabase})");
-        sqlSb.AppendLine($"-- Dibuat: {DateTime.Now:yyyy-MM-dd HH:mm:ss}");
-        sqlSb.AppendLine();
-
-        var srcDb = SelectedDb ?? ActiveDatabase ?? UserDatabases.FirstOrDefault() ?? "";
-        var dstDb = target.SelectedDb ?? target.ActiveDatabase ?? target.UserDatabases.FirstOrDefault() ?? "";
-        if (!DbTables.TryGetValue(srcDb, out var srcTbls)) { await LoadTables(srcDb); DbTables.TryGetValue(srcDb, out srcTbls); }
-        if (!target.DbTables.TryGetValue(dstDb, out var dstTbls)) { await target.LoadTables(dstDb); target.DbTables.TryGetValue(dstDb, out dstTbls); }
-        srcTbls ??= [];
-        dstTbls ??= [];
-
-        var srcMap = srcTbls.Where(x => !x.IsView).ToDictionary(x => x.Name, StringComparer.OrdinalIgnoreCase);
-        var dstMap = dstTbls.Where(x => !x.IsView).ToDictionary(x => x.Name, StringComparer.OrdinalIgnoreCase);
-
-        foreach (var (name, sTbl) in srcMap.OrderBy(k => k.Key))
-        {
-            if (!dstMap.TryGetValue(name, out var dTbl))
-            {
-                var ddl = "";
-                try { ddl = (await TableDdlAsync(sTbl)).Trim(); } catch { }
-                if (string.IsNullOrEmpty(ddl)) ddl = $"-- CREATE TABLE {target.QuoteIdent(name)} (...);";
-                if (!ddl.EndsWith(';')) ddl += ";";
-                diffs.Add(new SchemaDiffItem("+", name, "Tabel ada di sumber, belum ada di target", ddl));
-                sqlSb.AppendLine(ddl);
-                sqlSb.AppendLine();
-                continue;
-            }
-
-            if (_session == null || target._session == null) continue;
-            var sColsRes = await _session.Columns(sTbl.Schema, sTbl.Name);
-            var dColsRes = await target._session.Columns(dTbl.Schema, dTbl.Name);
-            var sCols = sColsRes.Rows.Where(r => r.Length > 0 && !string.IsNullOrEmpty(r[0])).ToDictionary(r => r[0]!, r => r.Length > 1 ? r[1] ?? "TEXT" : "TEXT", StringComparer.OrdinalIgnoreCase);
-            var dCols = dColsRes.Rows.Where(r => r.Length > 0 && !string.IsNullOrEmpty(r[0])).ToDictionary(r => r[0]!, r => r.Length > 1 ? r[1] ?? "TEXT" : "TEXT", StringComparer.OrdinalIgnoreCase);
-
-            foreach (var (col, typ) in sCols)
-            {
-                if (!dCols.TryGetValue(col, out var dTyp))
-                {
-                    var stmt = $"ALTER TABLE {target.QualTable(dTbl.Schema, dTbl.Name)} ADD COLUMN {target.QuoteIdent(col)} {typ};";
-                    diffs.Add(new SchemaDiffItem("~", name, $"Kolom baru `{col}` ({typ}) belum ada di target", stmt));
-                    sqlSb.AppendLine(stmt);
-                }
-                else if (!typ.Equals(dTyp, StringComparison.OrdinalIgnoreCase))
-                {
-                    var stmt = $"-- Ubah tipe kolom `{col}`: target `{dTyp}` → sumber `{typ}`\nALTER TABLE {target.QualTable(dTbl.Schema, dTbl.Name)} MODIFY COLUMN {target.QuoteIdent(col)} {typ};";
-                    diffs.Add(new SchemaDiffItem("~", name, $"Tipe kolom `{col}` berbeda: sumber `{typ}` vs target `{dTyp}`", stmt));
-                    sqlSb.AppendLine(stmt);
-                }
-            }
-            foreach (var (col, dTyp) in dCols)
-            {
-                if (!sCols.ContainsKey(col))
-                {
-                    var stmt = $"-- Kolom `{col}` ({dTyp}) hanya ada di target\n-- ALTER TABLE {target.QualTable(dTbl.Schema, dTbl.Name)} DROP COLUMN {target.QuoteIdent(col)};";
-                    diffs.Add(new SchemaDiffItem("-", name, $"Kolom `{col}` ({dTyp}) hanya ada di target", stmt));
-                    sqlSb.AppendLine(stmt);
-                }
-            }
-        }
-
-        foreach (var (name, _) in dstMap.OrderBy(k => k.Key))
-        {
-            if (!srcMap.ContainsKey(name))
-            {
-                var stmt = $"-- Tabel `{name}` hanya ada di target (tidak ada di sumber)\n-- DROP TABLE {target.QuoteIdent(name)};";
-                diffs.Add(new SchemaDiffItem("-", name, "Tabel hanya ada di target", stmt));
-                sqlSb.AppendLine(stmt);
-            }
-        }
-
-        return (diffs, sqlSb.ToString());
+        var src = await CaptureSchemaAsync();
+        var dst = await target.CaptureSchemaAsync();
+        return SchemaDiff.Compare(src, dst);
     }
 
     // MARK: Workspace Khusus Redis (SCAN + TYPE + TTL + CRUD ala DBX)

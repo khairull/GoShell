@@ -173,7 +173,7 @@ internal sealed class AccountPage : PageBase
         // Profil
         var avatar = Ui.Avatar(M.ProfileName, M.AccountEmail, 64);
         var name = Ui.Col(3, Ui.Text(M.ProfileName ?? M.AccountEmail ?? "Tanpa akun", 22, FontWeights.Bold),
-            Ui.Secondary(M.AccountEmail ?? "Data hanya tersimpan di PC ini. Hubungkan GoCloud untuk sync antar perangkat.", 13, true));
+            Ui.Secondary(M.AccountEmail ?? "Data hanya tersimpan di PC ini. Hubungkan GoCloud/Nextcloud untuk sync antar perangkat.", 13, true));
         _body.Children.Add(Ui.Card(Ui.Columns("Auto,*", 16, avatar, name), 20, 16));
 
         // Statistik
@@ -193,10 +193,10 @@ internal sealed class AccountPage : PageBase
         }
         _body.Children.Add(stats);
 
-        // Sync — GoCloud dan Google Drive bisa aktif bersamaan
+        // Sync — GoCloud/Nextcloud dan Google Drive bisa aktif bersamaan
         var syncCol = Ui.Col(10, Ui.Text("Sync antar perangkat", 15, FontWeights.SemiBold),
             Ui.Secondary("Vault yang sudah terenkripsi di PC ini disalin ke penyimpananmu sendiri, sehingga host & key ikut di perangkat lain. " +
-                         "Bila GoCloud dan Google Drive sama-sama terhubung, keduanya selalu berisi vault yang sama. Penyedia penyimpanan tidak bisa membacanya.", 12.5, true));
+                         "Bila GoCloud/Nextcloud dan Google Drive sama-sama terhubung, keduanya selalu berisi vault yang sama. Penyedia penyimpanan tidak bisa membacanya.", 12.5, true));
         if (M.AccountEmail != null)
         {
             var warn = M.Sync is SyncKind.Failed or SyncKind.NeedsLogin or SyncKind.NeedsPassword;
@@ -217,7 +217,7 @@ internal sealed class AccountPage : PageBase
                 : Ui.Secondary("Putuskan", null, async () =>
                 {
                     var msg = p == SyncProvider.Nextcloud
-                        ? "App password GoShell di GoCloud akan dicabut. Salinan vault terenkripsi di GoCloud tidak dihapus."
+                        ? "App password GoShell di GoCloud/Nextcloud akan dicabut. Salinan vault terenkripsi di GoCloud/Nextcloud tidak dihapus."
                         : "Login Google di PC ini dilupakan. Salinan vault terenkripsi di Drive tidak dihapus.";
                     if (await Ui.Confirm($"Putuskan {SyncStore.NameOf(p)}?", msg, "Putuskan")) { M.Disconnect(p); Render(); }
                 }, Theme.Brush("#E5484D"));
@@ -514,7 +514,7 @@ internal sealed class AccountPage : PageBase
     private async Task ConnectNextcloud()
     {
         var (ok, _) = await NextcloudLogin.Run();
-        if (ok) M.Flash($"Tersambung ke GoCloud sebagai {SyncStore.Account(SyncProvider.Nextcloud)}");
+        if (ok) M.Flash($"Tersambung ke GoCloud/Nextcloud sebagai {SyncStore.Account(SyncProvider.Nextcloud)}");
         Render();
     }
 
@@ -542,7 +542,7 @@ internal sealed class AboutPage : PageBase
         var tagline = Ui.Text("Semua servermu, satu terminal.", 14, fg: Theme.Text2, mono: true).With(t => t.HorizontalAlignment = HorizontalAlignment.Center);
         var badges = Ui.Row(8, Ui.Badge($"VERSI {Config.Version}"), Ui.Badge($"CORE {uniffi.goshell_core.GoshellCoreMethods.CoreVersion()}", Theme.Accent2), Ui.Badge("MIT", Theme.Accent3));
         badges.HorizontalAlignment = HorizontalAlignment.Center;
-        var desc = Ui.Secondary("SSH client native untuk Windows & macOS — gratis, tanpa iklan, tanpa server. Host, SSH key, dan snippet dienkripsi di perangkatmu dan tersinkron lewat GoCloud (Nextcloud) dan/atau Google Drive milikmu sendiri.", 13.5, true)
+        var desc = Ui.Secondary("SSH client native untuk Windows & macOS — gratis, tanpa iklan, tanpa server. Host, SSH key, dan snippet dienkripsi di perangkatmu dan tersinkron lewat GoCloud/Nextcloud dan/atau Google Drive milikmu sendiri.", 13.5, true)
             .With(t => { t.TextAlignment = TextAlignment.Center; t.MaxWidth = 540; t.HorizontalAlignment = HorizontalAlignment.Center; });
         var links = Ui.Row(10,
             Ui.Secondary("Website", G.Globe, () => Ui.Open(Config.Website)),

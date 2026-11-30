@@ -210,6 +210,8 @@ Test("prompt dengan warna ANSI", () =>
     Eq(SudoVerdict.Fill, g.OnOutput("\r\n\x1b[1m[sudo] password for admin:\x1b[0m "));
 });
 
+foreach (var t in SchemaTests.All()) tests.Add(t);
+
 int failed = 0;
 foreach (var (name, run) in tests)
 {

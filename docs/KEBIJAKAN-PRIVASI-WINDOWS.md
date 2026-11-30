@@ -43,7 +43,7 @@ daftar host/server, username, password, SSH key, snippet perintah, koneksi datab
 ### 2. Koneksi jaringan yang dibuat GoShell
 GoShell hanya terhubung ke:
 1. **Server yang Anda tambahkan sendiri** (SSH, SFTP, database, API, port forwarding, proxy, jump host).
-2. **Nextcloud/GoCloud milik Anda**, bila Anda mengaktifkan sinkronisasi atau fitur Team.
+2. **GoCloud/Nextcloud milik Anda**, bila Anda mengaktifkan sinkronisasi atau fitur Team.
 3. **Google** (login dan Google Drive), bila Anda mengaktifkan sinkronisasi Google Drive.
 4. Versi installer saja: **GitHub** untuk memeriksa pembaruan, hanya bila fitur pembaruan diaktifkan pada build resmi.
    Versi Microsoft Store tidak memeriksa pembaruan sendiri; pembaruan diatur oleh Microsoft Store.
@@ -52,7 +52,7 @@ Fitur seperti "cek pembaruan paket server" dan "info server" menjalankan perinta
 hanya ditampilkan dan disimpan di perangkat Anda. Status VPN dibaca secara lokal dan tidak dikirim ke mana pun.
 
 ### 3. Sinkronisasi opsional
-- **Nextcloud/GoCloud:** salinan vault terenkripsi disimpan sebagai file di akun Nextcloud Anda. GoShell hanya memegang
+- **GoCloud/Nextcloud:** salinan vault terenkripsi disimpan sebagai file di akun Nextcloud Anda. GoShell hanya memegang
   *app password* yang dapat Anda cabut kapan saja dari Nextcloud → Settings → Security.
 - **Google Drive:** salinan vault terenkripsi disimpan di folder data aplikasi tersembunyi (`appDataFolder`) milik akun
   Google Anda. GoShell tidak dapat melihat file Google Drive Anda yang lain.
@@ -123,12 +123,12 @@ stored in an **encrypted vault** (Argon2id + XChaCha20-Poly1305).
 
 ### 2. Network connections
 GoShell only connects to: (1) **servers you add** (SSH, SFTP, databases, APIs, port forwarding, proxies, jump hosts);
-(2) **your Nextcloud/GoCloud**, if you enable sync or Team; (3) **Google** (sign-in and Google Drive), if you enable
+(2) **your GoCloud/Nextcloud**, if you enable sync or Team; (3) **Google** (sign-in and Google Drive), if you enable
 Google Drive sync; (4) installer version only: **GitHub** to check for updates, if the official build enables the
 updater. The Microsoft Store version does not check for updates itself; updates are handled by the Microsoft Store.
 
 ### 3. Optional sync
-- **Nextcloud/GoCloud:** an encrypted copy of the vault is stored as a file in your Nextcloud account. GoShell only
+- **GoCloud/Nextcloud:** an encrypted copy of the vault is stored as a file in your Nextcloud account. GoShell only
   holds an *app password* that you can revoke at any time in Nextcloud → Settings → Security.
 - **Google Drive:** an encrypted copy of the vault is stored in the hidden application data folder (`appDataFolder`)
   of your Google account. GoShell cannot see your other Google Drive files.

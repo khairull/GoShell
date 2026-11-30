@@ -288,6 +288,8 @@ internal sealed class AppModel
                     var s = await DbSession.Connect(conn, null);
                     await s.Run("CREATE TABLE produk (id INTEGER PRIMARY KEY, nama TEXT, harga INTEGER, stok INTEGER, kategori TEXT)");
                     await s.Run("CREATE TABLE pelanggan (id INTEGER PRIMARY KEY, nama TEXT, kota TEXT)");
+                    await s.Run("CREATE TABLE pesanan (id INTEGER PRIMARY KEY, pelanggan_id INTEGER NOT NULL REFERENCES pelanggan(id), produk_id INTEGER NOT NULL REFERENCES produk(id), jumlah INTEGER NOT NULL DEFAULT 1, tanggal TEXT)");
+                    await s.Run("CREATE INDEX ix_pesanan_tanggal ON pesanan (tanggal)");
                     await s.Run("CREATE VIEW stok_rendah AS SELECT * FROM produk WHERE stok < 10");
                     await s.Run("INSERT INTO produk (nama, harga, stok, kategori) VALUES ('Kopi Gayo 250g', 85000, 42, 'Minuman'), ('Teh Tarik', 18000, 7, 'Minuman'), ('Keripik Pisang', 22000, 120, 'Camilan'), ('Kue Adee', 35000, NULL, 'Kue'), ('Madu Hutan', 120000, 5, 'Herbal'), ('Kopi Ulee Kareng', 65000, 31, 'Minuman')");
                 }
@@ -299,6 +301,24 @@ internal sealed class AppModel
                 {
                     if (mode == "sql") { ws.CurrentTab = DbWorkspace.Tab.Sql; ws.Query = "SELECT nama, harga, stok, kategori FROM produk ORDER BY harga DESC;"; await ws.OpenTable(t, "main"); await ws.SetTab(DbWorkspace.Tab.Sql); await ws.Run(); }
                     else if (mode == "structure") { await ws.OpenTable(t, "main"); await ws.SetTab(DbWorkspace.Tab.Structure); }
+                    else if (mode == "diagram")
+                    {
+                        if (Environment.GetEnvironmentVariable("GOSHELL_DEMO_DBMETA") == "1")
+                        {
+                            var meta = DbMetaStore.Get(conn.Id, "main");
+                            meta.Colors["pesanan"] = "#F97316"; meta.Colors["pelanggan"] = "#3B82F6";
+                            meta.Groups["pesanan"] = "Transaksi"; meta.Groups["pelanggan"] = "Transaksi";
+                            meta.TableNotes["pesanan"] = "Pesanan pelanggan per produk";
+                            meta.ColumnNotes["pesanan.jumlah"] = "Jumlah unit yang dipesan";
+                            meta.Positions["produk"] = new DiagramPos { X = 20, Y = 40 };
+                            meta.Positions["pesanan"] = new DiagramPos { X = 420, Y = 80 };
+                            meta.Positions["pelanggan"] = new DiagramPos { X = 820, Y = 80 };
+                            meta.Positions["stok_rendah"] = new DiagramPos { X = 20, Y = 330 };
+                            DbMetaStore.Save(meta);
+                            DbMetaStore.Invalidate(); // pastikan dibaca ulang dari vault
+                        }
+                        await ws.OpenTable(t, "main"); await ws.SetTab(DbWorkspace.Tab.Diagram);
+                    }
                     else if (mode == "search")
                     {
                         // GOSHELL_DEMO_DBFIND=kolom=nilai;kolom=nilai ; GOSHELL_DEMO_DBSUBMIT=1 ; GOSHELL_DEMO_DBQUICK=teks
@@ -755,7 +775,7 @@ internal sealed class AppModel
         return false;
     }
 
-    /// <summary>Putuskan satu penyedia (GoCloud: cabut app password di server; Google: lupakan token).</summary>
+    /// <summary>Putuskan satu penyedia (GoCloud/Nextcloud: cabut app password di server; Google: lupakan token).</summary>
     public void Disconnect(SyncProvider p)
     {
         Audit("sync.disconnect", SyncStore.Account(p) ?? AccountEmail ?? "", SyncStore.NameOf(p));
@@ -818,7 +838,7 @@ internal sealed class AppModel
 
     /// <summary>
     /// Sync ke semua penyedia: (1) tarik & gabungkan salinan dari setiap penyedia, (2) unggah hasil gabungan ke
-    /// penyedia yang belum punya / tertinggal. Dengan begitu GoCloud dan Google Drive selalu berisi vault yang sama.
+    /// penyedia yang belum punya / tertinggal. Dengan begitu GoCloud/Nextcloud dan Google Drive selalu berisi vault yang sama.
     /// </summary>
     private async Task PerformSync(CancellationToken ct)
     {
@@ -857,7 +877,7 @@ internal sealed class AppModel
                 catch (CoreException.RateLimited) { throw; }
                 catch { }
             }
-            if (changed) { Reload(); SyncKnownHostsFile(); Raise("data"); }
+            if (changed) { DbMetaStore.Invalidate(); Reload(); SyncKnownHostsFile(); Raise("data"); }
             if (teamNotice != null) Flash(teamNotice);
             _rateLimitUntil = DateTimeOffset.MinValue;
             Sync = NeedsLoginProvider != null ? SyncKind.NeedsLogin : SyncKind.Synced;
@@ -868,7 +888,7 @@ internal sealed class AppModel
             var wait = Math.Max(60UL, e.retryAfterSecs);
             _rateLimitUntil = DateTimeOffset.UtcNow.AddSeconds(wait);
             Sync = SyncKind.Failed;
-            SyncError = $"{e.provider} membatasi permintaan sementara (HTTP 429). Sync otomatis dijeda {Math.Ceiling(wait / 60.0)} menit.";
+            SyncError = $"{SyncStore.Display(e.provider)} membatasi permintaan sementara (HTTP 429). Sync otomatis dijeda {Math.Ceiling(wait / 60.0)} menit.";
         }
         catch (CoreException.CloudAuth e)
         {
@@ -979,6 +999,21 @@ internal sealed class AppModel
         catch { }
     }
 
+    // MARK: Metadata diagram database (tata letak, warna/grup, keterangan) — ikut sync
+
+    public string? GetDbMeta() => _vault?.DbMeta();
+    public void SaveDbMeta(string json)
+    {
+        try
+        {
+            _vault?.SetDbMeta(json);
+            _apiSyncCts?.Cancel();
+            var cts = _apiSyncCts = new CancellationTokenSource();
+            _ = Task.Delay(15_000, cts.Token).ContinueWith(t => { if (!t.IsCanceled) _dq.TryEnqueue(ScheduleSync); });
+        }
+        catch { }
+    }
+
     public TeamApiBundle[] TeamApiBundles() => _vault?.TeamApiBundles() ?? [];
 
     public void TeamSetApiShared(string teamId, string? json)
@@ -996,7 +1031,7 @@ internal sealed class AppModel
     public TeamProposalItem[] TeamProposals(string teamId) => _vault?.TeamProposals(teamId) ?? [];
 
     private static NextcloudAccount RequireNextcloud() =>
-        (Nextcloud.Current ?? throw new Exception("Hubungkan akun GoCloud (Nextcloud) terlebih dahulu di menu Akun.")).ToCore();
+        (Nextcloud.Current ?? throw new Exception("Hubungkan akun GoCloud/Nextcloud terlebih dahulu di menu Akun.")).ToCore();
 
     public async Task<TeamSummary> TeamCreate(string name)
     {

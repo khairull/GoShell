@@ -242,7 +242,7 @@ internal sealed class ShellPage : Grid
         {
             Btn("\uE713", Theme.Accent3, "Pengaturan", () => M.Navigate(Section.Account)),
             Btn(G.Sync, syncWarn ? Theme.Orange : Theme.Accent2,
-                M.AccountEmail == null ? "Sinkron — hubungkan GoCloud / Google" : $"Sinkronkan sekarang ({M.SyncStatusText})",
+                M.AccountEmail == null ? "Sinkron — hubungkan GoCloud/Nextcloud atau Google Drive" : $"Sinkronkan sekarang ({M.SyncStatusText})",
                 () => { if (M.AccountEmail == null || syncWarn) M.Navigate(Section.Account); else M.SyncNow(); }),
             Btn(G.Lock, Theme.Orange, "Kunci vault (Ctrl+Shift+L)", M.Lock),
             Btn(G.Info, Theme.Accent, "Tentang", () => _ = AboutDialog.Show()),

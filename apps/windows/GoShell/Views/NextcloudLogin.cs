@@ -18,17 +18,17 @@ internal static class NextcloudLogin
         var server = Ui.Field("https://nextcloud.contoh.go.id", initial, mono: true);
         server.Loaded += (_, _) => { server.Focus(FocusState.Programmatic); server.SelectionStart = server.Text.Length; };
         var info = Ui.Secondary("Login dilakukan di browser (termasuk 2FA). GoShell hanya menerima app password khusus yang bisa dicabut dari Settings → Security di Nextcloud. Yang disimpan di Nextcloud hanya vault yang sudah terenkripsi di PC ini (folder GoShell).", 12, true);
-        var d = Ui.Dialog("Hubungkan Nextcloud / GoCloud", Ui.Col(10, server, info).With(c => c.Width = 420), "Lanjut ke browser");
+        var d = Ui.Dialog("Hubungkan GoCloud/Nextcloud", Ui.Col(10, server, info).With(c => c.Width = 420), "Lanjut ke browser");
         if (await d.ShowAsync() != ContentDialogResult.Primary) return (false, false);
         var url = server.Text.Trim();
         if (url.Equals("https://", StringComparison.OrdinalIgnoreCase) || url.Length <= 8)
         {
-            App.Model.Flash("Masukkan alamat lengkap server Nextcloud/GoCloud (mis. https://cloud.domain.go.id)");
+            App.Model.Flash("Masukkan alamat lengkap server GoCloud/Nextcloud (mis. https://cloud.domain.go.id)");
             return (false, false);
         }
 
         using var cts = new CancellationTokenSource();
-        var wait = Ui.Dialog("Menunggu login GoCloud",
+        var wait = Ui.Dialog("Menunggu login GoCloud/Nextcloud",
             Ui.Col(12, new ProgressRing { IsActive = true, Width = 28, Height = 28 },
                 Ui.Secondary("Selesaikan login dan klik \"Grant access\" di browser. Jendela ini tertutup otomatis setelah berhasil.", 12.5, true).With(t => { t.MaxWidth = 360; t.TextAlignment = TextAlignment.Center; })),
             null, "Batal");

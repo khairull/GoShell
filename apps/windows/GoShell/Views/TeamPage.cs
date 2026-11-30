@@ -51,7 +51,7 @@ internal sealed class TeamPage : PageBase
         {
             var goAcc = Ui.Primary("Buka Pengaturan Akun", G.Cloud, () => M.Navigate(Section.Account));
             _body.Children.Add(Ui.Card(Ui.Col(10,
-                Ui.Row(8, Ui.Icon(G.Cloud, 18, Theme.Brush(Theme.Accent)), Ui.Text("Hubungkan GoCloud (Nextcloud) terlebih dahulu", 15, FontWeights.SemiBold)),
+                Ui.Row(8, Ui.Icon(G.Cloud, 18, Theme.Brush(Theme.Accent)), Ui.Text("Hubungkan GoCloud/Nextcloud terlebih dahulu", 15, FontWeights.SemiBold)),
                 Ui.Secondary("Fitur Team v0.2.2 menggunakan berbagi folder terenkripsi lewat GoCloud/Nextcloud (dukungan Google Drive menyusul di versi berikutnya).", 13, true),
                 goAcc.With(b => b.HorizontalAlignment = HorizontalAlignment.Left))));
             return;
@@ -643,7 +643,7 @@ internal sealed class TeamPage : PageBase
                 changed++;
             }
             await M.TeamSyncAll();
-            M.Flash($"{changed} aset team diperbarui & disinkronkan ke GoCloud");
+            M.Flash($"{changed} aset team diperbarui & disinkronkan ke GoCloud/Nextcloud");
         }
         catch (Exception e) { M.Flash("Gagal menyinkronkan aset team: " + Errors.Text(e)); }
         finally { _busy = false; Render(); }
@@ -677,7 +677,7 @@ internal sealed class TeamPage : PageBase
         var dlg = new ContentDialog
         {
             Title = "Buat Team Baru",
-            Content = Ui.Col(8, Ui.Secondary("Akun GoCloud Anda akan menjadi Ketua team ini.", 12.5, true), box),
+            Content = Ui.Col(8, Ui.Secondary("Akun GoCloud/Nextcloud Anda akan menjadi Ketua team ini.", 12.5, true), box),
             PrimaryButtonText = "Buat Team", CloseButtonText = "Batal", DefaultButton = ContentDialogButton.Primary,
             XamlRoot = App.Window?.Content?.XamlRoot,
         };
@@ -695,7 +695,7 @@ internal sealed class TeamPage : PageBase
 
     private async Task InviteDialog(TeamSummary t)
     {
-        var box = Ui.Field("Username atau email akun Nextcloud/GoCloud");
+        var box = Ui.Field("Username atau email akun GoCloud/Nextcloud");
         var dlg = new ContentDialog
         {
             Title = $"Undang Anggota ke {t.Name}",
@@ -754,7 +754,7 @@ internal sealed class TeamPage : PageBase
         {
             Title = "Gabung Team",
             Content = Ui.Col(8,
-                Ui.Secondary("Masukkan kode undangan sekali pakai yang diberikan oleh Ketua team. Pastikan Anda login di server GoCloud yang sama.", 12.5, true),
+                Ui.Secondary("Masukkan kode undangan sekali pakai yang diberikan oleh Ketua team. Pastikan Anda login di server GoCloud/Nextcloud yang sama.", 12.5, true),
                 box),
             PrimaryButtonText = "Gabung", CloseButtonText = "Batal", DefaultButton = ContentDialogButton.Primary,
             XamlRoot = App.Window?.Content?.XamlRoot,

@@ -92,6 +92,7 @@ internal sealed class DatabasePage : PageBase
         UIElement? diffBtn = sqlWorkspaces.Count >= 1
             ? Ui.Secondary("Schema Diff", G.Structure, () => _ = SchemaDiffDialog(sqlWorkspaces))
             : null;
+        if (diffBtn != null) ToolTipService.SetToolTip(diffBtn, "Bandingkan skema antar-database atau dengan snapshot yang tersimpan");
         if (diffBtn is Button db) db.Padding = new Thickness(9, 4, 9, 5);
 
         var scroller = new ScrollViewer
@@ -144,10 +145,13 @@ internal sealed class DatabasePage : PageBase
         importBtn.Flyout = impMenu;
 
         var previewBtn = Ui.ToolIcon(G.Document, "Pratinjau cepat file lokal (.csv, .json, .sqlite)", () => _ = PreviewLocalDataFileDialog());
+        var snapDiffBtn = Ui.ToolIcon(G.Structure, "Schema Diff & snapshot skema (bandingkan tanpa harus membuka koneksi)",
+            () => _ = SchemaDiffDialog(M.DbWorkspaces.Where(w => w.State == DbWorkspace.Status.Ready && w.Conn.Engine.IsSql()).ToList()));
 
         var header = Ui.Header("Database", "PostgreSQL, MySQL, SQL Server, SQLite, Redis, MongoDB, ClickHouse — multi-tab, langsung atau lewat tunnel SSH.",
             TeamUi.ScopeFilter(_scopeFilter, i => { _scopeFilter = i; RenderList(); }),
             previewBtn,
+            snapDiffBtn,
             importBtn,
             Ui.Primary("Baru", G.Add, () => _ = PickEngine()).With(b => ToolTipService.SetToolTip(b, "Tambah Koneksi Database Baru")));
         var col = Ui.Col(22, header);
@@ -966,10 +970,10 @@ internal sealed class DatabasePage : PageBase
 
     private UIElement Diagram(DbWorkspace ws)
     {
-        if (ws.DiagramLoading || ws.DiagramTables == null || ws.DiagramDb != ws.SelectedDb)
-            return Ui.Col(10, new ProgressRing { IsActive = true, Width = 28, Height = 28 }, Ui.Secondary("Memuat skema & relasi tabel untuk diagram…"))
+        if (ws.DiagramLoading || ws.DiagramSnapshot == null || ws.DiagramDb != ws.SelectedDb)
+            return Ui.Col(10, new ProgressRing { IsActive = true, Width = 28, Height = 28 }, Ui.Secondary(ws.DiagramProgress ?? "Memuat skema, indeks & relasi tabel untuk diagram…"))
                 .With(c => { c.HorizontalAlignment = HorizontalAlignment.Center; c.VerticalAlignment = VerticalAlignment.Center; });
-        return new DbDiagramView(ws.DiagramDb ?? "database", ws.DiagramTables, ws.DiagramRelations ?? []);
+        return new DbDiagramView(ws, ws.DiagramSnapshot);
     }
 
     private UIElement ExportMenu(DbWorkspace ws)
@@ -1370,44 +1374,129 @@ internal sealed class DatabasePage : PageBase
         catch (Exception e) { M.Flash("Impor data gagal: " + Errors.Text(e)); }
     }
 
+    private sealed record DiffSide(string Label, DbWorkspace? Ws, SnapshotInfo? Snap)
+    {
+        public async Task<SchemaSnapshot> GetAsync() =>
+            Ws != null ? await Ws.CaptureSchemaAsync() : SchemaSnapshotStore.Load(Snap!.Path);
+    }
+
+    /// <summary>
+    /// Schema Diff: bandingkan dua sumber — tab database yang sedang terbuka ("live") maupun snapshot tersimpan —
+    /// lalu susun draf SQL migrasi untuk sisi target (perintah DROP dikomentari).
+    /// </summary>
     private async Task SchemaDiffDialog(List<DbWorkspace> sqlWorkspaces)
     {
-        if (sqlWorkspaces.Count < 2)
-        {
-            M.Flash("Buka minimal 2 koneksi database SQL dalam tab (mis. Staging & Produksi) untuk membandingkan Schema Diff");
-            return;
-        }
         var srcBox = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch };
         var dstBox = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch };
-        foreach (var w in sqlWorkspaces)
+        var summary = Ui.Secondary("Pilih Sumber (acuan) & Target, lalu klik Bandingkan.", 12, true);
+
+        void Fill(int srcSel = 0, int dstSel = 1)
         {
-            var lbl = $"{w.Conn.Title()} ({w.SelectedDb ?? w.ActiveDatabase ?? "-"})";
-            srcBox.Items.Add(new ComboBoxItem { Content = lbl, Tag = w });
-            dstBox.Items.Add(new ComboBoxItem { Content = lbl, Tag = w });
+            var sides = new List<DiffSide>();
+            foreach (var w in sqlWorkspaces)
+                sides.Add(new DiffSide($"● Live: {w.Conn.Title()} ({w.SelectedDb ?? w.ActiveDatabase ?? "-"})", w, null));
+            foreach (var sn in SchemaSnapshotStore.List())
+                sides.Add(new DiffSide($"📷 Snapshot: {sn.Title} · {sn.Tables} tabel", null, sn));
+            foreach (var box in new[] { srcBox, dstBox })
+            {
+                box.Items.Clear();
+                foreach (var sd in sides) box.Items.Add(new ComboBoxItem { Content = sd.Label, Tag = sd });
+            }
+            if (sides.Count > 0) srcBox.SelectedIndex = Math.Clamp(srcSel, 0, sides.Count - 1);
+            if (sides.Count > 1) dstBox.SelectedIndex = Math.Clamp(dstSel, 0, sides.Count - 1);
+            if (sides.Count < 2)
+                summary.Text = "Perlu dua sumber: buka 2 tab database SQL, atau ambil snapshot dulu (tombol Snapshot di tab Diagram / menu Snapshot di sini).";
         }
-        srcBox.SelectedIndex = 0;
-        dstBox.SelectedIndex = 1;
+        Fill();
+        DiffSide? Sel(ComboBox b) => (b.SelectedItem as ComboBoxItem)?.Tag as DiffSide;
+
+        var snapMenu = new MenuFlyout();
+        void MI(string text, string glyph, Func<Task> act)
+        {
+            var mi = new MenuFlyoutItem { Text = text, Icon = new FontIcon { Glyph = glyph } };
+            mi.Click += async (_, _) => { try { await act(); } catch (Exception e) { summary.Text = Errors.Text(e); } };
+            snapMenu.Items.Add(mi);
+        }
+        MI("Ambil snapshot dari Sumber (live)", G.History, async () =>
+        {
+            if (Sel(srcBox) is not { Ws: { } w }) { summary.Text = "Pilih tab database live sebagai Sumber untuk diambil snapshot-nya."; return; }
+            summary.Text = "Mengambil snapshot…";
+            var snap = await w.CaptureSchemaAsync();
+            SchemaSnapshotStore.Save(snap, w.Conn.Id);
+            Fill(srcBox.SelectedIndex, dstBox.SelectedIndex);
+            summary.Text = $"Snapshot {snap.Database} ({snap.Tables.Count} tabel) disimpan.";
+        });
+        MI("Impor snapshot (.json)…", G.Upload, async () =>
+        {
+            var picker = new Windows.Storage.Pickers.FileOpenPicker();
+            picker.FileTypeFilter.Add(".json");
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, App.Window!.Hwnd);
+            if (await picker.PickSingleFileAsync() is not { } f) return;
+            SchemaSnapshotStore.Import(f.Path);
+            Fill(srcBox.SelectedIndex, dstBox.SelectedIndex);
+            summary.Text = $"Snapshot {f.Name} diimpor.";
+        });
+        MI("Ekspor Sumber sebagai snapshot (.json)…", G.Download, async () =>
+        {
+            if (Sel(srcBox) is not { } sd) return;
+            var snap = await sd.GetAsync();
+            var picker = new Windows.Storage.Pickers.FileSavePicker { SuggestedFileName = $"snapshot-{snap.Database}-{snap.TakenAt:yyyyMMdd-HHmm}" };
+            picker.FileTypeChoices.Add("Snapshot skema GoShell", [".json"]);
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, App.Window!.Hwnd);
+            if (await picker.PickSaveFileAsync() is not { } f) return;
+            SchemaSnapshotStore.Export(snap, f.Path);
+            summary.Text = $"Snapshot diekspor ke {f.Name} (struktur saja, tanpa data & kredensial).";
+        });
+        snapMenu.Items.Add(new MenuFlyoutSeparator());
+        MI("Hapus snapshot Sumber", G.Delete, () =>
+        {
+            if (Sel(srcBox) is not { Snap: { } sn }) { summary.Text = "Pilih snapshot sebagai Sumber untuk dihapus."; return Task.CompletedTask; }
+            SchemaSnapshotStore.Delete(sn.Path);
+            Fill();
+            summary.Text = "Snapshot dihapus.";
+            return Task.CompletedTask;
+        });
+        var snapBtn = new DropDownButton
+        {
+            Content = Ui.Row(6, Ui.Icon(G.History, 13, Theme.Text), Ui.Text("Snapshot", 13, FontWeights.SemiBold)),
+            Flyout = snapMenu,
+            Background = Theme.Ink(0.07), BorderBrush = Theme.Ink(0.08), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8),
+        };
 
         var diffList = Ui.Col(4);
-        var sqlOut = new TextBox { IsReadOnly = true, AcceptsReturn = true, FontFamily = Theme.MonoFont, FontSize = 11.5, Height = 180 };
+        var sqlOut = new TextBox { IsReadOnly = true, AcceptsReturn = true, FontFamily = Theme.MonoFont, FontSize = 11.5, Height = 190 };
         var busy = new ProgressRing { Width = 16, Height = 16, IsActive = false };
-        var summary = Ui.Secondary("Pilih Database Sumber (acuan) & Target, lalu klik Bandingkan.", 12);
 
+        var swapBtn = Ui.IconBtn(G.Sync, "Tukar Sumber & Target", () =>
+        {
+            var (a, b) = (srcBox.SelectedIndex, dstBox.SelectedIndex);
+            srcBox.SelectedIndex = b; dstBox.SelectedIndex = a;
+        });
         var runDiffBtn = Ui.Primary("Bandingkan", G.Structure, async () =>
         {
-            if ((srcBox.SelectedItem as ComboBoxItem)?.Tag is not DbWorkspace s || (dstBox.SelectedItem as ComboBoxItem)?.Tag is not DbWorkspace d) return;
-            if (s == d) { summary.Text = "Pilih dua tab database yang berbeda."; return; }
+            if (Sel(srcBox) is not { } s || Sel(dstBox) is not { } d) return;
+            if (srcBox.SelectedIndex == dstBox.SelectedIndex) { summary.Text = "Pilih dua sumber yang berbeda."; return; }
             busy.IsActive = true;
             diffList.Children.Clear();
+            summary.Text = "Membaca skema kedua sisi…";
             try
             {
-                var (diffs, migSql) = await s.CompareSchemaWithAsync(d);
-                summary.Text = diffs.Count == 0 ? "Skema identik — tidak ada perbedaan tabel/kolom." : $"Ditemukan {diffs.Count} perbedaan struktur:";
-                foreach (var item in diffs.Take(200))
+                var src = await s.GetAsync();
+                var dst = await d.GetAsync();
+                var (diffs, migSql) = SchemaDiff.Compare(src, dst);
+                int add = diffs.Count(x => x.Kind == "+"), chg = diffs.Count(x => x.Kind == "~"), del = diffs.Count(x => x.Kind == "-");
+                summary.Text = diffs.Count == 0
+                    ? "Skema identik — tidak ada perbedaan tabel, kolom, indeks, maupun relasi."
+                    : $"{diffs.Count} perbedaan: {add} perlu ditambah, {chg} berubah, {del} hanya ada di target.";
+                if (src.Warnings.Concat(dst.Warnings).Distinct().ToList() is { Count: > 0 } warn)
+                    summary.Text += "  ⚠ " + string.Join(" ", warn.Take(2));
+                foreach (var item in diffs.Take(300))
                 {
                     var clr = item.Kind == "+" ? Theme.Green : item.Kind == "~" ? Theme.Orange : "#E5484D";
-                    diffList.Children.Add(Ui.Row(8, Ui.Badge(item.Kind, clr), Ui.Text(item.Table, 12, FontWeights.SemiBold, mono: true), Ui.Text(item.Detail, 12, fg: Theme.Text2)));
+                    diffList.Children.Add(Ui.Columns("Auto,Auto,*", 8, Ui.Badge(item.Kind, clr), Ui.Text(item.Table, 12, FontWeights.SemiBold, mono: true),
+                        Ui.Text(item.Detail, 12, fg: Theme.Text2).With(t => t.TextWrapping = TextWrapping.Wrap)));
                 }
+                if (diffs.Count > 300) diffList.Children.Add(Ui.Secondary($"… {diffs.Count - 300} perbedaan lainnya ada di draf SQL.", 11.5));
                 sqlOut.Text = migSql.Replace("\r\n", "\n").Replace("\r", "\n").Replace("\n", "\r\n");
             }
             catch (Exception e) { summary.Text = "Gagal membandingkan: " + Errors.Text(e); }
@@ -1415,14 +1504,14 @@ internal sealed class DatabasePage : PageBase
         });
 
         var body = Ui.Col(10,
-            Ui.Columns("*,Auto,*", 8, Ui.Col(4, Ui.Caps("Sumber (Acuan)"), srcBox), Ui.Icon(G.Forward, 14, Theme.Text3).With(i => i.VerticalAlignment = VerticalAlignment.Bottom), Ui.Col(4, Ui.Caps("Target (Dibandingkan)"), dstBox)),
-            Ui.Row(8, runDiffBtn, busy, summary),
-            new ScrollViewer { Content = diffList, MaxHeight = 170 },
-            Ui.Caps("Draf SQL Migrasi (ALTER / CREATE)"),
+            Ui.Columns("*,Auto,*", 8, Ui.Col(4, Ui.Caps("Sumber (acuan)"), srcBox), swapBtn.With(b => b.VerticalAlignment = VerticalAlignment.Bottom), Ui.Col(4, Ui.Caps("Target (disesuaikan)"), dstBox)),
+            Ui.Columns("Auto,Auto,*,Auto", 8, runDiffBtn, busy, summary, snapBtn),
+            new ScrollViewer { Content = diffList, MaxHeight = 200 },
+            Ui.Caps("Draf SQL migrasi untuk Target (periksa dulu sebelum dijalankan)"),
             sqlOut);
-        body.Width = 680;
-        var dlg = Ui.Dialog("Schema Diff Antar-Database", body, "Salin SQL Migrasi", "Tutup");
-        dlg.Resources["ContentDialogMaxWidth"] = 760.0;
+        body.Width = 760;
+        var dlg = Ui.Dialog("Schema Diff", body, "Salin SQL Migrasi", "Tutup");
+        dlg.Resources["ContentDialogMaxWidth"] = 840.0;
         if (await dlg.ShowAsync() == ContentDialogResult.Primary && !string.IsNullOrWhiteSpace(sqlOut.Text))
         {
             Ui.CopyText(sqlOut.Text);

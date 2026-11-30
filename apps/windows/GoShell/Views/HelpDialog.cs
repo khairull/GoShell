@@ -30,12 +30,12 @@ internal static class HelpDialog
                     "OpenSSH Client bawaan Windows (untuk sesi terminal SSH). Jika belum aktif: buka Settings Windows → System → Optional features → pasang \"OpenSSH Client\".",
                     "Microsoft Edge WebView2 Runtime (sudah terpasang otomatis di Windows 11 dan Windows 10 terbaru).",
                     "Opsional: FortiClient VPN atau Palo Alto GlobalProtect bila server kantor berada di balik jaringan VPN.",
-                    "Opsional: Akun GoCloud (Nextcloud) dan/atau Google Drive bila ingin menyinkronkan Vault antar perangkat atau memakai fitur Team.",
+                    "Opsional: Akun GoCloud/Nextcloud dan/atau Google Drive bila ingin menyinkronkan Vault antar perangkat atau memakai fitur Team.",
                 ]),
                 new("Langkah Awal Saat Pertama Kali Membuka GoShell", [
                     "1. Jalankan installer GoShell (dipasang per-user di %LOCALAPPDATA%\\Programs\\GoShell tanpa perlu hak Administrator).",
                     "2. Pilih \"Buat Vault Baru\" lalu buat Master Password yang kuat — seluruh host, password, SSH key, database, dan koleksi API dienkripsi lokal memakai Argon2id + XChaCha20-Poly1305.",
-                    "3. Atau pilih \"Pulihkan dari Cloud\" jika Anda sudah pernah menyinkronkan Vault GoShell di GoCloud / Google Drive pada perangkat lain.",
+                    "3. Atau pilih \"Pulihkan dari Cloud\" jika Anda sudah pernah menyinkronkan Vault GoShell di GoCloud/Nextcloud atau Google Drive pada perangkat lain.",
                     "4. Aktifkan Windows Hello (PIN / Sidik Jari / Wajah) di menu Akun agar membuka kunci Vault jauh lebih cepat namun tetap aman (kunci dibungkus lewat TPM).",
                 ], Tip: "Master Password tidak pernah dikirim ke server mana pun. Pastikan Anda mengingatnya atau menyimpannya di tempat aman karena tidak ada fitur reset password dari server."),
             ]),
@@ -169,7 +169,7 @@ internal static class HelpDialog
             "Zero-knowledge sync lewat GoCloud/Nextcloud & Google Drive serta kolaborasi Team berbasis peran Ketua, Admin, dan Anggota.",
             [
                 new("Sinkronisasi Cloud (Zero-Knowledge)", [
-                    "Hubungkan GoCloud (Nextcloud Login Flow v2) dan/atau Google Drive di menu Akun. Hanya berkas Vault yang sudah terenkripsi di PC yang diunggah — penyedia cloud tidak bisa membaca isinya.",
+                    "Hubungkan GoCloud/Nextcloud (Login Flow v2) dan/atau Google Drive di menu Akun. Hanya berkas Vault yang sudah terenkripsi di PC yang diunggah — penyedia cloud tidak bisa membaca isinya.",
                     "Profil akun Nextcloud otomatis menampilkan Nama Lengkap (Fullname) atau Email Anda.",
                 ]),
                 new("Kolaborasi Team: Ketua, Admin & Anggota", [

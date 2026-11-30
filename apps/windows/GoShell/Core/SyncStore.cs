@@ -9,16 +9,16 @@ namespace GoShell;
 internal enum SyncProvider { Nextcloud, Google }
 
 /// <summary>
-/// Penyedia salinan vault terenkripsi yang terhubung di PC ini: GoCloud (Nextcloud) dan/atau Google Drive.
+/// Penyedia salinan vault terenkripsi yang terhubung di PC ini: GoCloud/Nextcloud dan/atau Google Drive.
 /// Gabung & unggah dikerjakan core (<c>Vault.sync</c>); kelas ini hanya menyimpan pilihan penyedia dan menyiapkan
-/// kredensial (app password GoCloud dari Credential Manager, access token Google yang masih berlaku).
+/// kredensial (app password GoCloud/Nextcloud dari Credential Manager, access token Google yang masih berlaku).
 /// </summary>
 internal static class SyncStore
 {
     private const string Key = "sync.providers";
     private const string LegacyKey = "sync.provider";
 
-    /// <summary>Penyedia yang terhubung, urutan tetap: GoCloud dulu, lalu Google.</summary>
+    /// <summary>Penyedia yang terhubung, urutan tetap: GoCloud/Nextcloud dulu, lalu Google.</summary>
     public static IReadOnlyList<SyncProvider> Providers
     {
         get
@@ -45,17 +45,20 @@ internal static class SyncStore
     public static void Remove(SyncProvider p) => Save(Providers.Where(x => x != p));
     public static bool Has(SyncProvider p) => Providers.Contains(p);
 
-    public static string NameOf(SyncProvider p) => p == SyncProvider.Nextcloud ? "GoCloud" : "Google Drive";
+    public static string NameOf(SyncProvider p) => p == SyncProvider.Nextcloud ? "GoCloud/Nextcloud" : "Google Drive";
 
     /// <summary>Nama penyedia dari core (error <c>CloudAuth</c>, laporan sync) → enum.</summary>
     public static SyncProvider? FromName(string name) => name switch
     {
-        "GoCloud" => SyncProvider.Nextcloud,
+        "GoCloud" or "GoCloud/Nextcloud" or "Nextcloud" => SyncProvider.Nextcloud,
         "Google Drive" => SyncProvider.Google,
         _ => null,
     };
 
-    /// <summary>Nama semua penyedia aktif, mis. "GoCloud + Google Drive".</summary>
+    /// <summary>Nama tampilan untuk nama penyedia dari core (mis. "GoCloud" → "GoCloud/Nextcloud").</summary>
+    public static string Display(string coreName) => FromName(coreName) is { } p ? NameOf(p) : coreName;
+
+    /// <summary>Nama semua penyedia aktif, mis. "GoCloud/Nextcloud + Google Drive".</summary>
     public static string Name => Providers.Count == 0 ? "cloud" : string.Join(" + ", Providers.Select(NameOf));
 
     public static bool HasCredentials(SyncProvider p) => p == SyncProvider.Nextcloud ? Nextcloud.Connected : GoogleTokens.HasRefreshToken;
