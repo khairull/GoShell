@@ -20,6 +20,8 @@ internal sealed class ApiKv
     public string Value { get; set; } = "";
     public bool Enabled { get; set; } = true;
     public bool IsSecret { get; set; }
+    /// <summary>Catatan bebas per baris (kolom Keterangan di tabel Params/Headers).</summary>
+    public string Description { get; set; } = "";
 }
 
 internal sealed class ApiMultipartField
@@ -357,6 +359,31 @@ internal static class ApiClientEngine
         }
     }
 
+    /// <summary>Batas waktu cadangan di sisi UI: timeout request + 15 detik (penangkal proses jaringan yang macet sinkron).</summary>
+    public static TimeSpan HardLimit(ApiRequestItem req) => TimeSpan.FromSeconds(Math.Clamp(req.TimeoutSecs <= 0 ? 60 : req.TimeoutSecs, 5, 300) + 15);
+
+    /// <summary>
+    /// Kirim di thread pool lalu tunggu dengan pembatalan & batas waktu cadangan. Pembatalan langsung memutus penantian
+    /// walaupun proses jaringan di belakangnya masih tertahan (mis. deteksi proxy otomatis WPAD yang memblokir sinkron).
+    /// </summary>
+    public static async Task<ApiResponseResult> SendDetachedAsync(ApiRequestItem req, ApiEnvironment? env, CancellationToken ct)
+    {
+        var sw = Stopwatch.StartNew();
+        try
+        {
+            return await Task.Run(() => SendAsync(req, env, ct), ct).WaitAsync(HardLimit(req), ct);
+        }
+        catch (OperationCanceledException)
+        {
+            return EmptyError("Dibatalkan", sw.ElapsedMilliseconds, "Permintaan dibatalkan");
+        }
+        catch (TimeoutException)
+        {
+            return EmptyError("Timeout", sw.ElapsedMilliseconds,
+                "Tidak ada jawaban dalam batas waktu. Bila jaringan memakai proxy, isi alamat proxy di tab Opsi agar tidak bergantung pada deteksi proxy otomatis Windows.");
+        }
+    }
+
     private static ApiResponseResult EmptyError(string reason, long ms, string error) =>
         new(0, reason, ms, 0, "", [], "", [], [], [], [], error);
 
@@ -461,7 +488,8 @@ internal static class ApiClientEngine
     {
         try
         {
-            using var doc = JsonDocument.Parse(raw);
+            // Sebagian server mengirim BOM UTF-8 di awal body; JsonDocument menolaknya
+            using var doc = JsonDocument.Parse(raw.TrimStart('﻿'));
             return JsonSerializer.Serialize(doc.RootElement, JsonOpts);
         }
         catch { return raw; }

@@ -241,6 +241,27 @@ internal sealed class AppModel
             v.UpsertHost(old == null ? h : h with { Id = old.Id });
         }
         Open(v);
+        // GOSHELL_DEMO_API=<base url> : isi API Client dengan koleksi contoh (hanya bila masih kosong)
+        if (Environment.GetEnvironmentVariable("GOSHELL_DEMO_API") is { Length: > 0 } apiBase && string.IsNullOrEmpty(GetApiStore()))
+        {
+            var st = new ApiStoreData();
+            var prod = new ApiEnvironment { Name = "Produksi", Variables = [new ApiKv { Key = "base_url", Value = apiBase }, new ApiKv { Key = "unit", Value = "BKD" }, new ApiKv { Key = "token", Value = "demo-token" }] };
+            st.Environments.Add(prod);
+            st.Environments.Add(new ApiEnvironment { Name = "Staging", Variables = [new ApiKv { Key = "base_url", Value = "https://staging.contoh.go.id" }] });
+            st.ActiveEnvId = prod.Id;
+            st.Requests.Add(new ApiRequestItem
+            {
+                Name = "Daftar pegawai", Collection = "SIMPEG", Method = "GET", Url = "{{base_url}}/pegawai.json",
+                Params = [new ApiKv { Key = "unit", Value = "{{unit}}", Description = "Kode OPD" }, new ApiKv { Key = "page", Value = "1" }],
+                Headers = [new ApiKv { Key = "Accept", Value = "application/json" }], AuthKind = "bearer", AuthToken = "{{token}}",
+            });
+            st.Requests.Add(new ApiRequestItem { Name = "Login SSO", Collection = "SIMPEG", Method = "POST", Url = "{{base_url}}/login", BodyKind = "json", BodyText = "{\n  \"username\": \"demo\"\n}" });
+            st.Requests.Add(new ApiRequestItem { Name = "Ubah data pegawai", Collection = "SIMPEG", Method = "PUT", Url = "{{base_url}}/pegawai/1" });
+            st.Requests.Add(new ApiRequestItem { Name = "Hapus cuti", Collection = "SIMPEG", Method = "DELETE", Url = "{{base_url}}/cuti/7" });
+            st.Requests.Add(new ApiRequestItem { Name = "Status dokumen", Collection = "Besign", Method = "GET", Url = "{{base_url}}/dokumen/123/status" });
+            st.Requests.Add(new ApiRequestItem { Name = "Cari halaman", Collection = "Wiki GraphQL", Method = "POST", Url = "{{base_url}}/graphql", BodyKind = "graphql", BodyText = "query { pages { list { id title } } }" });
+            SaveApiStore(System.Text.Json.JsonSerializer.Serialize(st));
+        }
         if (Environment.GetEnvironmentVariable("GOSHELL_DEMO_SECTION") is { Length: > 0 } sec && Enum.TryParse<Section>(sec, true, out var s)) Navigate(s);
         var test = Hosts.FirstOrDefault(x => x.Label == "server-tes");
         if (Environment.GetEnvironmentVariable("GOSHELL_DEMO_LIGHT") == "1") SetAppearance("light");

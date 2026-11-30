@@ -468,15 +468,40 @@ internal sealed class HostsPage : PageBase
         if (r.State == HostUpdates.State.Failed)
         {
             var b = Ui.Badge("Cek gagal", "#64748B");
-            ToolTipService.SetToolTip(b, r.Error ?? "Gagal memeriksa pembaruan");
+            ToolTipService.SetToolTip(b, (r.Error ?? "Gagal memeriksa pembaruan") + "\n\nDicek " + Ago(r.At));
             return b;
         }
         if (r.Info is not { } info) return null;
+        var footer = "\n\nDicek " + Ago(r.At)
+            + (info.CacheAgeSecs is { } age ? (age == 0 ? " · daftar paket baru diambil dari repo" : $" · data paket dari {AgeText(age)} lalu") : "");
+        // Manajer paket tidak dikenali (mis. Gentoo, NixOS, macOS)
+        if (string.IsNullOrEmpty(info.Manager))
+        {
+            var un = Ui.Badge("Tidak didukung", "#64748B");
+            ToolTipService.SetToolTip(un, "Manajer paket server ini belum didukung untuk cek update.\n" +
+                "Didukung: apt, dnf, yum, zypper, pacman, apk, xbps, pkg (FreeBSD)." + footer);
+            return un;
+        }
+        // Manajer paket gagal membaca repo dan tidak ada paket yang terbaca
+        if (info.Error.Length > 0 && info.Total == 0)
+        {
+            var fb = Ui.Badge("Cek gagal", "#64748B");
+            ToolTipService.SetToolTip(fb, $"{info.Manager} gagal membaca daftar pembaruan:\n{info.Error}" + footer);
+            return fb;
+        }
+        var staleNote = info.Stale
+            ? $"\n⚠ Data paket di server sudah lama atau tidak ada; perbarui dulu dengan sudo ({RefreshHint(info.Manager)}) agar hasil akurat."
+            : "";
         if (info.Total == 0 && !info.RebootRequired)
         {
-            if (string.IsNullOrEmpty(info.Manager)) return null;
+            if (info.Stale)
+            {
+                var st = Ui.Badge("? Data lama", Theme.Orange);
+                ToolTipService.SetToolTip(st, $"Tidak ada update di data paket ({info.Manager}), tetapi data itu belum tentu terbaru." + staleNote + footer);
+                return st;
+            }
             var ok = Ui.Badge("✓ Terbaru", Theme.Green);
-            ToolTipService.SetToolTip(ok, $"Semua paket ({info.Manager}) sudah terbaru");
+            ToolTipService.SetToolTip(ok, $"Semua paket ({info.Manager}) sudah terbaru" + footer);
             return ok;
         }
         var color = info.Security > 0 || info.RebootRequired ? "#E5484D" : Theme.Orange;
@@ -484,13 +509,42 @@ internal sealed class HostsPage : PageBase
             ? (info.Security > 0 ? $"↑ {info.Total} ({info.Security} sec)" : $"↑ {info.Total} update")
             : "↻ Perlu reboot";
         if (info.Total > 0 && info.RebootRequired) text += " · ↻";
+        if (info.Stale) text += " ?";
         var badge = Ui.Badge(text, color);
         var tip = $"{info.Total} paket perlu diperbarui ({info.Manager})"
             + (info.Security > 0 ? $" — {info.Security} keamanan" : "")
-            + (info.RebootRequired ? "\n⚠ Server meminta reboot (/var/run/reboot-required)" : "")
-            + (info.Packages.Length > 0 ? "\n\n" + string.Join("\n", info.Packages.Take(20)) + (info.Total > 20 ? $"\n… dan {info.Total - 20} lainnya" : "") : "");
+            + (info.RebootRequired ? "\n⚠ Server perlu reboot (kernel/pustaka inti sudah diperbarui)" : "")
+            + staleNote
+            + (info.Packages.Length > 0 ? "\n\n" + string.Join("\n", info.Packages.Take(20)) + (info.Total > 20 ? $"\n… dan {info.Total - 20} lainnya" : "") : "")
+            + footer;
         ToolTipService.SetToolTip(badge, tip);
         return badge;
+    }
+
+    private static string RefreshHint(string manager) => manager switch
+    {
+        "apt" => "sudo apt update",
+        "apk" => "sudo apk update",
+        "pacman" => "sudo pacman -Sy, atau pasang pacman-contrib",
+        "zypper" => "sudo zypper refresh",
+        "pkg" => "sudo pkg update",
+        "dnf" => "sudo dnf makecache",
+        "yum" => "sudo yum makecache",
+        _ => "refresh repo",
+    };
+
+    private static string AgeText(ulong secs) => secs switch
+    {
+        < 3600 => $"{Math.Max(1, secs / 60)} menit",
+        < 86400 => $"{secs / 3600} jam",
+        _ => $"{secs / 86400} hari",
+    };
+
+    private static string Ago(DateTime atUtc)
+    {
+        var d = DateTime.UtcNow - atUtc.ToUniversalTime();
+        return d.TotalMinutes < 1 ? "baru saja" : d.TotalHours < 1 ? $"{(int)d.TotalMinutes} menit lalu"
+            : d.TotalDays < 1 ? $"{(int)d.TotalHours} jam lalu" : $"{(int)d.TotalDays} hari lalu";
     }
 
     private void OnStatus(string hostId) => DispatcherQueue.TryEnqueue(() =>

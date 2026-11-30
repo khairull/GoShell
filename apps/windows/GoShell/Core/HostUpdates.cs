@@ -28,6 +28,11 @@ internal static class HostUpdates
         public bool RebootRequired { get; set; }
         public string[] Packages { get; set; } = [];
         public long CheckedAtTicks { get; set; }
+        public ulong? CacheAgeSecs { get; set; }
+        public bool Stale { get; set; }
+        public string InfoError { get; set; } = "";
+        /// <summary>Pesan galat bila pengecekan gagal total (koneksi/timeout); null = berhasil.</summary>
+        public string? Failed { get; set; }
     }
 
     private static readonly ConcurrentDictionary<string, Result> Results = new();
@@ -50,8 +55,11 @@ internal static class HostUpdates
             if (map == null) return;
             foreach (var (id, c) in map)
             {
-                var info = new ServerUpdateInfo(c.Manager, c.Total, c.Security, c.Packages ?? [], c.RebootRequired);
-                Results.TryAdd(id, new Result(State.Done, info, null, new DateTime(c.CheckedAtTicks, DateTimeKind.Utc)));
+                var at = new DateTime(c.CheckedAtTicks, DateTimeKind.Utc);
+                if (c.Failed != null) { Results.TryAdd(id, new Result(State.Failed, null, c.Failed, at)); continue; }
+                var info = new ServerUpdateInfo(c.Manager, c.Total, c.Security, c.Packages ?? [], c.RebootRequired,
+                    c.CacheAgeSecs, c.Stale, c.InfoError ?? "");
+                Results.TryAdd(id, new Result(State.Done, info, null, at));
             }
         }
         catch { }
@@ -64,6 +72,12 @@ internal static class HostUpdates
             var map = new Dictionary<string, CachedEntry>();
             foreach (var (id, r) in Results)
             {
+                // Hasil gagal ikut disimpan agar kartu tetap menjelaskan kenapa tidak ada info setelah app dibuka ulang
+                if (r.State == State.Failed)
+                {
+                    map[id] = new CachedEntry { Failed = r.Error ?? "Gagal memeriksa pembaruan", CheckedAtTicks = r.At.ToUniversalTime().Ticks };
+                    continue;
+                }
                 if (r.State != State.Done || r.Info == null) continue;
                 map[id] = new CachedEntry
                 {
@@ -73,6 +87,9 @@ internal static class HostUpdates
                     RebootRequired = r.Info.RebootRequired,
                     Packages = r.Info.Packages,
                     CheckedAtTicks = r.At.ToUniversalTime().Ticks,
+                    CacheAgeSecs = r.Info.CacheAgeSecs,
+                    Stale = r.Info.Stale,
+                    InfoError = r.Info.Error,
                 };
             }
             File.WriteAllText(CachePath, JsonSerializer.Serialize(map));
@@ -120,6 +137,7 @@ internal static class HostUpdates
                 catch (Exception e)
                 {
                     Results[host.Id] = new Result(State.Failed, null, Errors.Text(e), DateTime.UtcNow);
+                    SaveCache();
                 }
                 finally
                 {
