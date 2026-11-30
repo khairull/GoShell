@@ -277,6 +277,7 @@ internal sealed class AccountPage : PageBase
         });
         var openDir = Ui.Secondary("Buka folder", null, () => { System.IO.Directory.CreateDirectory(SessionRecorder.Dir); Ui.OpenFolder(SessionRecorder.Dir); });
         _body.Children.Add(Ui.Card(Ui.Col(12, Ui.Text("Terminal", 15, FontWeights.SemiBold), puttyRow, Ui.Divider(), multiRow, Ui.Divider(), cwdRow, Ui.Divider(), sudoRow, Ui.Divider(), logRow, Ui.Row(10, logRaw, pickDir, openDir)), 18, 14));
+        _body.Children.Add(new TerminalLookCard());
 
         // Hosts: status online, ikon, tag OS
         var hostIconBtn = Ui.Secondary(HostIcons.Describe(HostIcons.Global), null, async () =>

@@ -12,6 +12,8 @@
     allowProposedApi: true, allowTransparency: true, macOptionIsMeta: false, rightClickSelectsWord: false,
     windowsMode: true,
   });
+  // Sorot Otomatis (highlight.js): hanya mengubah warna tampilan, data asli tidak berubah
+  const hl = window.GoShellHighlight ? window.GoShellHighlight.create() : { process: (d) => d, setLevel() {}, reset() {} };
   const fit = new FitAddon.FitAddon();
   term.loadAddon(fit);
   term.open(el);
@@ -230,7 +232,23 @@
   });
 
   function zoom(d) {
-    term.options.fontSize = d === 0 ? 13.5 : Math.min(28, Math.max(9, term.options.fontSize + d));
+    term.options.fontSize = d === 0 ? 13.5 : Math.min(32, Math.max(8, term.options.fontSize + d));
+    refit();
+    post({ t: 'zoom', size: term.options.fontSize }); // disimpan & diterapkan ke tab lain
+  }
+
+  function applyLook(m) {
+    const o = term.options;
+    if (m.fontFamily && o.fontFamily !== m.fontFamily) o.fontFamily = m.fontFamily;
+    if (m.fontSize && o.fontSize !== m.fontSize) o.fontSize = m.fontSize;
+    if (m.lineHeight && o.lineHeight !== m.lineHeight) o.lineHeight = m.lineHeight;
+    if (m.fontWeight && o.fontWeight !== m.fontWeight) o.fontWeight = m.fontWeight;
+    if (m.fontWeightBold && o.fontWeightBold !== m.fontWeightBold) o.fontWeightBold = m.fontWeightBold;
+    o.drawBoldTextInBrightColors = m.boldBright !== false;
+    hl.setLevel(m.highlight);
+    document.body.classList.toggle('glow', !!m.glow);
+    // Font baru bisa belum termuat: ukur ulang setelah siap agar lebar kolom tepat
+    (document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve()).then(() => refit());
     refit();
   }
 
@@ -332,8 +350,9 @@
   host.addEventListener('message', (e) => {
     const m = e.data;
     switch (m.t) {
-      case 'out': term.write(m.d); if (ac.items.length) setTimeout(render, 0); break;
+      case 'out': term.write(hl.process(m.d)); if (ac.items.length) setTimeout(render, 0); break;
       case 'theme': applyTheme(m); break;
+      case 'look': applyLook(m); break;
       case 'cfg':
         ac.enabled = m.enabled; ac.hostId = m.hostId; ac.history = m.history || []; ac.snippets = m.snippets || [];
         mode.linux = m.linuxMode !== false;
@@ -344,7 +363,7 @@
       case 'paste': if (m.d) term.paste(m.d); term.focus(); break;
       case 'selectAll': term.selectAll(); break;
       case 'copySel': if (term.hasSelection()) copySelection(true); break;
-      case 'reset': term.reset(); reset(); break;
+      case 'reset': term.reset(); hl.reset(); reset(); break;
       case 'focus': term.focus(); refit(); break;
       case 'fit': refit(); break;
       case 'acceptAc': if (ac.items.length) accept(ac.index); break;

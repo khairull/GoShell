@@ -168,6 +168,11 @@ internal sealed class TerminalSession
             case "focused":
                 _model.PaneFocused(this);
                 break;
+            case "zoom":
+                // Ctrl + / Ctrl − / Ctrl 0: ukuran disimpan & diterapkan ke semua tab terminal
+                TerminalLook.SetSize(m.GetProperty("size").GetDouble());
+                foreach (var s in _model.Sessions) s.PushLook();
+                break;
             case "drop":
                 // File yang diseret ke terminal: SSH → upload ke folder kerja; lokal → tempel path-nya
                 var dropped = (args.AdditionalObjects ?? (System.Collections.Generic.IReadOnlyList<object>)[])
@@ -194,7 +199,15 @@ internal sealed class TerminalSession
         var d = TerminalThemes.Get(ThemeId);
         View.DefaultBackgroundColor = Theme.Hex(d.Bg);
         Post(new { t = "theme", theme = TerminalThemes.ToXterm(d), light = d.IsLight });
+        PushLook();
     }
+
+    /// <summary>Sorot Otomatis khusus tab ini (null = ikut pengaturan global).</summary>
+    public string? HighlightOverride { get; set; }
+    public string HighlightLevel => HighlightOverride ?? TerminalLook.Highlight;
+
+    /// <summary>Font, ukuran, jarak baris, ketebalan & Sorot Otomatis.</summary>
+    public void PushLook() => Post(TerminalLook.Message(TerminalThemes.Get(ThemeId), HighlightLevel));
 
     public void PushConfig() => Post(new
     {

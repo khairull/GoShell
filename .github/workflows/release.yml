@@ -35,8 +35,11 @@ jobs:
         working-directory: core
         run: cargo test --lib
 
-      - name: Tes pengaman auto-sudo (C#)
+      - name: Tes unit Windows (auto-sudo, Schema Diff, Kamus Data)
         run: dotnet run --project apps/windows/GoShell.Tests
+
+      - name: Tes Sorot Otomatis terminal (JavaScript)
+        run: node apps/windows/GoShell.Tests/highlight.test.js
 
       - name: Build goshell-core (DLL ARM64 + x64 + binding C#)
         shell: pwsh
@@ -44,7 +47,8 @@ jobs:
 
       - name: Pasang Inno Setup
         shell: pwsh
-        run: if (-not (Get-ChildItem "${env:ProgramFiles(x86)}\Inno Setup *\ISCC.exe" -ErrorAction SilentlyContinue)) { choco install innosetup -y --no-progress }
+        # Tampilan installer bertema GoShell (mode gelap, gambar latar) butuh Inno Setup 6.7+
+        run: choco upgrade innosetup -y --no-progress
 
       - name: Build app & installer .exe
         shell: pwsh

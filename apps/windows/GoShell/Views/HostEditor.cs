@@ -452,7 +452,7 @@ internal sealed class HostEditor : Grid
     private void RenderTheme()
     {
         var grid = new VariableSizedWrapGrid { Orientation = Orientation.Horizontal, ItemWidth = 108, ItemHeight = 92 };
-        grid.Children.Add(ThemeOption(null, "Otomatis", TerminalThemes.Get(null)));
+        grid.Children.Add(ThemeOption(null, "Bawaan", TerminalThemes.Get(null)));
         foreach (var t in TerminalThemes.All) grid.Children.Add(ThemeOption(t.Id, t.Name, t));
         _themeCard.Child = EditorCard("Tema terminal", grid);
     }

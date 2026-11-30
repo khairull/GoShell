@@ -1,0 +1,70 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="xterm.css">
+<link rel="stylesheet" href="fonts/fonts.css">
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg, #0B0E13); }
+  #term { position: absolute; inset: 8px 6px 6px 12px; }
+  .xterm .xterm-viewport { overflow-y: hidden !important; }
+  body.glow .xterm-rows { text-shadow: 0 0 2px currentColor, 0 0 9px rgba(57, 255, 106, .28); }
+  body.glow::after { content: ""; position: fixed; inset: 0; pointer-events: none;
+                     background: repeating-linear-gradient(to bottom, rgba(0,0,0,0) 0, rgba(0,0,0,0) 2px, rgba(0,0,0,.16) 3px);
+                     mix-blend-mode: multiply; }
+</style>
+</head>
+<body>
+<div id="term"></div>
+<script src="xterm.js"></script>
+<script src="addon-fit.js"></script>
+<script src="highlight.js"></script>
+<script>
+// Pratinjau Tampilan Terminal di Pengaturan: contoh output nyata (prompt berwarna dari server + log polos)
+(() => {
+  const term = new Terminal({ fontFamily: '"Cascadia Mono", Consolas, monospace', fontSize: 13.5, lineHeight: 1.12,
+                              disableStdin: true, cursorBlink: false, allowTransparency: true, scrollback: 0 });
+  const fit = new FitAddon.FitAddon();
+  term.loadAddon(fit);
+  term.open(document.getElementById('term'));
+  const P = '\x1b[01;32mrepers@reverse-proxy\x1b[00m:\x1b[01;34m~\x1b[00m$ ';
+  const SAMPLE = [
+    P + 'sudo nginx -t',
+    'nginx: configuration file /etc/nginx/nginx.conf test is successful',
+    P + 'tail -n 4 /var/log/nginx/error.log',
+    '2026-11-30 14:50:19 [error] connect() failed, client: 10.32.254.253',
+    '2026-11-30 14:51:02 [warn] upstream response is buffered',
+    '10.32.254.253 - [30/Nov/2026:14:52:27] "GET /api/v1 HTTP/1.1" 200 5120',
+    '172.16.0.3 - [30/Nov/2026:14:52:30] "POST /login HTTP/1.1" 500 98',
+    'Nov 30 14:53:01 systemd[1]: nginx.service: active (running)',
+    'Nov 30 14:53:09 sshd[812]: Failed password for invalid user admin',
+    'Usage of /: 24.9% of 95.11GB  https://wiki.gorontaloprov.go.id/',
+  ];
+  const hl = GoShellHighlight.create();
+  function draw() {
+    term.reset();
+    hl.reset();
+    term.write(hl.process(SAMPLE.join('\r\n')));
+  }
+  window.chrome.webview.addEventListener('message', (e) => {
+    const m = e.data;
+    if (m.theme) {
+      term.options.theme = Object.assign({}, m.theme, { background: 'rgba(0,0,0,0)' });
+      document.documentElement.style.setProperty('--bg', m.theme.background);
+    }
+    if (m.look) {
+      const o = term.options, l = m.look;
+      o.fontFamily = l.fontFamily; o.fontSize = l.fontSize; o.lineHeight = l.lineHeight;
+      o.fontWeight = l.fontWeight; o.fontWeightBold = l.fontWeightBold; o.drawBoldTextInBrightColors = l.boldBright !== false;
+      hl.setLevel(l.highlight);
+      document.body.classList.toggle('glow', !!l.glow);
+    }
+    (document.fonts ? document.fonts.ready : Promise.resolve()).then(() => { try { fit.fit(); } catch (_) {} draw(); });
+  });
+  window.addEventListener('resize', () => { try { fit.fit(); } catch (_) {} draw(); });
+  try { fit.fit(); } catch (_) {}
+  window.chrome.webview.postMessage({ t: 'ready' });
+})();
+</script>
+</body>
+</html>

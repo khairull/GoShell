@@ -549,6 +549,8 @@ internal sealed class ShellPage : Grid
         return chip;
     }
 
+    private static string LevelName(string id) => id switch { "off" => "mati", "full" => "lengkap", _ => "ringan" };
+
     private UIElement AutocompleteMenu(bool compact = false)
     {
         var on = Settings.Bool(Settings.Autocomplete, !Settings.Bool(Settings.LinuxMode, true));
@@ -570,6 +572,19 @@ internal sealed class ShellPage : Grid
             { CommandHistory.Clear(); M.PushAutocompleteConfig(); }
         };
         f.Items.Add(toggle); f.Items.Add(new MenuFlyoutSeparator()); f.Items.Add(clear);
+        // Sorot Otomatis untuk tab aktif (sementara, tidak mengubah pengaturan global)
+        if (M.ActiveSession is { } active)
+        {
+            f.Items.Add(new MenuFlyoutSeparator());
+            var hlSub = new MenuFlyoutSubItem { Text = "Sorot Otomatis (tab ini)", Icon = new FontIcon { Glyph = G.Bolt } };
+            foreach (var (id, label) in new[] { ((string?)null, $"Ikut pengaturan ({LevelName(TerminalLook.Highlight)})"), ("off", "Mati"), ("light", "Ringan"), ("full", "Lengkap") })
+            {
+                var it = new RadioMenuFlyoutItem { Text = label, GroupName = "hl", IsChecked = active.HighlightOverride == id };
+                it.Click += (_, _) => { active.HighlightOverride = id; active.PushLook(); };
+                hlSub.Items.Add(it);
+            }
+            f.Items.Add(hlSub);
+        }
         b.Flyout = f;
         ToolTipService.SetToolTip(b, "Saran perintah dari riwayat, snippet, dan perintah umum");
         return b;

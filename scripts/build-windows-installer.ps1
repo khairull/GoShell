@@ -1,5 +1,5 @@
 # Build GoShell (Release) dan buat installer .exe per arsitektur.
-# Syarat: goshell_core.dll + binding C# sudah dibuat (scripts\build-core-windows.ps1), .NET 9 SDK, Inno Setup 6.3+.
+# Syarat: goshell_core.dll + binding C# sudah dibuat (scripts\build-core-windows.ps1), .NET 9 SDK, Inno Setup 6.7+.
 #   powershell -ExecutionPolicy Bypass -File scripts\build-windows-installer.ps1 -Version 0.1.0 [-Arch ARM64,x64]
 # Hasil: dist\GoShell-<versi>-Windows-<arch>-Setup.exe
 param(
@@ -26,7 +26,7 @@ $iscc = @((Get-Command iscc.exe -ErrorAction SilentlyContinue).Source) +
         @(Get-ChildItem "${env:ProgramFiles(x86)}\Inno Setup *\ISCC.exe", "$env:ProgramFiles\Inno Setup *\ISCC.exe",
           "$env:LOCALAPPDATA\Programs\Inno Setup *\ISCC.exe" -ErrorAction SilentlyContinue | ForEach-Object FullName) |
         Where-Object { $_ } | Select-Object -First 1
-if (-not $iscc) { throw "ISCC.exe (Inno Setup 6.3+) tidak ditemukan" }
+if (-not $iscc) { throw "ISCC.exe (Inno Setup 6.7+) tidak ditemukan" }
 
 $dotnet = if (Test-Path "$env:LOCALAPPDATA\Microsoft\dotnet\dotnet.exe") { "$env:LOCALAPPDATA\Microsoft\dotnet\dotnet.exe" } else { "dotnet" }
 foreach ($a in $Arch) {

@@ -5,7 +5,8 @@ namespace GoShell;
 /// <summary>Tema terminal — sama persis dengan TerminalThemes.swift.</summary>
 internal static class TerminalThemes
 {
-    public sealed record Def(string Id, string Name, string Bg, string Fg, string Accent, string[] Ansi)
+    /// <param name="Glow">Efek pendar fosfor ala monitor CRT (tema Hacker).</param>
+    public sealed record Def(string Id, string Name, string Bg, string Fg, string Accent, string[] Ansi, bool Glow = false)
     {
         public bool IsLight => Id is "paper" or "sand";
     }
@@ -27,6 +28,17 @@ internal static class TerminalThemes
         new("ember", "Ember", "#17110E", "#F2E6DC", "#F2A65A",
             ["#271D18", "#F0616D", "#B6D46B", "#F2A65A", "#7BA7E0", "#D88AC0", "#68C6B8", "#E0D2C5",
              "#544036", "#FF8590", "#CBE68C", "#FFC07E", "#9CC0F0", "#EBA6D4", "#8ADBCE", "#FFFFFF"]),
+        // Kontras tinggi: warna menyala di atas latar sangat gelap — jelas di ruang terang / proyektor
+        new("neon", "Neon", "#07080C", "#F5F7FA", "#00E5FF",
+            ["#1A1D26", "#FF3B5C", "#3DFF7A", "#FFE14D", "#3D9BFF", "#E04DFF", "#00E5FF", "#E6E9EF",
+             "#5A6070", "#FF6B85", "#7CFFA6", "#FFF07A", "#6FB8FF", "#EE80FF", "#66F0FF", "#FFFFFF"]),
+        new("contrast", "Kontras Tinggi", "#000000", "#FFFFFF", "#FFD60A",
+            ["#000000", "#FF4040", "#3CFF3C", "#FFEB3B", "#4D9DFF", "#FF5CFF", "#3CFFFF", "#E0E0E0",
+             "#808080", "#FF7070", "#80FF80", "#FFF380", "#80BBFF", "#FF99FF", "#99FFFF", "#FFFFFF"]),
+        // Hacker: fosfor hijau di atas hitam, merah & kuning tetap dipertahankan agar error/peringatan tetap terbaca
+        new("hacker", "Hacker", "#020A04", "#39FF6A", "#39FF6A",
+            ["#0B1A0F", "#FF4D4D", "#39FF6A", "#C8FF4D", "#2BD9A0", "#7CFFB2", "#4DFFD2", "#A6F5BC",
+             "#2E5C3A", "#FF7A7A", "#8CFFAB", "#E2FF8C", "#5CF0C0", "#B0FFD2", "#8CFFE6", "#E8FFEE"], Glow: true),
         new("paper", "Paper Light", "#F7F6F2", "#24262B", "#0F9D84",
             ["#24262B", "#C8323F", "#3C8A2E", "#A86E00", "#2462C4", "#8A3FC0", "#0F8C80", "#C7C4BC",
              "#6B6E75", "#E04452", "#4FA63F", "#C48612", "#3A7BE0", "#A257D9", "#18A898", "#F7F6F2"]),
@@ -36,8 +48,11 @@ internal static class TerminalThemes
     ];
 
     /// <summary>Tanpa pilihan tema: ikut mode app (gelap → GoShell Night, terang → Paper Light).</summary>
+    /// <summary>Tema host → tema bawaan di pengaturan Terminal → ikut mode app (gelap: GoShell Night, terang: Paper Light).</summary>
     public static Def Get(string? id) =>
-        All.FirstOrDefault(t => t.Id == id) ?? (App.Model.IsDark ? All[0] : All.First(t => t.Id == "paper"));
+        All.FirstOrDefault(t => t.Id == id)
+        ?? All.FirstOrDefault(t => t.Id == TerminalLook.DefaultTheme)
+        ?? (App.Model.IsDark ? All[0] : All.First(t => t.Id == "paper"));
 
     /// <summary>Objek tema untuk xterm.js.</summary>
     public static object ToXterm(Def d)
