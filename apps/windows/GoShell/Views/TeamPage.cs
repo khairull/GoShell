@@ -660,9 +660,10 @@ internal sealed class TeamPage : PageBase
             var parts = new List<string>();
             if (r.MembersActivated > 0) parts.Add($"{r.MembersActivated} anggota baru aktif");
             if (r.NewProposals > 0) parts.Add($"{r.NewProposals} usulan baru");
-            if (r.LocalChanged && parts.Count == 0) parts.Add("data team diperbarui");
+            if (r.LocalChanged && parts.Count == 0 && r.RevokedTeams.Length == 0) parts.Add("data team diperbarui");
             var msg = parts.Count > 0 ? "Sync team: " + string.Join(", ", parts) : "Sync team selesai (tidak ada perubahan)";
             M.Flash(msg);
+            if (AppModel.RevokedNotice(r) is { } revoked) await ShowInfo("Akses Team Dicabut", revoked);
             if (r.Warnings.Length > 0)
                 await ShowInfo("Peringatan Sync Team", string.Join("\n• ", new[] { "" }.Concat(r.Warnings)).TrimStart());
         }
@@ -772,16 +773,20 @@ internal sealed class TeamPage : PageBase
 
     private async Task RemoveMember(TeamSummary t, string login)
     {
+        var byAdmin = t.Role == TeamRole.Admin;
         if (!await Ui.Confirm($"Keluarkan {login} dari {t.Name}?",
-            "Akses share akan dicabut dan kunci enkripsi team akan dirotasi untuk anggota yang tersisa.")) return;
+            byAdmin
+                ? "Anggota langsung disembunyikan dari daftar. Pencabutan share dan rotasi kunci team dikerjakan otomatis oleh Ketua Tim pada sync berikutnya di perangkat Ketua."
+                : "Akses share akan dicabut dan kunci enkripsi team akan dirotasi untuk anggota yang tersisa. Data team di perangkat anggota itu dihapus otomatis.")) return;
         _busy = true; Render();
         try
         {
             var exposed = await M.TeamRemoveMember(t.Id, login);
-            M.Flash($"{login} dikeluarkan & kunci team dirotasi");
+            if (byAdmin) _ = M.TeamSyncAll().ContinueWith(_ => { }); // kirim permintaan ke Ketua secepatnya
+            M.Flash(byAdmin ? $"{login} dikeluarkan — menunggu Ketua Tim merotasi kunci" : $"{login} dikeluarkan & kunci team dirotasi");
             if (exposed.Length > 0)
             {
-                var body = "Kunci team sudah dirotasi, tetapi anggota yang keluar mungkin masih menyimpan salinan kredensial berikut yang pernah dibagikan:\n\n• "
+                var body = (byAdmin ? "Setelah Ketua Tim merotasi kunci" : "Kunci team sudah dirotasi") + ", tetapi anggota yang keluar mungkin masih menyimpan salinan kredensial berikut yang pernah dibagikan:\n\n• "
                     + string.Join("\n• ", exposed)
                     + "\n\nDisarankan mengganti password / SSH key di server terkait untuk pencabutan penuh.";
                 await ShowInfo("Peringatan Rotasi Kredensial", body);
@@ -808,14 +813,33 @@ internal sealed class TeamPage : PageBase
 
     private async Task Dissolve(TeamSummary t)
     {
-        if (!await Ui.Confirm($"Bubarkan team “{t.Name}”?",
-            "Semua share anggota dicabut dan folder team di Nextcloud dihapus. Semua host/data team Anda akan dikembalikan menjadi data pribadi.")) return;
+        var keep = new RadioButton { Content = "Kembalikan aset team menjadi data pribadi saya", IsChecked = true, GroupName = "dissolve" };
+        var del = new RadioButton { Content = "Hapus semua aset team (host, key, snippet, forward, DB)", GroupName = "dissolve" };
+        var body = Ui.Col(10,
+            Ui.Secondary("Semua share anggota dicabut dan folder team di Nextcloud dihapus. Pada sync berikutnya, data team "
+                + "di perangkat anggota & Admin ikut dihapus otomatis.", 12.5, true),
+            Ui.Caps("Aset team milik Anda"),
+            keep, del,
+            Ui.Secondary("Menghapus tidak bisa diurungkan. Host/SSH key pribadi yang hanya ikut terbawa (mis. jump host) tidak ikut terhapus.", 11.5, true));
+        body.Width = 460;
+        var dlg = Ui.Dialog($"Bubarkan team “{t.Name}”?", body, "Bubarkan");
+        dlg.PrimaryButtonStyle = Ui.DangerStyle();
+        if (await dlg.ShowAsync() != ContentDialogResult.Primary) return;
+        var deleteAssets = del.IsChecked == true;
+        if (deleteAssets && !await Ui.Confirm("Hapus semua aset team?",
+            "Semua host, SSH key, snippet, port forward, dan koneksi DB milik team ini akan dihapus dari vault Anda dan tidak bisa dikembalikan.",
+            "Hapus", destructive: true)) return;
         _busy = true; Render();
         try
         {
-            await M.TeamDissolve(t.Id);
+            var exposed = await M.TeamDissolve(t.Id, deleteAssets);
             _selectedId = null;
-            M.Flash($"Team “{t.Name}” dibubarkan");
+            M.Flash($"Team “{t.Name}” dibubarkan" + (deleteAssets ? " & asetnya dihapus" : " — aset kembali menjadi pribadi"));
+            if (exposed.Length > 0)
+                await ShowInfo("Rotasi Kredensial Disarankan",
+                    "Anggota mungkin masih menyimpan salinan kredensial berikut yang pernah dibagikan lewat team ini:\n\n• "
+                    + string.Join("\n• ", exposed)
+                    + "\n\nGanti password / SSH key di server terkait agar akses lama benar-benar tertutup.");
         }
         catch (Exception e) { M.Flash(Errors.Text(e)); }
         finally { _busy = false; Render(); }

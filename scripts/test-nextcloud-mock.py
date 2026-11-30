@@ -6,7 +6,7 @@ Login Flow v2 + WebDAV multi-user + OCS Share API + pencabutan app password.
 
 - Akun bawaan: `uji` / `app-pw-uji` (untuk tes sync_nextcloud.rs yang ada; folder `GoShell/vault.goshell`
   tetap disimpan di `<folder-data>/vault.goshell` demi kompatibilitas).
-- Akun tambahan untuk tes Team: `master` / `pw-master`, `member1` / `pw-member1`, `member2` / `pw-member2`
+- Akun tambahan untuk tes Team: `master` / `pw-master`, `member1` / `pw-member1`, `member2` / `pw-member2`, `member3` / `pw-member3`
   (disimpan per user di `<folder-data>/users/<user>/...`).
 - OCS Share API: POST /ocs/v2.php/apps/files_sharing/api/v1/shares (shareType=0, permissions=1),
   GET ?shared_with_me=true, DELETE /shares/<id>.
@@ -27,11 +27,13 @@ USERS = {
     "master": "pw-master",
     "member1": "pw-member1",
     "member2": "pw-member2",
+    "member3": "pw-member3",
 }
 USER_EMAILS = {
     "master": "master@contoh.go.id",
     "member1": "member1@contoh.go.id",
     "member2": "member2@contoh.go.id",
+    "member3": "member3@contoh.go.id",
 }
 state = {"granted": False, "revoked": set(), "shares": {}, "next_share_id": 1}
 os.makedirs(DATA, exist_ok=True)

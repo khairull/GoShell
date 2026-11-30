@@ -848,7 +848,8 @@ internal sealed class AppModel
                 {
                     var tr = await vault.TeamSyncAll(nc.ToCore());
                     changed |= tr.LocalChanged;
-                    if (tr.NewProposals > 0) teamNotice = $"Team: {tr.NewProposals} usulan baru dari anggota menunggu review";
+                    if (RevokedNotice(tr) is { } revoked) teamNotice = revoked;
+                    else if (tr.NewProposals > 0) teamNotice =$"Team: {tr.NewProposals} usulan baru dari anggota menunggu review";
                     else if (tr.MembersActivated > 0) teamNotice = $"Team: {tr.MembersActivated} anggota baru bergabung";
                     else if (tr.LocalChanged) teamNotice = "Team: ada pembaruan aset dari ketua";
                 }
@@ -1082,12 +1083,19 @@ internal sealed class AppModel
         DataChanged();
     }
 
-    public async Task TeamDissolve(string teamId)
+    /// <summary>Bubarkan team. <paramref name="deleteAssets"/>: hapus aset team (true) atau kembalikan ke pribadi (false).
+    /// Mengembalikan kredensial yang pernah terbagi ke anggota (sebaiknya dirotasi).</summary>
+    public async Task<string[]> TeamDissolve(string teamId, bool deleteAssets)
     {
         if (_vault == null) throw new InvalidOperationException("Vault terkunci");
-        await _vault.TeamDissolve(teamId, RequireNextcloud());
+        var exposed = await _vault.TeamDissolve(teamId, RequireNextcloud(), deleteAssets);
         DataChanged();
+        return exposed;
     }
+
+    /// <summary>Pesan untuk team yang aksesnya dicabut (dibubarkan / dikeluarkan) dan datanya sudah dibersihkan.</summary>
+    public static string? RevokedNotice(TeamSyncReport r) => r.RevokedTeams.Length == 0 ? null
+        : $"Akses ke team {string.Join(", ", r.RevokedTeams.Select(n => $"“{n}”"))} dicabut (team dibubarkan atau Anda dikeluarkan). Data team itu sudah dihapus dari perangkat ini; data pribadi Anda tetap.";
 
     public string SyncStatusText => Sync switch
     {

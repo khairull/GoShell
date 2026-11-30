@@ -75,7 +75,11 @@ internal static class CliDictionary
         {
             if (_custom != null) return _custom;
             try { if (File.Exists(CustomPath)) _custom = JsonSerializer.Deserialize<List<CliEntry>>(File.ReadAllText(CustomPath)); } catch { }
-            return _custom ??= [];
+            _custom ??= [];
+            // Shortcut kustom versi lama disimpan tanpa urutan tombol → lengkapi dari teks shortcut-nya
+            foreach (var e in _custom.Where(x => x.IsShortcut && string.IsNullOrEmpty(x.KeystrokeSequence)))
+                if (KeySequence.TryParse(e.Code, out var seq, out _)) e.KeystrokeSequence = seq;
+            return _custom;
         }
     }
 
@@ -84,6 +88,8 @@ internal static class CliDictionary
         entry.Id = "cust:" + Guid.NewGuid().ToString("N")[..10];
         entry.Category = string.IsNullOrWhiteSpace(entry.Category) ? "Kustom" : entry.Category;
         entry.IsCustom = true;
+        if (entry.IsShortcut && string.IsNullOrEmpty(entry.KeystrokeSequence) && KeySequence.TryParse(entry.Code, out var seq, out _))
+            entry.KeystrokeSequence = seq;
         CustomEntries.Insert(0, entry);
         SaveCustom();
     }
@@ -235,4 +241,172 @@ internal static class CliDictionary
         C("sec-suid", "Keamanan", "sudo find / -perm -4000 -type f 2>/dev/null", "Audit file ber-izin SUID root", "Mendeteksi binary yang dapat dieksekusi dengan hak root."),
         C("sec-sha", "Keamanan", "sha256sum nama_file", "Hitung hash SHA-256 file (verifikasi integritas / IOC)", "Mencocokkan keaslian paket atau sampel artefak insiden."),
     ];
+}
+
+/// <summary>
+/// Ubah teks shortcut (mis. "Ctrl+T", "Alt+B", "Esc :wq Enter", "Ctrl+X Ctrl+S", "F5", "Shift+Tab") menjadi
+/// urutan byte terminal (xterm/VT) yang bisa dikirim langsung ke sesi aktif.
+/// Bagian dipisah spasi atau koma; bagian yang bukan nama tombol dikirim apa adanya sebagai teks.
+/// </summary>
+internal static class KeySequence
+{
+    private static readonly Dictionary<string, string> Named = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["esc"] = "\u001b", ["escape"] = "\u001b",
+        ["enter"] = "\r", ["return"] = "\r", ["ret"] = "\r",
+        ["tab"] = "\t",
+        ["space"] = " ", ["spasi"] = " ",
+        ["backspace"] = "\u007f", ["bksp"] = "\u007f",
+        ["delete"] = "\u001b[3~", ["del"] = "\u001b[3~",
+        ["insert"] = "\u001b[2~", ["ins"] = "\u001b[2~",
+        ["up"] = "\u001b[A", ["down"] = "\u001b[B", ["right"] = "\u001b[C", ["left"] = "\u001b[D",
+        ["↑"] = "\u001b[A", ["↓"] = "\u001b[B", ["→"] = "\u001b[C", ["←"] = "\u001b[D",
+        ["home"] = "\u001b[H", ["end"] = "\u001b[F",
+        ["pgup"] = "\u001b[5~", ["pageup"] = "\u001b[5~", ["pgdn"] = "\u001b[6~", ["pagedown"] = "\u001b[6~",
+        ["f1"] = "\u001bOP", ["f2"] = "\u001bOQ", ["f3"] = "\u001bOR", ["f4"] = "\u001bOS",
+        ["f5"] = "\u001b[15~", ["f6"] = "\u001b[17~", ["f7"] = "\u001b[18~", ["f8"] = "\u001b[19~",
+        ["f9"] = "\u001b[20~", ["f10"] = "\u001b[21~", ["f11"] = "\u001b[23~", ["f12"] = "\u001b[24~",
+    };
+
+    // Tombol kursor dengan modifier xterm: ESC [ 1 ; <1 + Shift(1) + Alt(2) + Ctrl(4)> <huruf>
+    private static readonly Dictionary<string, char> Cursor = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["up"] = 'A', ["down"] = 'B', ["right"] = 'C', ["left"] = 'D', ["home"] = 'H', ["end"] = 'F',
+    };
+
+    public static bool TryParse(string? text, out string seq, out string error)
+    {
+        seq = ""; error = "";
+        var parts = (text ?? "").Split([' ', ','], StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length == 0) { error = "Shortcut masih kosong"; return false; }
+        var sb = new System.Text.StringBuilder();
+        foreach (var part in parts)
+        {
+            if (!TryParseOne(part, out var one, out error)) return false;
+            sb.Append(one);
+        }
+        seq = sb.ToString();
+        return true;
+    }
+
+    private static bool TryParseOne(string part, out string seq, out string error)
+    {
+        seq = ""; error = "";
+        // Pisah "Ctrl+Shift+T"; tombol terakhir boleh '+' atau '-' (mis. "Ctrl+-")
+        var tokens = new List<string>();
+        var rest = part;
+        while (true)
+        {
+            var i = rest.IndexOfAny(['+', '-'], 1);
+            if (i <= 0 || i == rest.Length - 1) { tokens.Add(rest); break; }
+            tokens.Add(rest[..i]);
+            rest = rest[(i + 1)..];
+        }
+        bool ctrl = false, alt = false, shift = false;
+        foreach (var m in tokens.Take(tokens.Count - 1))
+        {
+            switch (m.ToLowerInvariant())
+            {
+                case "ctrl" or "control" or "ctl": ctrl = true; break;
+                case "alt" or "meta" or "option" or "opt": alt = true; break;
+                case "shift": shift = true; break;
+                default:
+                    // Bukan kombinasi tombol (mis. "--help" atau "a-b"): kirim sebagai teks
+                    seq = part; return true;
+            }
+        }
+        var key = tokens[^1];
+        // Notasi caret: ^X
+        if (tokens.Count == 1 && key.Length == 2 && key[0] == '^') { ctrl = true; key = key[1..]; }
+        if (!(ctrl || alt || shift))
+        {
+            seq = Named.TryGetValue(key, out var n) ? n : key; // teks biasa (mis. ":wq") dikirim apa adanya
+            return true;
+        }
+
+        if (Cursor.TryGetValue(key, out var fin))
+        {
+            int mod = 1 + (shift ? 1 : 0) + (alt ? 2 : 0) + (ctrl ? 4 : 0);
+            seq = $"\u001b[1;{mod}{fin}";
+            return true;
+        }
+        if (key.Equals("tab", StringComparison.OrdinalIgnoreCase) && shift && !ctrl)
+        {
+            seq = (alt ? "\u001b" : "") + "\u001b[Z";
+            return true;
+        }
+
+        string core;
+        if (key.Length > 1 && Named.TryGetValue(key, out var named))
+        {
+            if (ctrl && key.Equals("space", StringComparison.OrdinalIgnoreCase)) core = "\0";
+            else if (ctrl || shift) { error = $"Kombinasi {part} tidak didukung terminal"; return false; }
+            else core = named;
+        }
+        else if (key.Length == 1)
+        {
+            var c = key[0];
+            if (ctrl)
+            {
+                var u = char.ToUpperInvariant(c);
+                if (u is >= 'A' and <= 'Z') core = ((char)(u - 'A' + 1)).ToString();
+                else core = c switch
+                {
+                    '@' or '2' or ' ' => "\0",
+                    '[' or '3' => "\u001b",
+                    '\\' or '4' => "\u001c",
+                    ']' or '5' => "\u001d",
+                    '^' or '6' => "\u001e",
+                    '_' or '-' or '7' or '/' => "\u001f",
+                    '?' or '8' => "\u007f",
+                    _ => "",
+                };
+                if (core.Length == 0) { error = $"Ctrl+{c} tidak punya kode terminal"; return false; }
+            }
+            else core = shift ? char.ToUpperInvariant(c).ToString() : c.ToString();
+        }
+        else { error = $"Tombol “{key}” tidak dikenal"; return false; }
+
+        seq = (alt ? "\u001b" : "") + core;
+        return true;
+    }
+
+    /// <summary>Teks tampilan untuk tombol yang ditekan di kotak perekam (mis. "Ctrl+Shift+Up"); null bila tidak didukung.</summary>
+    public static string? Describe(Windows.System.VirtualKey k, bool ctrl, bool alt, bool shift)
+    {
+        string? key = k switch
+        {
+            >= Windows.System.VirtualKey.A and <= Windows.System.VirtualKey.Z => ((char)('A' + (k - Windows.System.VirtualKey.A))).ToString(),
+            >= Windows.System.VirtualKey.Number0 and <= Windows.System.VirtualKey.Number9 => ((char)('0' + (k - Windows.System.VirtualKey.Number0))).ToString(),
+            >= Windows.System.VirtualKey.F1 and <= Windows.System.VirtualKey.F12 => "F" + (1 + (k - Windows.System.VirtualKey.F1)),
+            Windows.System.VirtualKey.Escape => "Esc",
+            Windows.System.VirtualKey.Enter => "Enter",
+            Windows.System.VirtualKey.Tab => "Tab",
+            Windows.System.VirtualKey.Space => "Space",
+            Windows.System.VirtualKey.Back => "Backspace",
+            Windows.System.VirtualKey.Delete => "Delete",
+            Windows.System.VirtualKey.Insert => "Insert",
+            Windows.System.VirtualKey.Up => "Up",
+            Windows.System.VirtualKey.Down => "Down",
+            Windows.System.VirtualKey.Left => "Left",
+            Windows.System.VirtualKey.Right => "Right",
+            Windows.System.VirtualKey.Home => "Home",
+            Windows.System.VirtualKey.End => "End",
+            Windows.System.VirtualKey.PageUp => "PgUp",
+            Windows.System.VirtualKey.PageDown => "PgDn",
+            (Windows.System.VirtualKey)189 => "-",   // VK_OEM_MINUS
+            (Windows.System.VirtualKey)219 => "[",   // VK_OEM_4
+            (Windows.System.VirtualKey)220 => "\\",  // VK_OEM_5
+            (Windows.System.VirtualKey)221 => "]",   // VK_OEM_6
+            (Windows.System.VirtualKey)191 => "/",   // VK_OEM_2
+            _ => null,
+        };
+        if (key == null) return null;
+        var p = new List<string>();
+        if (ctrl) p.Add("Ctrl");
+        if (alt) p.Add("Alt");
+        if (shift) p.Add("Shift");
+        p.Add(key);
+        return string.Join("+", p);
+    }
 }

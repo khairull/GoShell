@@ -9,14 +9,18 @@
 //!    1 diusulkan lalu dipilih "Biarkan milik member" (tetap terlihat baca-saja di daftar Data Member).
 //!    Host pribadi member yang TIDAK diusulkan tidak pernah terlihat oleh master.
 //! 5. Master mengeluarkan member1 → share dicabut, kunci team dirotasi (epoch 2), member2 tetap menerima
-//!    pembaruan dengan kunci baru, daftar kredensial yang perlu dirotasi dikembalikan.
+//!    pembaruan dengan kunci baru, daftar kredensial yang perlu dirotasi dikembalikan. Setelah beberapa sync tanpa
+//!    share, data team di perangkat member1 dihapus otomatis (data pribadinya tetap).
+//! 6. Admin (member2) menambah snippet team & mengeluarkan member3 → snippet tidak hilang, Ketua yang mencabut share
+//!    & merotasi kunci (epoch 3), member3 kehilangan data team.
+//! 7. Ketua membubarkan team → aset kembali pribadi di sisi Ketua, data team di perangkat Admin ikut dibersihkan.
 
 use std::path::PathBuf;
 use std::process::{Child, Command};
 use std::time::Duration;
 
 use goshell_core::{
-    Host, NextcloudAccount, TeamMemberStatus, TeamRecordKind, TeamReviewDecision, TeamRole, Vault,
+    Host, NextcloudAccount, Snippet, TeamMemberStatus, TeamRecordKind, TeamReviewDecision, TeamRole, Vault,
 };
 
 struct Mock(Child);
@@ -187,6 +191,76 @@ async fn team_nextcloud_end_to_end() {
     assert!(!r_m1.warnings.is_empty(), "member1 harus mendapat peringatan akses dicabut");
     assert!(!v_m1.hosts().iter().any(|h| h.label == "Rahasia-Baru"));
 
-    drop((v_master, v_m1, v_m2));
+    // Setelah beberapa sync berturut-turut tanpa share, data team di perangkat member1 dibersihkan otomatis
+    let mut revoked = r_m1.revoked_teams.clone();
+    for _ in 0..2 {
+        revoked = v_m1.clone().team_sync_all(acc_m1.clone()).await.unwrap().revoked_teams;
+    }
+    assert_eq!(revoked, vec!["Tim CSIRT".to_string()], "akses member1 harus dinyatakan dicabut");
+    assert!(v_m1.teams().is_empty());
+    let m1_left: Vec<String> = v_m1.hosts().iter().map(|h| h.label.clone()).collect();
+    assert!(!m1_left.iter().any(|l| l == "Prod-API" || l == "Prod-DB"), "host team harus terhapus: {m1_left:?}");
+    // Web-Baru & Lab-Member1 dibuat member1 sendiri (dulu diusulkan) → tetap miliknya
+    assert!(m1_left.iter().any(|l| l == "Laptop-Pribadi"), "host pribadi member tetap ada");
+
+    // 6. member2 jadi Admin; undang member3
+    let acc_m3 = NextcloudAccount { server: server.clone(), login_name: "member3".into(), app_password: "pw-member3".into() };
+    let v_m3 = Vault::create(dir.join("m3.goshell").to_string_lossy().into(), "member3-password-1".into()).unwrap();
+    let inv3 = v_master.clone().team_invite(team.id.clone(), "member3".into(), acc_master.clone()).await.unwrap();
+    v_m3.clone().team_join(inv3.invite_code, acc_m3.clone()).await.unwrap();
+    v_master.team_set_member_role(team.id.clone(), "member2".into(), TeamRole::Admin).unwrap();
+    v_master.clone().team_sync_all(acc_master.clone()).await.unwrap();
+    v_m2.clone().team_sync_all(acc_m2.clone()).await.unwrap();
+    v_m3.clone().team_sync_all(acc_m3.clone()).await.unwrap();
+    assert_eq!(v_m2.teams()[0].role, TeamRole::Admin);
+    assert!(v_m3.hosts().iter().any(|h| h.label == "Prod-API"));
+
+    // Admin menambah snippet ke team: tidak boleh hilang saat sync (bug lama: terhapus oleh data ketua)
+    let sn = v_m2
+        .upsert_snippet(Snippet {
+            id: String::new(), label: "Cek disk".into(), command: "df -h".into(), team_id: None, proposed_team_id: None,
+            origin: None, strip_secrets: false, updated_at: 0, deleted: false,
+        })
+        .unwrap();
+    v_m2.team_set_record_scope(TeamRecordKind::Snippet, sn.id.clone(), Some(team.id.clone()), None, false).unwrap();
+    // Admin mengeluarkan member3: belum dirotasi di sisi Admin, dieksekusi Ketua
+    v_m2.clone().team_remove_member(team.id.clone(), "member3".into(), acc_m2.clone()).await.unwrap();
+    assert_eq!(v_m2.teams()[0].epoch, 2);
+    v_m2.clone().team_sync_all(acc_m2.clone()).await.unwrap();
+    assert!(v_m2.snippets().iter().any(|s| s.label == "Cek disk" && !s.deleted), "snippet Admin tidak boleh hilang");
+    assert!(
+        !v_m2.team_members(team.id.clone()).iter().any(|m| m.login == "member3"),
+        "member3 tidak boleh muncul lagi di sisi Admin walau Ketua belum mengeksekusi"
+    );
+
+    let r = v_master.clone().team_sync_all(acc_master.clone()).await.unwrap();
+    assert!(r.warnings.iter().any(|w| w.contains("member3") && w.contains("Admin")), "{:?}", r.warnings);
+    assert_eq!(v_master.teams()[0].epoch, 3, "Ketua harus merotasi kunci atas permintaan Admin");
+    assert!(v_master.snippets().iter().any(|s| s.label == "Cek disk" && s.team_id.as_deref() == Some(team.id.as_str())));
+    v_master.clone().team_sync_all(acc_master.clone()).await.unwrap();
+
+    v_m2.clone().team_sync_all(acc_m2.clone()).await.unwrap();
+    assert_eq!(v_m2.teams()[0].epoch, 3);
+    assert!(v_m2.snippets().iter().any(|s| s.label == "Cek disk" && !s.deleted));
+    for _ in 0..3 {
+        v_m3.clone().team_sync_all(acc_m3.clone()).await.unwrap();
+    }
+    assert!(v_m3.teams().is_empty(), "member3 harus kehilangan akses team");
+    assert!(!v_m3.hosts().iter().any(|h| h.label == "Prod-API"));
+
+    // 7. Ketua membubarkan team: aset kembali pribadi, kredensial yang pernah terbagi dilaporkan
+    let exposed = v_master.clone().team_dissolve(team.id.clone(), acc_master.clone(), false).await.unwrap();
+    assert!(exposed.iter().any(|s| s.contains("Prod-API")));
+    assert!(v_master.teams().is_empty());
+    assert!(v_master.hosts().iter().any(|h| h.label == "Prod-API" && h.team_id.is_none()), "aset Ketua tidak boleh hilang");
+    assert!(v_master.snippets().iter().any(|s| s.label == "Cek disk" && s.team_id.is_none()));
+    for _ in 0..3 {
+        v_m2.clone().team_sync_all(acc_m2.clone()).await.unwrap();
+    }
+    assert!(v_m2.teams().is_empty(), "Admin juga harus dibersihkan setelah team bubar");
+    assert!(!v_m2.hosts().iter().any(|h| h.label == "Prod-API"));
+    assert!(!v_m2.snippets().iter().any(|s| s.label == "Cek disk" && !s.deleted));
+
+    drop((v_master, v_m1, v_m2, v_m3));
     std::fs::remove_dir_all(dir).ok();
 }

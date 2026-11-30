@@ -362,6 +362,26 @@ internal sealed class CliDictionaryView : Grid
         PasteCommand(e, execute: true);
     }
 
+    /// <summary>Tampilkan byte kontrol secara terbaca, mis. "^X ^S" atau "ESC :wq ⏎".</summary>
+    private static string Visible(string seq)
+    {
+        var sb = new System.Text.StringBuilder();
+        foreach (var c in seq)
+        {
+            sb.Append(c switch
+            {
+                '\u001b' => "ESC ",
+                '\r' => "⏎ ",
+                '\t' => "⇥ ",
+                '\u007f' => "DEL ",
+                '\0' => "^@ ",
+                < ' ' => "^" + (char)(c + 64) + " ",
+                _ => c.ToString(),
+            });
+        }
+        return sb.ToString().Trim();
+    }
+
     private async Task AddCustomDialog()
     {
         var catPick = new ComboBox { Header = "Kelompok / Kategori", HorizontalAlignment = HorizontalAlignment.Stretch };
@@ -379,25 +399,96 @@ internal sealed class CliDictionaryView : Grid
             PlaceholderText = "Penjelasan singkat kegunaan & catatan penting…",
             MinHeight = 72,
         };
-        var kindSeg = Ui.Segmented(["Command CLI", "Shortcut Tombol"], 0, i => kindSegIdx = i);
+        // Perekam shortcut: fokuskan tombol ini lalu tekan kombinasi (mis. Ctrl+T, atau berurutan Ctrl+X lalu Ctrl+S)
+        var recordText = Ui.Text("⌨  Klik di sini lalu tekan kombinasi tombol…", 12.5);
+        var recorder = new Button
+        {
+            Content = recordText,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Left,
+            Padding = new Thickness(10, 8, 10, 8),
+        };
+        ToolTipService.SetToolTip(recorder, "Tekan beberapa kombinasi berturut-turut untuk urutan tombol. Esc, Enter & Tab ikut terekam.");
+        var clearRec = Ui.IconBtn(G.Delete, "Kosongkan shortcut", () => { codeBox.Text = ""; codeBox.Focus(FocusState.Programmatic); }, size: 11);
+        var preview = Ui.Secondary("", 11.5, true);
+        var hint = Ui.Secondary("Bisa juga diketik: Ctrl+T · Alt+B · Shift+Tab · Ctrl+Up · F5 · Esc :wq Enter (pisahkan dengan spasi untuk urutan).", 11.5, true);
+        var recRow = Ui.Columns("*,Auto", 6, recorder, clearRec);
+        var shortcutBox = Ui.Col(6, recRow, hint, preview);
+        shortcutBox.Visibility = Visibility.Collapsed;
 
-        var col = Ui.Col(10, catPick, kindSeg, codeBox, titleBox, descBox);
+        void UpdatePreview()
+        {
+            if (kindSegIdx != 1) return;
+            if (string.IsNullOrWhiteSpace(codeBox.Text)) { preview.Text = ""; return; }
+            preview.Text = KeySequence.TryParse(codeBox.Text, out var seq, out var err)
+                ? "Dikirim ke terminal: " + Visible(seq)
+                : "⚠ " + err;
+        }
+        codeBox.TextChanged += (_, _) => UpdatePreview();
+
+        recorder.GotFocus += (_, _) => recordText.Text = "● Merekam… tekan kombinasi tombol";
+        recorder.LostFocus += (_, _) => recordText.Text = "⌨  Klik di sini lalu tekan kombinasi tombol…";
+        recorder.PreviewKeyDown += (_, e) =>
+        {
+            static bool Down(Windows.System.VirtualKey k) =>
+                Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(k).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+            var k = e.Key;
+            if (k is Windows.System.VirtualKey.Control or Windows.System.VirtualKey.Shift or Windows.System.VirtualKey.Menu
+                or Windows.System.VirtualKey.LeftControl or Windows.System.VirtualKey.RightControl
+                or Windows.System.VirtualKey.LeftShift or Windows.System.VirtualKey.RightShift
+                or Windows.System.VirtualKey.LeftMenu or Windows.System.VirtualKey.RightMenu
+                or Windows.System.VirtualKey.LeftWindows or Windows.System.VirtualKey.RightWindows)
+                return;
+            var name = KeySequence.Describe(k, Down(Windows.System.VirtualKey.Control), Down(Windows.System.VirtualKey.Menu), Down(Windows.System.VirtualKey.Shift));
+            e.Handled = true; // jangan sampai Esc/Enter menutup dialog atau Tab memindah fokus
+            if (name == null) return;
+            codeBox.Text = string.IsNullOrWhiteSpace(codeBox.Text) ? name : codeBox.Text.TrimEnd() + " " + name;
+        };
+
+        var kindSeg = Ui.Segmented(["Command CLI", "Shortcut Tombol"], 0, i =>
+        {
+            kindSegIdx = i;
+            shortcutBox.Visibility = i == 1 ? Visibility.Visible : Visibility.Collapsed;
+            codeBox.PlaceholderText = i == 1
+                ? "Shortcut, mis. Ctrl+T  atau  Ctrl+X Ctrl+S  atau  Esc :wq Enter"
+                : "Perintah, mis. sudo systemctl reload haproxy";
+            UpdatePreview();
+        });
+
+        var col = Ui.Col(10, catPick, kindSeg, codeBox, shortcutBox, titleBox, descBox);
         col.Width = 460;
         var dlg = Ui.Dialog("Tambah Kamus Kustom", col, "Simpan");
-        if (await dlg.ShowAsync() != ContentDialogResult.Primary) return;
-        if (string.IsNullOrWhiteSpace(codeBox.Text) || string.IsNullOrWhiteSpace(titleBox.Text))
+        string? keySeq = null;
+        dlg.PrimaryButtonClick += (_, args) =>
         {
-            M.Flash("Isi perintah/shortcut dan judul terlebih dahulu");
-            return;
-        }
+            keySeq = null;
+            if (string.IsNullOrWhiteSpace(codeBox.Text) || string.IsNullOrWhiteSpace(titleBox.Text))
+            {
+                M.Flash("Isi perintah/shortcut dan judul terlebih dahulu");
+                args.Cancel = true;
+                return;
+            }
+            if (kindSegIdx == 1)
+            {
+                if (!KeySequence.TryParse(codeBox.Text, out var seq, out var err))
+                {
+                    preview.Text = "⚠ " + err;
+                    args.Cancel = true;
+                    return;
+                }
+                keySeq = seq;
+            }
+        };
+        if (await dlg.ShowAsync() != ContentDialogResult.Primary) return;
 
         CliDictionary.AddCustom(new CliEntry
         {
             Category = catIds[Math.Max(0, catPick.SelectedIndex)],
-            Code = codeBox.Text.Trim(),
+            Code = string.Join(' ', codeBox.Text.Split(' ', StringSplitOptions.RemoveEmptyEntries)),
             Title = titleBox.Text.Trim(),
             Description = descBox.Text.Trim(),
             IsShortcut = kindSegIdx == 1,
+            KeystrokeSequence = kindSegIdx == 1 ? keySeq : null,
         });
         RenderCategories();
         RenderEntries();
