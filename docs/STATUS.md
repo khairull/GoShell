@@ -1,6 +1,69 @@
-# Status Implementasi — GoShell v0.7.2
+# Status Implementasi — GoShell v0.8.2
 
-Diperbarui: 2026-11-27. Legenda: ✅ selesai & teruji · 🟡 terkompilasi, **belum diuji end-to-end** · ⬜ belum dikerjakan
+Diperbarui: 2026-12-01. Legenda: ✅ selesai & teruji · 🟡 terkompilasi, **belum diuji end-to-end** · ⬜ belum dikerjakan
+
+Microsoft Store: **GoShell SSH Client** (`9NLMVVDMN0VZ`) — v0.7.7 terbit; **v0.8.2 dikirim ke sertifikasi 2026-12-01**.
+
+### Pembaruan v0.8.2 (Lihat Kata Sandi Terverifikasi & Tombol Jendela)
+| Item | Status | Catatan |
+|---|---|---|
+| **Ikon mata kata sandi wajib verifikasi** (`Core/RevealGuard.cs`, `vault.rs` `verify_password`) | ✅ selesai | Menggantikan tombol intip bawaan. Kata sandi dari vault (host, proxy, DB, JumpServer, passphrase, API Client Basic/OAuth/variabel rahasia) hanya tampil setelah **master password** atau **Windows Hello** (kunci vault bila aktif, selain itu kunci terpisah "GoShell verify"). Flyout di ikon mata (aman di dalam dialog) |
+| Durasi tampil (Akun → Keamanan → *Lama kata sandi terlihat*) | ✅ selesai | 15 dtk–15 mnt (bawaan 1 menit); setelah habis semua kolom disembunyikan otomatis; dicabut saat vault dikunci; 5× salah = jeda 30 dtk; audit `secret.reveal` |
+| Tombol jendela (min/max/close) | ✅ selesai | Tinggi disamakan dengan baris judul (`TitleBarHeightOption.Standard`) agar tidak menabrak bilah tab & tombol "+" |
+| Uji Windows Hello pada ikon mata | 🟡 | Jalur master password teruji di demo; Windows Hello butuh PIN/sidik jari nyata |
+
+---
+
+### Pembaruan v0.8.1 (Tampilan Terminal & Installer Bertema GoShell)
+| Item | Status | Catatan |
+|---|---|---|
+| **Sorot Otomatis** (`Assets/terminal/highlight.js`) | ✅ selesai | Mati/Ringan/Lengkap: log level, IP, tanggal, method & kode HTTP, URL, path, ukuran, hash. Hanya teks tanpa warna, mati di layar alternatif (vim/htop), escape sequence utuh walau terpotong. Per tab lewat menu Autocomplete. Tes `GoShell.Tests/highlight.test.js` (12 kasus, CI) |
+| **Font terminal** (`Terminal/TerminalLook.cs`, `Assets/terminal/fonts`) | ✅ selesai | Font monospace terpasang + JetBrains Mono & JetBrains Mono Nerd Font bawaan (SIL OFL); Nerd Font jadi cadangan ikon prompt; ukuran, jarak baris, ketebalan, teks tebal lebih terang; Ctrl +/−/0 tersimpan |
+| **Tema baru** (`TerminalThemes.cs`) | ✅ selesai | Neon, Kontras Tinggi, Hacker (fosfor hijau + pendar CRT); tema bawaan global untuk host bertema "Bawaan" |
+| Kartu *Tampilan Terminal* (`Views/TerminalLookCard.cs`) | ✅ selesai | Di Akun, dengan pratinjau xterm langsung (`preview.html`) |
+| **Installer bertema GoShell** (`installer/GoShell.iss`, `make_images.py`) | ✅ selesai | Inno Setup 6.7+: gaya gelap, panel logo # neon, teks Bahasa Indonesia, ringkasan di *Siap dipasang*. CI memperbarui Inno Setup |
+
+---
+
+### Pembaruan v0.8.0 (Diagram & Skema Database, GoCloud/Nextcloud)
+| Item | Status | Catatan |
+|---|---|---|
+| **Diagram tersimpan** (`DbDiagramView.cs`, `Core/DbMeta.cs`) | ✅ selesai | Posisi, warna, grup (bingkai bernama), keterangan tabel & kolom per koneksi/database; disimpan di vault (`db_meta`) & ikut sync; klik ganda tabel untuk mengubah |
+| Pembacaan skema massal (`Core/DbSchemaCapture.cs`) | 🟡 | PostgreSQL, MySQL/MariaDB, SQL Server: kolom, komentar, indeks, relasi dibaca per 40 tabel; fallback per tabel bila kueri katalog ditolak. **Teruji di SQLite**; server PG/MySQL/MSSQL sungguhan belum |
+| **Ekspor** Kamus Data Word (`DocxWriter.cs`) & Markdown, DBML, DDL semua tabel | ✅ selesai | Unit test di `GoShell.Tests/SchemaTests.cs` |
+| **Snapshot & Schema Diff** (`SchemaModel.cs`, `SchemaSnapshotStore.cs`) | ✅ selesai | Live ↔ snapshot / snapshot ↔ snapshot: tabel, kolom (tipe/null/default), indeks, relasi, PK; SQL migrasi per dialek target, DROP dikomentari |
+| Teks "GoCloud" → "GoCloud/Nextcloud" | ✅ selesai | Aplikasi, README, kebijakan privasi (dokumen internal tetap "GoCloud") |
+
+---
+
+### Pembaruan v0.7.9 (Sync Team Dua Arah & Pencabutan Akses)
+| Item | Status | Catatan |
+|---|---|---|
+| Sync Admin ↔ Ketua dua arah (`team.rs` `apply_master_bundle`) | ✅ selesai | Item baru Admin/Ketua tidak terhapus; versi lebih baru menang; toleransi jam 5 menit |
+| Admin mengeluarkan anggota | ✅ selesai | Dikirim sebagai `remove_requests`; Ketua mencabut share, hapus berkas kunci & rotasi kunci |
+| Pembersihan otomatis di anggota/Admin | ✅ selesai | Share hilang 3 sync berturut-turut → data team dihapus; Bubarkan Team: kembalikan ke pribadi / hapus aset + daftar kredensial untuk dirotasi |
+| Kamus CLI: shortcut kustom | ✅ selesai | Perekam kombinasi tombol & notasi teks (Ctrl+T, Esc :wq Enter) |
+
+---
+
+### Pembaruan v0.7.8 (Cek Update Semua Distro & API Client Baru)
+| Item | Status | Catatan |
+|---|---|---|
+| Cek pembaruan paket server (`server_info.rs`) | 🟡 | apt, dnf/yum, zypper, pacman, apk, xbps, FreeBSD pkg; umur data, update keamanan, deteksi reboot. Teruji dengan stub; server nyata (mis. AlmaLinux) belum |
+| API Client: tampilan baru & perbaikan respons tertahan | ✅ selesai | Sidebar Koleksi/Riwayat/Environment, tab ala browser, JSON berwarna, pintasan keyboard |
+
+---
+
+### Pembaruan v0.7.3 – v0.7.7
+| Versi | Isi |
+|---|---|
+| v0.7.7 | Perbaikan hasil evaluasi pengaman sudo, forwarding/X11 dimatikan untuk host team; paket MSIX Microsoft Store pertama |
+| v0.7.6 | Pengaman auto-isi password sudo (`SudoGuard.cs`, 22 skenario tes) & pengaman data Team |
+| v0.7.5 | Perbaikan sidebar ciut & toolbar tab responsif |
+| v0.7.4 | Perbaikan salin/tempel blok terminal |
+| v0.7.3 | Berbagi ke banyak team, sambung ulang terminal otomatis, urutan host terbaru |
+
+---
 
 ### Pembaruan v0.7.2 (Watermark Logo Terminal Adaptif Tema & Menu Bantuan Lengkap)
 | Item | Status | Catatan |
@@ -246,9 +309,11 @@ Diperbarui: 2026-11-27. Legenda: ✅ selesai & teruji · 🟡 terkompilasi, **be
 
 ## Langkah berikutnya
 
-1. Uji TLS PostgreSQL: `scripts/test-docker.ps1` (butuh Docker Desktop yang berfungsi) atau server PostgreSQL lain.
-2. Build ARM64 (`-Arch ARM64`) dan uji di perangkat ARM bila tersedia.
-3. Siapkan OAuth Client ID Google milik GoShell, lalu uji sync & ganti password di dua perangkat.
+1. Uji pembacaan skema & Schema Diff ke server PostgreSQL / MySQL / SQL Server sungguhan (staging).
+2. Uji Windows Hello pada ikon mata kata sandi dan cek update paket di server nyata (mis. AlmaLinux).
+3. Installer ARM64 0.8.x belum dibuat ulang (installer x64 terbaru: 0.8.2).
+4. Rilis Store berikutnya: sertakan pembaruan otomatis in-app versi Store (`StoreContext`) — lihat bagian Microsoft Store di README.
+5. Uji TLS PostgreSQL: `scripts/test-docker.ps1` (butuh Docker Desktop yang berfungsi).
 
 ## Cara menguji ulang
 

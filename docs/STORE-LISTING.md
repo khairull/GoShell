@@ -73,8 +73,34 @@ KEAMANAN
 ## Kata kunci pencarian (maks. 7)
 ssh, sftp, terminal, ssh client, database client, port forwarding, devops
 
-## Catatan rilis (What's new) — 0.7.7
-Rilis pertama di Microsoft Store.
+## Riwayat submission
+| Submission | Versi | Tanggal | Status |
+|---|---|---|---|
+| 1 | 0.7.7.0 | 2026-11-28 | Terbit |
+| 2 | 0.8.2.0 | 2026-12-01 | Dikirim ke sertifikasi |
+
+## Catatan rilis (What's new) — 0.8.2
+```
+Versi 0.8.2
+• Database: diagram ERD menyimpan posisi, warna, grup, dan keterangan tabel/kolom; ekspor Kamus Data (Word & Markdown), DBML, dan DDL lengkap.
+• Database: snapshot skema & Schema Diff (live atau snapshot) dengan draf SQL migrasi sesuai jenis database.
+• Terminal: Sorot Otomatis untuk mewarnai log (error, IP, tanggal, kode HTTP, path) mirip ccze.
+• Terminal: pengaturan font (termasuk JetBrains Mono & Nerd Font bawaan), ukuran tersimpan, tema baru Neon, Kontras Tinggi, dan Hacker.
+• Keamanan: melihat kata sandi tersimpan kini wajib master password atau Windows Hello, dengan durasi tampil yang bisa diatur.
+• Team: item baru dari Admin tidak lagi hilang saat sinkron; data team otomatis dibersihkan saat team dibubarkan atau anggota dikeluarkan.
+• API Client: tampilan baru dan perbaikan respons yang tertahan.
+• Info server: cek pembaruan paket untuk lebih banyak distro (dnf/yum, zypper, pacman, apk, dan lainnya).
+• Kamus CLI: shortcut kustom bisa direkam dan dikirim ke terminal.
+• Perbaikan tampilan tombol jendela.
+```
+
+## Langkah rilis ke Store (ringkas)
+1. `scripts\build-core-windows.ps1`, lalu `scripts\build-windows-store.ps1 -Version x.y.z` (muat env OAuth Google dulu); commit versi `Package.appxmanifest`.
+2. Partner Center → GoShell SSH Client → **Start update** → Packages: unggah `.msixbundle` (paket lama otomatis dihapus saat Save).
+3. Store listings → Indonesian (Indonesia) → isi *What's new* → Save. Bahasa listing hanya Indonesia.
+4. Submission options: alasan `runFullTrust` terbawa dari submission sebelumnya (maks. 500 karakter).
+5. **Submit for certification** (beberapa jam s.d. 3 hari kerja; terbit otomatis setelah lolos).
+6. Setelah terbit: cek versi di Tentang, tag git `vx.y.z`.
 
 ## Screenshot (min. 1, disarankan 4; 1366×768 atau lebih, PNG)
 1. Daftar host (vault terbuka, tanpa data sensitif)
