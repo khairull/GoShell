@@ -651,7 +651,7 @@ internal sealed class HostsPage : PageBase
             Ui.Columns("*,Auto", 8, kokoHost, kokoPort),
             modeSeg,
             Ui.Columns("*,*", 8, jmsUser, prefSysUser),
-            jmsPass,
+            RevealGuard.Wrap(jmsPass, "password JumpServer"),
             savePwCb,
             menuHostCb,
             sslCb,

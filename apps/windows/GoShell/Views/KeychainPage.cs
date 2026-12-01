@@ -210,6 +210,7 @@ internal sealed class KeychainPage : PageBase
         var label = Ui.Field("Label");
         var key = new TextBox { PlaceholderText = "-----BEGIN OPENSSH PRIVATE KEY-----", AcceptsReturn = true, TextWrapping = TextWrapping.NoWrap, FontFamily = Theme.MonoFont, FontSize = 11, Height = 150 };
         var pass = new PasswordBox { PlaceholderText = "Passphrase (jika ada)" };
+        var passField = RevealGuard.Wrap(pass, "passphrase");
         var error = new InfoBar { Severity = InfoBarSeverity.Error, IsClosable = false, IsOpen = false };
         var (teamCard, _, teamSel) = TeamUi.ScopePickerMulti(TeamRecordKind.SshKey, "", null, null, false, true);
         var pick = Ui.Secondary("Pilih file…", G.Folder, async () =>
@@ -227,7 +228,7 @@ internal sealed class KeychainPage : PageBase
             catch (Exception e) { error.Message = e.Message; error.IsOpen = true; }
         });
         var content = Ui.Col(10, Ui.Secondary("Pilih file private key (mis. %USERPROFILE%\\.ssh\\id_ed25519) atau tempel isinya. Format OpenSSH.", 13, true),
-            teamCard, label, key, pass, pick, error);
+            teamCard, label, key, passField, pick, error);
         content.Width = 460;
         var d = Ui.Dialog("Import SSH key", new ScrollViewer { Content = content, MaxHeight = 540 }, "Import");
         d.PrimaryButtonClick += (s, a) =>

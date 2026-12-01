@@ -1052,7 +1052,7 @@ internal sealed class ApiClientPage : PageBase
             u.TextChanged += (_, _) => { req.AuthUser = u.Text; Persist(); };
             var p = new PasswordBox { PlaceholderText = "Password", Password = req.AuthPass, PasswordRevealMode = PasswordRevealMode.Peek };
             p.PasswordChanged += (_, _) => { req.AuthPass = p.Password; Persist(); };
-            col.Children.Add(Ui.Columns("*,*", 8, u, p));
+            col.Children.Add(Ui.Columns("*,*", 8, u, RevealGuard.Wrap(p, "password Basic Auth")));
         }
         else if (req.AuthKind == "apikey")
         {
@@ -1089,7 +1089,7 @@ internal sealed class ApiClientPage : PageBase
                 catch (Exception ex) { M.Flash("OAuth 2.0 gagal: " + ex.Message); }
             });
             col.Children.Add(Ui.Columns("*,*", 8, tUrl, scope));
-            col.Children.Add(Ui.Columns("*,*,Auto", 8, cid, csec, fetchBtn));
+            col.Children.Add(Ui.Columns("*,*,Auto", 8, cid, RevealGuard.Wrap(csec, "client secret OAuth"), fetchBtn));
             col.Children.Add(tok);
         }
         else
@@ -1774,7 +1774,7 @@ internal sealed class ApiClientPage : PageBase
                 {
                     var pb = new PasswordBox { PlaceholderText = "Nilai rahasia", Password = kv.Value, PasswordRevealMode = PasswordRevealMode.Peek };
                     pb.PasswordChanged += (_, _) => kv.Value = pb.Password;
-                    valBox = pb;
+                    valBox = RevealGuard.Wrap(pb, "nilai variabel rahasia");
                 }
                 else
                 {

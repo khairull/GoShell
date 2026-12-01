@@ -467,8 +467,12 @@ internal sealed class AppModel
     /// <summary>Salinan kunci rekaman sesi (pemanggil wajib mengosongkannya). Null bila vault terkunci.</summary>
     public byte[]? RecordingKey => _recordingKey == null ? null : (byte[])_recordingKey.Clone();
 
+    /// <summary>Cek master password tanpa mengunci/membuka ulang vault (untuk konfirmasi aksi sensitif).</summary>
+    public bool VerifyMasterPassword(string password) => _vault?.VerifyPassword(password) ?? false;
+
     public void Lock()
     {
+        RevealGuard.Revoke();
         Sftp.StopAllWatches();
         SftpModel.CleanupStaleEditTemp();
         _ = Sftp.Disconnect();

@@ -400,6 +400,10 @@ internal sealed class AccountPage : PageBase
         var autoLockRow = Row(G.Clock, "Kunci otomatis saat tidak aktif (idle)",
             "Kunci vault & tutup sesi otomatis bila mouse/keyboard PC tidak disentuh selama waktu ini.", autoLockChoice);
 
+        var revealChoice = Choice(RevealGuard.KeySeconds, 60, RevealGuard.Choices, RevealGuard.Revoke);
+        var revealRow = Row(G.Eye, "Lama kata sandi terlihat",
+            "Klik ikon mata di kolom kata sandi meminta master password atau Windows Hello. Setelah lolos, kata sandi boleh dilihat selama waktu ini, lalu disembunyikan lagi otomatis.", revealChoice);
+
         var sessionLockSw = new ToggleSwitch { IsOn = Settings.Bool(Settings.LockOnSessionLock, false), OnContent = "", OffContent = "", MinWidth = 0 };
         sessionLockSw.Toggled += (_, _) => { Settings.Set(Settings.LockOnSessionLock, sessionLockSw.IsOn); M.Audit("settings.security", "lockOnSessionLock", sessionLockSw.IsOn ? "aktif" : "mati"); };
         var sessionLockRow = Row(G.Lock, "Kunci vault saat layar Windows dikunci (Win+L)",
@@ -429,7 +433,7 @@ internal sealed class AccountPage : PageBase
 
         _body.Children.Add(Ui.Card(Ui.Col(12, Ui.Text("Keamanan", 15, FontWeights.SemiBold),
             helloRow, Ui.Divider(), pwRow, Ui.Divider(),
-            autoLockRow, Ui.Divider(), sessionLockRow, Ui.Divider(), antiCaptureRow, Ui.Divider(), termReconnRow, Ui.Divider(), tunnelReconnRow, Ui.Divider(),
+            autoLockRow, Ui.Divider(), revealRow, Ui.Divider(), sessionLockRow, Ui.Divider(), antiCaptureRow, Ui.Divider(), termReconnRow, Ui.Divider(), tunnelReconnRow, Ui.Divider(),
             historyRow, backupNote, buttons), 18, 14));
 
         // Keluar

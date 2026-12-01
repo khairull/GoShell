@@ -33,7 +33,9 @@ public sealed partial class MainWindow : Window
             p.PreferredMinimumWidth = Math.Min((int)(980 * scale), area.Width);
             p.PreferredMinimumHeight = Math.Min((int)(620 * scale), area.Height);
         }
-        AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Tall;
+        // Tinggi tombol jendela (min/max/close) disamakan dengan baris judul 34 px. Mode "Tall" (48 px) membuat
+        // tombol jendela turun melewati baris judul dan menabrak bilah tab / tombol "+" di bawahnya.
+        AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Standard;
         ApplyCaptureProtection();
         InstallSecurityWatchers();
         Closed += (_, _) =>

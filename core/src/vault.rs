@@ -93,6 +93,17 @@ impl Vault {
     pub fn change_password(&self, old_password: String, new_password: String) -> Result<(), CoreError> {
         self.change_password_keep_old(old_password, new_password).map(|_| ())
     }
+
+    /// Cek master password tanpa membuka ulang vault, untuk konfirmasi aksi sensitif (mis. menampilkan
+    /// kata sandi tersimpan). Perbandingan waktu-konstan; hasil gagal dicatat di audit.
+    pub fn verify_password(&self, password: String) -> bool {
+        let sec = self.secrets.lock().unwrap();
+        let ok = crypto::derive_key(&password, &sec.header).map(|k| crypto::ct_eq(k.as_ref(), sec.key.as_ref())).unwrap_or(false);
+        if !ok {
+            audit::record("vault.verify", "", "master password salah", false);
+        }
+        ok
+    }
 }
 
 /// Kunci lama yang ditahan sementara selama ganti master password tersinkron (di-zeroize saat dilepas), agar
@@ -1040,6 +1051,16 @@ mod tests {
         assert!(v2.keys().is_empty());
         assert_eq!(v2.hosts().into_iter().find(|x| x.id == h.id).unwrap().key_id, None);
         fs::remove_file(path).ok();
+    }
+
+    #[test]
+    fn verify_password_benar_dan_salah() {
+        let path = tmp_path("verify");
+        let v = Vault::create(path.clone(), "rahasia-panjang-1".into()).unwrap();
+        assert!(v.verify_password("rahasia-panjang-1".into()));
+        assert!(!v.verify_password("rahasia-panjang-2".into()));
+        assert!(!v.verify_password(String::new()));
+        let _ = fs::remove_file(path);
     }
 
     #[test]

@@ -344,7 +344,7 @@ internal sealed class DatabasePage : PageBase
         else
         {
             col.Children.Add(Ui.Columns("*,Auto", 8, host, port));
-            if (c.Engine != DbEngine.Redis || true) col.Children.Add(Ui.Columns("*,*", 8, user, pass));
+            if (c.Engine != DbEngine.Redis || true) col.Children.Add(Ui.Columns("*,*", 8, user, RevealGuard.Wrap(pass, "password database")));
             col.Children.Add(db);
             col.Children.Add(Ui.Card(Ui.Col(6, Ui.Text("Keamanan koneksi", 12, FontWeights.SemiBold), tls, tlsBox), 12, 10));
             col.Children.Add(Ui.Card(Ui.Col(6, Ui.Text("Tunnel SSH", 12, FontWeights.SemiBold), tunnel, tunnelNote), 12, 10));

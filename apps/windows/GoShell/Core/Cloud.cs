@@ -324,6 +324,29 @@ internal static class HelloUnlock
         finally { CryptographicOperations.ZeroMemory(wrap); }
     }
 
+    /// <summary>
+    /// Verifikasi kehadiran pengguna dengan Windows Hello (PIN / sidik jari / wajah) untuk aksi sensitif, tanpa
+    /// membutuhkan kunci vault: menandatangani challenge acak memakai kunci Hello terpisah "GoShell verify".
+    /// Membuat kunci itu (pertama kali) juga memunculkan verifikasi Hello.
+    /// </summary>
+    public static async Task VerifyUserAsync()
+    {
+        var name = CredentialStore.Scoped("GoShell verify");
+        var open = await Windows.Security.Credentials.KeyCredentialManager.OpenAsync(name);
+        if (open.Status != Windows.Security.Credentials.KeyCredentialStatus.Success)
+        {
+            var created = await WithPromptInFront(Windows.Security.Credentials.KeyCredentialManager.RequestCreateAsync(name,
+                Windows.Security.Credentials.KeyCredentialCreationOption.ReplaceExisting));
+            if (created.Status == Windows.Security.Credentials.KeyCredentialStatus.UserCanceled) throw new AuthCancelledException();
+            if (created.Status != Windows.Security.Credentials.KeyCredentialStatus.Success) throw new Exception($"Verifikasi Windows Hello gagal ({created.Status})");
+            return;
+        }
+        var r = await WithPromptInFront(open.Credential.RequestSignAsync(
+            Windows.Security.Cryptography.CryptographicBuffer.CreateFromByteArray(RandomNumberGenerator.GetBytes(32))));
+        if (r.Status == Windows.Security.Credentials.KeyCredentialStatus.UserCanceled) throw new AuthCancelledException();
+        if (r.Status != Windows.Security.Credentials.KeyCredentialStatus.Success) throw new Exception($"Verifikasi Windows Hello gagal ({r.Status})");
+    }
+
     // App desktop (bukan MSIX) tidak bisa menautkan dialog Hello ke jendelanya: dialog muncul di belakang tanpa
     // fokus. Cari jendela dialog kredensial Windows lalu bawa ke depan selama operasi Hello berjalan.
     [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]

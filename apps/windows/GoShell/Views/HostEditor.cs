@@ -277,7 +277,7 @@ internal sealed class HostEditor : Grid
             case AuthMethod.Password:
                 var pw = new PasswordBox { PlaceholderText = "Password", Password = _h.Password ?? "", PasswordRevealMode = PasswordRevealMode.Peek };
                 pw.PasswordChanged += (_, _) => _h = _h with { Password = pw.Password.Length == 0 ? null : pw.Password };
-                detail = Ui.Col(6, FieldRow(G.Lock, pw), Ui.Secondary("Kosongkan jika ingin mengetik password saat connect.", 11.5, true));
+                detail = Ui.Col(6, FieldRow(G.Lock, RevealGuard.Wrap(pw, "password host")), Ui.Secondary("Kosongkan jika ingin mengetik password saat connect.", 11.5, true));
                 break;
             case AuthMethod.Key:
                 detail = KeyPicker();
@@ -444,7 +444,7 @@ internal sealed class HostEditor : Grid
             ? "Proxy tidak dipakai di terminal selama jump host aktif."
             : "Dipakai untuk terminal, SFTP, port forwarding, dan tunnel database host ini.";
         col.Children.Add(Ui.Columns("*,Auto", 6, host, port));
-        col.Children.Add(Ui.Columns("*,*", 6, user, pw));
+        col.Children.Add(Ui.Columns("*,*", 6, user, RevealGuard.Wrap(pw, "password proxy")));
         col.Children.Add(Ui.Secondary(note, 11.5, true));
         return col;
     }
