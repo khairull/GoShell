@@ -1,0 +1,23 @@
+[workspace]
+members = ["crates/goshell-core", "src-tauri"]
+default-members = ["src-tauri"]
+resolver = "2"
+
+[profile.dev]
+debug = 0
+incremental = false
+
+[profile.test]
+debug = 0
+incremental = false
+
+[profile.release]
+strip = true
+lto = "thin"
+codegen-units = 1
+
+[profile.release.package.goshell-core]
+codegen-units = 8
+
+[profile.release.package.goshell]
+codegen-units = 8

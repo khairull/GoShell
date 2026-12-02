@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-team-remove-member"
+description = "Enables the team_remove_member command without any pre-configured scope."
+commands.allow = ["team_remove_member"]
+
+[[permission]]
+identifier = "deny-team-remove-member"
+description = "Denies the team_remove_member command without any pre-configured scope."
+commands.deny = ["team_remove_member"]

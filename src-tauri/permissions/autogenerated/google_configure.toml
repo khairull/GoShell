@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-google-configure"
+description = "Enables the google_configure command without any pre-configured scope."
+commands.allow = ["google_configure"]
+
+[[permission]]
+identifier = "deny-google-configure"
+description = "Denies the google_configure command without any pre-configured scope."
+commands.deny = ["google_configure"]

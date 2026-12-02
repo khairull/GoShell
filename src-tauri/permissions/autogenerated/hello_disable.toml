@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-hello-disable"
+description = "Enables the hello_disable command without any pre-configured scope."
+commands.allow = ["hello_disable"]
+
+[[permission]]
+identifier = "deny-hello-disable"
+description = "Denies the hello_disable command without any pre-configured scope."
+commands.deny = ["hello_disable"]

@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+export PATH="$HOME/.cargo/bin:$PATH"
+export CARGO_TARGET_DIR="$HOME/.cache/goshell-linux-target"
+
+WORK_DIR="$HOME/work/goshell-linux"
+SRC_DIR="/mnt/d/claude/shell/goshell-linux"
+
+mkdir -p "$WORK_DIR"
+rsync -a --delete \
+  --exclude '.git' \
+  --exclude 'node_modules' \
+  --exclude 'dist' \
+  --exclude 'dist-deb' \
+  --exclude 'target' \
+  "$SRC_DIR/" "$WORK_DIR/"
+
+cd "$WORK_DIR"
+
+if [ ! -d node_modules ]; then
+  npm install --no-audit --no-fund
+fi
+
+# Suntikkan kredensial OAuth Desktop Google saat build jika tersedia di mesin pengembang
+# (sama seperti build-windows-installer.ps1; berkas .env tidak pernah disalin ke repositori).
+OAUTH_ENV="/mnt/d/claude/shell/goshell-google-oauth.env"
+if [ -z "${GOSHELL_GOOGLE_CLIENT_ID:-}" ] && [ -f "$OAUTH_ENV" ]; then
+  while IFS='=' read -r k v || [ -n "${k:-}" ]; do
+    k="$(printf '%s' "$k" | tr -d '\r' | sed -e 's/^export[[:space:]]\+//' | xargs)"
+    v="$(printf '%s' "${v:-}" | tr -d '\r' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e 's/^"//' -e 's/"$//' -e "s/^'//" -e "s/'$//")"
+    case "$k" in
+      GOSHELL_GOOGLE_CLIENT_ID) export GOSHELL_GOOGLE_CLIENT_ID="$v" ;;
+      GOSHELL_GOOGLE_CLIENT_SECRET) export GOSHELL_GOOGLE_CLIENT_SECRET="$v" ;;
+    esac
+  done < "$OAUTH_ENV"
+  if [ -n "${GOSHELL_GOOGLE_CLIENT_ID:-}" ] && [ -n "${GOSHELL_GOOGLE_CLIENT_SECRET:-}" ]; then
+    echo "=== OAuth Desktop Google bawaan (ID + Secret) aktif pada build ini ==="
+  else
+    echo "PERINGATAN: OAuth Desktop Google tidak lengkap pada $OAUTH_ENV"
+  fi
+fi
+
+echo "=== Membangun paket produksi Tauri (.deb) pada Ubuntu 22.04 LTS (glibc 2.35) ==="
+npx tauri build --bundles deb
+
+DEB_DIR="$CARGO_TARGET_DIR/release/bundle/deb"
+DEB_FILE="$(ls -1 "$DEB_DIR"/*.deb | head -n 1)"
+
+if [ -z "$DEB_FILE" ] || [ ! -f "$DEB_FILE" ]; then
+  echo "ERROR: Berkas .deb tidak ditemukan di $DEB_DIR" >&2
+  exit 1
+fi
+
+echo "=== Metadata Paket .deb (dpkg-deb -I) ==="
+dpkg-deb -I "$DEB_FILE"
+
+echo "=== Isi Paket .deb (dpkg-deb -c) ==="
+dpkg-deb -c "$DEB_FILE"
+
+mkdir -p "$SRC_DIR/dist-deb"
+DEB_BASENAME="$(basename "$DEB_FILE")"
+cp -f "$DEB_FILE" "$SRC_DIR/dist-deb/$DEB_BASENAME"
+(
+  cd "$SRC_DIR/dist-deb"
+  sha256sum "$DEB_BASENAME" > SHA256SUMS-linux.txt
+  cat SHA256SUMS-linux.txt
+)
+
+echo "=== Paket installer siap di: $SRC_DIR/dist-deb/$DEB_BASENAME ==="

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-forward-delete"
+description = "Enables the forward_delete command without any pre-configured scope."
+commands.allow = ["forward_delete"]
+
+[[permission]]
+identifier = "deny-forward-delete"
+description = "Denies the forward_delete command without any pre-configured scope."
+commands.deny = ["forward_delete"]

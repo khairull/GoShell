@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-hello-unlock"
+description = "Enables the hello_unlock command without any pre-configured scope."
+commands.allow = ["hello_unlock"]
+
+[[permission]]
+identifier = "deny-hello-unlock"
+description = "Denies the hello_unlock command without any pre-configured scope."
+commands.deny = ["hello_unlock"]

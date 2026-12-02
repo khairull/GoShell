@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-team-leave"
+description = "Enables the team_leave command without any pre-configured scope."
+commands.allow = ["team_leave"]
+
+[[permission]]
+identifier = "deny-team-leave"
+description = "Denies the team_leave command without any pre-configured scope."
+commands.deny = ["team_leave"]

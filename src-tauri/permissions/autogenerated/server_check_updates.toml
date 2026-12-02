@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-server-check-updates"
+description = "Enables the server_check_updates command without any pre-configured scope."
+commands.allow = ["server_check_updates"]
+
+[[permission]]
+identifier = "deny-server-check-updates"
+description = "Denies the server_check_updates command without any pre-configured scope."
+commands.deny = ["server_check_updates"]

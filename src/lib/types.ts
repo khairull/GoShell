@@ -1,0 +1,330 @@
+export type Page =
+  | 'hosts'
+  | 'terminal'
+  | 'sftp'
+  | 'keys'
+  | 'snippets'
+  | 'database'
+  | 'api_client'
+  | 'team'
+  | 'cli_dict'
+  | 'audit'
+  | 'settings'
+  | 'forwards'
+  | 'known'
+  | 'logs'
+  | 'account'
+  | 'recordings'
+  | 'connections';
+
+export type Auth = 'password' | 'key' | 'agent';
+
+export interface Host {
+  id: string;
+  label: string;
+  hostname: string;
+  port: number;
+  username: string;
+  group: string | null;
+  tags: string[];
+  color: string;
+  auth: Auth;
+  hasPassword: boolean;
+  keyId: string | null;
+  jumpHostId: string | null;
+  agentForwarding?: boolean;
+  x11Forwarding?: boolean;
+  env?: { name: string; value: string }[];
+  startupSnippet?: string | null;
+  terminalTheme?: string | null;
+  os?: string | null;
+  proxy?: HostProxy | null;
+  teamId?: string | null;
+  proposedTeamId?: string | null;
+  origin?: string | null;
+  stripSecrets?: boolean;
+}
+
+export interface HostProxy {
+  kind: 'socks5' | 'http';
+  host: string;
+  port: number;
+  username: string | null;
+  password?: string | null;
+}
+
+export interface HostDraft {
+  advanced?: {
+    agentForwarding?: boolean;
+    x11Forwarding?: boolean;
+    env: { name: string; value: string }[];
+    startupSnippet: string | null;
+    terminalTheme: string | null;
+    os: string | null;
+    proxy: HostProxy | null;
+  };
+  id?: string;
+  label: string;
+  hostname: string;
+  port: number;
+  username: string;
+  group: string | null;
+  tags: string[];
+  color: string;
+  auth: Auth;
+  password?: string;
+  keyId: string | null;
+  jumpHostId: string | null;
+}
+
+export interface Key {
+  id: string;
+  label: string;
+  keyType: string;
+  fingerprint: string;
+  publicKey: string;
+  teamId?: string | null;
+  proposedTeamId?: string | null;
+  origin?: string | null;
+  stripSecrets?: boolean;
+}
+
+export interface KnownHost {
+  id: string;
+  host: string;
+  port: number;
+  algorithm: string;
+  fingerprint: string;
+  added_at: number;
+}
+
+export interface Snippet {
+  id: string;
+  label: string;
+  command: string;
+  team_id?: string | null;
+  proposed_team_id?: string | null;
+  origin?: string | null;
+  strip_secrets?: boolean;
+  updated_at: number;
+  deleted: boolean;
+}
+
+export interface Challenge {
+  token: string;
+  host: string;
+  port: number;
+  algorithm: string;
+  fingerprint: string;
+}
+
+export interface ApiError {
+  code: string;
+  message: string;
+  challenge?: Challenge;
+}
+
+export interface AppStatus {
+  version: string;
+  vaultExists: boolean;
+  unlocked: boolean;
+  dataDir: string;
+  platform: string;
+}
+
+export type ShellKind =
+  | 'ssh'
+  | 'bash'
+  | 'default'
+  | 'zsh'
+  | 'sh'
+  | 'powershell'
+  | 'cmd'
+  | 'wsl'
+  | 'telnet'
+  | 'serial';
+
+export interface Tab {
+  terminalTheme?: string | null;
+  id: string;
+  title: string;
+  kind: ShellKind;
+  options?: {
+    address?: string | null;
+    port?: number | null;
+    echo?: boolean;
+    serial?: any;
+    acknowledgeInsecure?: boolean;
+  };
+  hostId?: string;
+  state: 'connecting' | 'connected' | 'closed' | 'error';
+  color: string;
+}
+
+export type TerminalEvent =
+  | { type: 'recording'; active: boolean; error: string | null }
+  | { type: 'data'; seq: number; data: number[] }
+  | { type: 'sudoPrompt'; reason: string }
+  | { type: 'sudoNotice'; message: string }
+  | { type: 'closed'; exit_code: number | null; error: string | null };
+
+export interface FileEntry {
+  name: string;
+  path: string;
+  isDir: boolean;
+  isSymlink: boolean;
+  size: number;
+  modified: number;
+  permissions: number;
+}
+
+export interface AuditEntry {
+  seq: number;
+  ts: number;
+  device: string;
+  kind: string;
+  target: string;
+  detail: string;
+  ok: boolean;
+}
+
+export interface AuditReport {
+  verified: boolean;
+  problems: string[];
+  entries: AuditEntry[];
+}
+
+export interface TransferEvent {
+  id: string;
+  done: number;
+  total: number;
+  file: string;
+}
+
+export interface Transfer extends TransferEvent {
+  upload?: boolean;
+  folder?: boolean;
+  hostId?: string;
+  state: 'paused' | 'queued' | 'running' | 'done' | 'error' | 'cancelled';
+  error?: string;
+}
+
+export interface TeamSummary {
+  id: string;
+  name: string;
+  role: 'master' | 'admin' | 'member';
+  server: string;
+  masterLogin: string;
+  masterDisplay: string;
+  keyEpoch: number;
+  memberCount: number;
+  pendingProposals: number;
+  lastSyncedAt: number;
+}
+
+export interface TeamMemberInfo {
+  login: string;
+  displayName: string;
+  email: string;
+  role: 'master' | 'admin' | 'member';
+  status: 'pending' | 'active' | 'removed';
+  addedAt: number;
+  proposalCount: number;
+}
+
+export interface TeamProposalItem {
+  teamId: string;
+  memberLogin: string;
+  memberDisplay: string;
+  kind: 'host' | 'sshkey' | 'snippet' | 'portforward' | 'database';
+  recordId: string;
+  label: string;
+  summary: string;
+  decision: 'pending' | 'integrated' | 'keepmember';
+  updatedAt: number;
+}
+
+export interface CliCategory {
+  id: string;
+  label: string;
+  tint: string;
+}
+
+export interface CliEntry {
+  id: string;
+  category: string;
+  code: string;
+  title: string;
+  description: string;
+  isShortcut: boolean;
+  keystrokeSequence?: string | null;
+  isCaution?: boolean;
+  isCustom?: boolean;
+}
+
+export interface ServerUpdateInfo {
+  manager: string;
+  total: number;
+  security: number;
+  packages: string[];
+  reboot_required: boolean;
+  cache_age_secs: number | null;
+  stale: boolean;
+  error: string;
+}
+
+export type HighlightMode = 'off' | 'light' | 'full';
+
+export interface GoShellHighlighter {
+  process: (data: string) => string;
+  setLevel: (level: HighlightMode) => void;
+  reset: () => void;
+}
+
+declare global {
+  interface Window {
+    GoShellHighlight?: {
+      create: () => GoShellHighlighter;
+    };
+  }
+}
+
+export type TerminalThemeId = 'dark' | 'light' | 'neon' | 'high-contrast' | 'hacker';
+
+export interface Preferences {
+  autoSyncMinutes: number;
+  theme: 'dark' | 'light';
+  terminalTheme: TerminalThemeId;
+  fontSize: number;
+  copyOnSelect: boolean;
+  rightClickPaste: boolean;
+  confirmPaste: boolean;
+  highlightMode: HighlightMode;
+  autoSudo: boolean;
+  idleLockMinutes: number;
+}
+
+export const defaultPreferences: Preferences = {
+  autoSyncMinutes: 0,
+  theme: 'dark',
+  terminalTheme: 'dark',
+  fontSize: 13.5,
+  copyOnSelect: true,
+  rightClickPaste: true,
+  confirmPaste: true,
+  highlightMode: 'full',
+  autoSudo: true,
+  idleLockMinutes: 0,
+};
+
+export function errorText(error: unknown): string {
+  if (typeof error === 'string') return error;
+  if (error && typeof error === 'object' && 'message' in error) return String(error.message);
+  return 'Operasi tidak dapat diselesaikan.';
+}
+
+export function bytes(value: number): string {
+  if (value < 1024) return `${value} B`;
+  const unit = Math.min(3, Math.floor(Math.log(value) / Math.log(1024)));
+  return `${(value / 1024 ** unit).toFixed(unit > 1 ? 1 : 0)} ${['B', 'KB', 'MB', 'GB'][unit]}`;
+}

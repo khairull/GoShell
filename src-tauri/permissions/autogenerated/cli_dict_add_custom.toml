@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-cli-dict-add-custom"
+description = "Enables the cli_dict_add_custom command without any pre-configured scope."
+commands.allow = ["cli_dict_add_custom"]
+
+[[permission]]
+identifier = "deny-cli-dict-add-custom"
+description = "Denies the cli_dict_add_custom command without any pre-configured scope."
+commands.deny = ["cli_dict_add_custom"]

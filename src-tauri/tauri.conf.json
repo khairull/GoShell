@@ -1,0 +1,64 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "GoShell",
+  "mainBinaryName": "goshell",
+  "version": "0.8.2",
+  "identifier": "id.my.elkhair.goshell",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://127.0.0.1:1420",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "GoShell",
+        "width": 1360,
+        "height": 880,
+        "minWidth": 960,
+        "minHeight": 640,
+        "center": true,
+        "backgroundColor": "#0e1015",
+        "dragDropEnabled": false
+      }
+    ],
+    "security": {
+      "capabilities": [
+        "main"
+      ],
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src ipc: http://ipc.localhost; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": [
+      "deb"
+    ],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.png",
+      "icons/icon.ico"
+    ],
+    "publisher": "eLKhair Dev untuk Godigi",
+    "category": "DeveloperTool",
+    "shortDescription": "Klien SSH, SFTP, Database, dan Team dengan fokus keamanan",
+    "longDescription": "GoShell untuk Linux (Debian & Ubuntu) — terminal SSH native russh, shell lokal POSIX PTY, SFTP dua panel + editor teks, klien 8 engine database, port forwarding, Kamus CLI interaktif, manajemen Team terenkripsi E2E lewat Nextcloud, dan Vault Argon2id + XChaCha20-Poly1305.",
+    "linux": {
+      "deb": {
+        "section": "net",
+        "priority": "optional",
+        "recommends": [
+          "xdg-utils",
+          "libsecret-tools",
+          "xauth",
+          "wl-clipboard",
+          "xclip"
+        ]
+      }
+    }
+  }
+}

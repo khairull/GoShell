@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-team-proposals"
+description = "Enables the team_proposals command without any pre-configured scope."
+commands.allow = ["team_proposals"]
+
+[[permission]]
+identifier = "deny-team-proposals"
+description = "Denies the team_proposals command without any pre-configured scope."
+commands.deny = ["team_proposals"]

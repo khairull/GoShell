@@ -1,0 +1,49 @@
+[package]
+name = "goshell"
+version = "0.8.2"
+edition = "2024"
+license = "MIT"
+publish = false
+default-run = "goshell"
+description = "GoShell SSH, SFTP, Database, and Team Client for Linux"
+
+[features]
+default = []
+custom-protocol = ["tauri/custom-protocol"]
+
+[build-dependencies]
+tauri-build = { version = "=2.7.4", features = [] }
+
+[dependencies]
+tauri = { version = "=2.12.5", features = [] }
+tauri-plugin-single-instance = "=2.5.5"
+goshell-core = { path = "../crates/goshell-core" }
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros", "net", "io-util", "process", "fs"] }
+tokio-util = { version = "0.7", features = ["rt"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+uuid = { version = "1", features = ["v4"] }
+zeroize = "1"
+aes-gcm = "0.10"
+chacha20poly1305 = "0.11"
+getrandom = "0.3"
+sha2 = "0.10"
+semver = "1"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+base64 = "0.22"
+rusqlite = { version = "0.43", features = ["bundled", "hooks"] }
+regex = "1"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+rfd = { version = "0.17", default-features = false, features = ["gtk3"] }
+libc = "0.2"
+serialport = { version = "4.10", default-features = false }
+
+[target.'cfg(windows)'.dependencies]
+rfd = { version = "0.17", default-features = false, features = ["common-controls-v6"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Cryptography", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_Threading", "Win32_System_Pipes", "Win32_System_JobObjects", "Win32_System_Memory", "Win32_Devices_Communication"] }
+windows = { version = "0.62", features = ["Foundation", "Security_Credentials", "Security_Cryptography", "Storage_Streams", "Win32_System_WinRT"] }
+
+[dev-dependencies]
+tempfile = "3"
+ssh-key = { version = "0.6.7", features = ["ed25519", "std"] }

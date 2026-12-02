@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-x11-settings"
+description = "Enables the x11_settings command without any pre-configured scope."
+commands.allow = ["x11_settings"]
+
+[[permission]]
+identifier = "deny-x11-settings"
+description = "Denies the x11_settings command without any pre-configured scope."
+commands.deny = ["x11_settings"]

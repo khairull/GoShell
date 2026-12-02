@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-database-open"
+description = "Enables the database_open command without any pre-configured scope."
+commands.allow = ["database_open"]
+
+[[permission]]
+identifier = "deny-database-open"
+description = "Denies the database_open command without any pre-configured scope."
+commands.deny = ["database_open"]

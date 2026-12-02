@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-google-import"
+description = "Enables the google_import command without any pre-configured scope."
+commands.allow = ["google_import"]
+
+[[permission]]
+identifier = "deny-google-import"
+description = "Denies the google_import command without any pre-configured scope."
+commands.deny = ["google_import"]

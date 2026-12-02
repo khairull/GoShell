@@ -1,0 +1,1 @@
+{"main":{"identifier":"main","description":"Only the bundled main application may use the GoShell API.","local":true,"windows":["main"],"permissions":["core:default","desktop-api"]}}

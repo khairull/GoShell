@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-terminal-sudo-respond"
+description = "Enables the terminal_sudo_respond command without any pre-configured scope."
+commands.allow = ["terminal_sudo_respond"]
+
+[[permission]]
+identifier = "deny-terminal-sudo-respond"
+description = "Denies the terminal_sudo_respond command without any pre-configured scope."
+commands.deny = ["terminal_sudo_respond"]

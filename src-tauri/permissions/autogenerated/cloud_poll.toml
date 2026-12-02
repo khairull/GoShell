@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-cloud-poll"
+description = "Enables the cloud_poll command without any pre-configured scope."
+commands.allow = ["cloud_poll"]
+
+[[permission]]
+identifier = "deny-cloud-poll"
+description = "Denies the cloud_poll command without any pre-configured scope."
+commands.deny = ["cloud_poll"]

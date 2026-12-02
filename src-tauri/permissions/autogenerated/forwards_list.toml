@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-forwards-list"
+description = "Enables the forwards_list command without any pre-configured scope."
+commands.allow = ["forwards_list"]
+
+[[permission]]
+identifier = "deny-forwards-list"
+description = "Denies the forwards_list command without any pre-configured scope."
+commands.deny = ["forwards_list"]
