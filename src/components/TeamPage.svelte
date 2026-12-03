@@ -671,7 +671,7 @@
         <Server size={15} /> Aset Team & Pribadi <span>{visibleAssets.length}</span>
       </button>
       <button class:active={tab === 'members'} onclick={() => (tab = 'members')}>
-        <Users size={15} /> Anggota <span>{members.length}</span>
+        <Users size={15} /> Anggota <span>{members.length + (members.some(m => m.role === 'master') ? 0 : 1)}</span>
       </button>
       {#if canManage}
         <button class:active={tab === 'proposals'} onclick={() => (tab = 'proposals')}>
@@ -791,6 +791,17 @@
             </tr>
           </thead>
           <tbody>
+            {#if !members.some(m => m.role === 'master' || m.login.toLowerCase() === activeTeam.masterLogin.toLowerCase())}
+              <tr>
+                <td>
+                  <strong>{activeTeam.masterDisplay || activeTeam.masterLogin}</strong>
+                  <div><code>{activeTeam.masterLogin}</code></div>
+                </td>
+                <td><span class="badge neutral">Ketua</span></td>
+                <td><span class="badge success">Aktif</span></td>
+                <td></td>
+              </tr>
+            {/if}
             {#each members as m (m.login)}
               <tr>
                 <td>
@@ -837,6 +848,13 @@
                 </td>
               </tr>
             {/each}
+            {#if !members.length}
+              <tr>
+                <td colspan="4" class="muted" style="text-align:center;padding:16px">
+                  Belum ada anggota lain yang terdaftar di perangkat ini. Klik <strong>Sync Team</strong> untuk menarik daftar terbaru dari Nextcloud, atau klik <strong>Undang Anggota</strong>.
+                </td>
+              </tr>
+            {/if}
           </tbody>
         </table>
       </div>

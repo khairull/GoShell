@@ -270,6 +270,62 @@
   let cloudBusy = $state(false);
   let cloudMessage = $state('Cloud belum disinkronkan');
   let lastSync = $state(0);
+  let accountInfo = $state<{
+    displayName: string;
+    email: string;
+    login: string;
+    nextcloudConnected: boolean;
+    googleConnected: boolean;
+  }>({
+    displayName: '',
+    email: '',
+    login: '',
+    nextcloudConnected: false,
+    googleConnected: false,
+  });
+
+  const accountTitle = $derived(
+    accountInfo.displayName || accountInfo.email || accountInfo.login || 'Akun'
+  );
+  const accountInitial = $derived((accountTitle.trim()[0] || 'G').toUpperCase());
+  const accountSubtitle = $derived(
+    accountInfo.nextcloudConnected && accountInfo.googleConnected
+      ? 'GoCloud · Drive'
+      : accountInfo.nextcloudConnected
+        ? accountInfo.email && accountInfo.email !== accountTitle
+          ? accountInfo.email
+          : 'GoCloud / Nextcloud'
+        : accountInfo.googleConnected
+          ? 'Google Drive'
+          : 'Vault · GoCloud · Drive'
+  );
+
+  async function refreshAccountInfo() {
+    try {
+      const st = await invoke<{
+        nextcloudConnected?: boolean;
+        googleConnected?: boolean;
+        displayName?: string;
+        email?: string;
+        login?: string;
+      }>('cloud_status');
+      accountInfo = {
+        displayName: st.displayName?.trim() || '',
+        email: st.email?.trim() || '',
+        login: st.login?.trim() || '',
+        nextcloudConnected: !!st.nextcloudConnected,
+        googleConnected: !!st.googleConnected,
+      };
+    } catch {
+      accountInfo = {
+        displayName: '',
+        email: '',
+        login: '',
+        nextcloudConnected: false,
+        googleConnected: false,
+      };
+    }
+  }
 
   async function syncCloud(manual = true) {
     if (cloudBusy || !unlocked) return;
@@ -383,6 +439,7 @@
       invoke<Snippet[]>('snippets_list'),
       invoke<KnownHost[]>('known_hosts_list'),
     ]);
+    void refreshAccountInfo();
   }
 
   async function afterHello() {
@@ -1128,10 +1185,15 @@
         {/each}
       </nav>
       <div class="sidebar-bottom">
-        <button class="account-link" class:active={page === 'account'} onclick={() => navigate('account')} title="Akun">
-          <span class="profile-avatar">G</span>
+        <button
+          class="account-link"
+          class:active={page === 'account'}
+          onclick={() => navigate('account')}
+          title={`${accountTitle} · ${accountSubtitle}`}
+        >
+          <span class="profile-avatar">{accountInitial}</span>
           {#if !collapsed}
-            <span><strong>Akun</strong><small>Vault · GoCloud · Drive</small></span>
+            <span><strong>{accountTitle}</strong><small>{accountSubtitle}</small></span>
             <ChevronRight size={14} />
           {/if}
         </button>
