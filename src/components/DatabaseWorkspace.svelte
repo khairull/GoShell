@@ -27,6 +27,13 @@
     Copy,
     Check,
     Users,
+    Filter,
+    RotateCcw,
+    Save,
+    History,
+    Sparkles,
+    PanelRight,
+    FileCode2,
   } from '@lucide/svelte';
   import Modal from './Modal.svelte';
   import SqliteReader from './SqliteReader.svelte';
@@ -34,6 +41,18 @@
   import type { Host, ApiError, TeamSummary } from '../lib/types';
   import { toJsonRows, toMarkdownTable, toSqlInsert, toTsv } from '../lib/dbExport';
   import { dedupeDbConnsByIdentity } from '../lib/multiTeam';
+  import {
+    buildCreateTableDdl,
+    buildDeleteSql,
+    buildFilterSelectSql,
+    buildInsertSql,
+    buildUpdateSql,
+    findPrimaryKeyColumns,
+    formatSql,
+    tryPrettyJson,
+    type ColumnMeta,
+    type FilterOp,
+  } from '../lib/dbStudio';
 
   let {
     hosts,
@@ -89,15 +108,28 @@
     showSystem: boolean;
     selectedDb: string | null;
     selectedTable: Table | null;
+    openTables: { db: string; table: Table }[];
     viewMode: 'overview' | 'browse' | 'structure' | 'sql';
     sql: string;
     result: Result | null;
     structure: Result | null;
     offset: number;
+    pageSize: number;
     treeFilter: string;
     resultFilter: string;
+    filterCol: string;
+    filterOp: FilterOp;
+    filterVal: string;
+    filterApplied: boolean;
     sortCol: number;
     sortAsc: boolean;
+    selectedRowIdx: number;
+    inspectorOpen: boolean;
+    editingCell: { rowIdx: number; colIdx: number; value: string } | null;
+    pendingEdits: Record<number, Record<number, string | null>>;
+    pendingDeletes: number[];
+    queryHistory: { sql: string; ms: number; rows: number; at: string }[];
+    showHistory: boolean;
     busy: boolean;
   }
 
@@ -231,15 +263,28 @@
       showSystem: false,
       selectedDb: c.database || null,
       selectedTable: null,
+      openTables: [],
       viewMode: 'overview',
       sql: c.engine === 'mongodb' ? '{"ping":1}' : c.engine === 'redis' ? 'PING' : 'SELECT 1;',
       result: null,
       structure: null,
       offset: 0,
+      pageSize: 200,
       treeFilter: '',
       resultFilter: '',
+      filterCol: '',
+      filterOp: '=',
+      filterVal: '',
+      filterApplied: false,
       sortCol: -1,
       sortAsc: true,
+      selectedRowIdx: -1,
+      inspectorOpen: false,
+      editingCell: null,
+      pendingEdits: {},
+      pendingDeletes: [],
+      queryHistory: [],
+      showHistory: false,
       busy: false,
     };
     workspaces = [...workspaces, ws];
@@ -351,14 +396,80 @@
     await loadDbTables(wsId, dbName);
   }
 
-  async function openTable(wsId: string, dbName: string, table: Table, mode: 'browse' | 'structure' = 'browse', nextOffset = 0) {
+  let previewSqlModal = $state<{ wsId: string; statements: string[] } | null>(null);
+  let insertRowModal = $state<{
+    wsId: string;
+    db: string;
+    table: Table;
+    columns: ColumnMeta[];
+    values: Record<string, string>;
+  } | null>(null);
+
+  function parseStructureMeta(st: Result | null): ColumnMeta[] {
+    if (!st || !st.rows.length) return [];
+    const idx = (names: string[]) =>
+      st.columns.findIndex(c => names.some(n => c.toLowerCase().includes(n)));
+    const nameI = Math.max(0, idx(['field', 'column_name', 'name', 'kolom']));
+    const typeI = idx(['type', 'data_type', 'tipe']);
+    const nullI = idx(['null', 'nullable']);
+    const keyI = idx(['key', 'pk', 'primary']);
+    const defI = idx(['default']);
+    const extI = idx(['extra']);
+    return st.rows.map(r => ({
+      name: r[nameI] ?? '',
+      data_type: typeI >= 0 ? (r[typeI] ?? '') : '',
+      nullable: nullI >= 0 ? !/^(no|0|false)$/i.test(r[nullI] ?? '') : true,
+      key: keyI >= 0 ? (r[keyI] ?? '') : '',
+      default_val: defI >= 0 ? r[defI] : null,
+      extra: extI >= 0 ? (r[extI] ?? '') : '',
+    }));
+  }
+
+  function closeOpenTableTab(wsId: string, db: string, tableName: string) {
+    patchWs(wsId, w => {
+      w.openTables = w.openTables.filter(t => !(t.db === db && t.table.name === tableName));
+      if (w.selectedDb === db && w.selectedTable?.name === tableName) {
+        const next = w.openTables[w.openTables.length - 1];
+        if (next) {
+          w.selectedDb = next.db;
+          w.selectedTable = next.table;
+        } else {
+          w.selectedTable = null;
+          w.viewMode = 'overview';
+        }
+      }
+    });
+  }
+
+  async function openTable(
+    wsId: string,
+    dbName: string,
+    table: Table,
+    mode: 'browse' | 'structure' = 'browse',
+    nextOffset = 0,
+    keepFilter = false
+  ) {
     const ws = workspaces.find(x => x.id === wsId);
     if (!ws || !ws.sessionId || ws.busy) return;
+    const switchedTable = ws.selectedDb !== dbName || ws.selectedTable?.name !== table.name;
     patchWs(wsId, w => {
       w.busy = true;
       w.selectedDb = dbName;
       w.selectedTable = table;
       w.viewMode = mode;
+      w.editingCell = null;
+      w.pendingEdits = {};
+      w.pendingDeletes = [];
+      w.selectedRowIdx = -1;
+      if (!w.openTables.some(t => t.db === dbName && t.table.name === table.name)) {
+        w.openTables = [...w.openTables, { db: dbName, table }];
+      }
+      if (switchedTable && !keepFilter) {
+        w.filterCol = '';
+        w.filterOp = '=';
+        w.filterVal = '';
+        w.filterApplied = false;
+      }
     });
     try {
       await invoke('db_use_database', { sessionId: ws.sessionId, database: dbName }).catch(() => {});
@@ -373,16 +484,48 @@
           w.structure = st;
         });
       } else {
-        const r = await invoke<{ sql: string; result: Result }>('db_preview', {
-          sessionId: ws.sessionId,
-          schema,
-          table: table.name,
-          offset: nextOffset,
-        });
+        const latestWs = workspaces.find(x => x.id === wsId) ?? ws;
+        const useFilter = keepFilter && latestWs.filterApplied && latestWs.filterCol;
+        const isRelational = !['redis', 'mongodb'].includes(latestWs.conn.engine.toLowerCase());
+        let sqlUsed = '';
+        let res: Result;
+        if (isRelational && (useFilter || latestWs.pageSize !== 200)) {
+          sqlUsed = buildFilterSelectSql(
+            latestWs.conn.engine,
+            schema,
+            table.name,
+            useFilter
+              ? { column: latestWs.filterCol, op: latestWs.filterOp, value: latestWs.filterVal }
+              : null,
+            latestWs.pageSize,
+            nextOffset
+          );
+          res = await invoke<Result>('db_run', { sessionId: ws.sessionId, sql: sqlUsed });
+        } else {
+          const r = await invoke<{ sql: string; result: Result }>('db_preview', {
+            sessionId: ws.sessionId,
+            schema,
+            table: table.name,
+            offset: nextOffset,
+          });
+          sqlUsed = r.sql;
+          res = r.result;
+        }
+        // Muat struktur secara senyap untuk deteksi Primary Key saat inline edit
+        const st =
+          switchedTable || !latestWs.structure
+            ? await invoke<Result>('db_columns', {
+                sessionId: ws.sessionId,
+                schema,
+                table: table.name,
+              }).catch(() => null)
+            : latestWs.structure;
         patchWs(wsId, w => {
-          w.sql = r.sql;
-          w.result = r.result;
+          w.sql = sqlUsed;
+          w.result = res;
+          if (st) w.structure = st;
           w.offset = nextOffset;
+          if (!w.filterCol && res.columns.length) w.filterCol = res.columns[0];
         });
       }
     } catch (e) {
@@ -390,6 +533,198 @@
     } finally {
       patchWs(wsId, w => {
         w.busy = false;
+      });
+    }
+  }
+
+  async function applyServerFilter(wsId: string) {
+    const ws = workspaces.find(x => x.id === wsId);
+    if (!ws || !ws.selectedDb || !ws.selectedTable) return;
+    patchWs(wsId, w => {
+      w.filterApplied = !!w.filterCol;
+    });
+    await openTable(wsId, ws.selectedDb, ws.selectedTable, 'browse', 0, true);
+  }
+
+  async function resetServerFilter(wsId: string) {
+    const ws = workspaces.find(x => x.id === wsId);
+    if (!ws || !ws.selectedDb || !ws.selectedTable) return;
+    patchWs(wsId, w => {
+      w.filterVal = '';
+      w.filterApplied = false;
+    });
+    await openTable(wsId, ws.selectedDb, ws.selectedTable, 'browse', 0, false);
+  }
+
+  function startInlineEdit(wsId: string, rowIdx: number, colIdx: number, currentVal: string | null) {
+    patchWs(wsId, w => {
+      w.editingCell = { rowIdx, colIdx, value: currentVal ?? '' };
+      w.selectedRowIdx = rowIdx;
+    });
+  }
+
+  function saveInlineEdit(wsId: string, asNull = false) {
+    patchWs(wsId, w => {
+      if (!w.editingCell || !w.result) return;
+      const { rowIdx, colIdx, value } = w.editingCell;
+      const orig = w.result.rows[rowIdx]?.[colIdx] ?? null;
+      const nextVal = asNull ? null : value;
+      const rowEdits = { ...(w.pendingEdits[rowIdx] ?? {}) };
+      if (nextVal === orig) {
+        delete rowEdits[colIdx];
+      } else {
+        rowEdits[colIdx] = nextVal;
+      }
+      if (Object.keys(rowEdits).length) {
+        w.pendingEdits = { ...w.pendingEdits, [rowIdx]: rowEdits };
+      } else {
+        const copy = { ...w.pendingEdits };
+        delete copy[rowIdx];
+        w.pendingEdits = copy;
+      }
+      w.editingCell = null;
+    });
+  }
+
+  function toggleDeleteRow(wsId: string, rowIdx: number) {
+    patchWs(wsId, w => {
+      if (w.pendingDeletes.includes(rowIdx)) {
+        w.pendingDeletes = w.pendingDeletes.filter(i => i !== rowIdx);
+      } else {
+        w.pendingDeletes = [...w.pendingDeletes, rowIdx];
+      }
+    });
+  }
+
+  function discardPendingChanges(wsId: string) {
+    patchWs(wsId, w => {
+      w.pendingEdits = {};
+      w.pendingDeletes = [];
+      w.editingCell = null;
+    });
+  }
+
+  function pendingChangeCount(ws: WorkspaceTab): number {
+    return Object.keys(ws.pendingEdits).length + ws.pendingDeletes.length;
+  }
+
+  function buildPendingStatements(ws: WorkspaceTab): string[] {
+    if (!ws.result || !ws.selectedTable) return [];
+    const pkCols = findPrimaryKeyColumns(parseStructureMeta(ws.structure));
+    const schema = ws.selectedTable.schema || ws.selectedDb || '';
+    const stmts: string[] = [];
+    for (const [rIdxStr, changes] of Object.entries(ws.pendingEdits)) {
+      const rIdx = Number(rIdxStr);
+      if (ws.pendingDeletes.includes(rIdx)) continue;
+      const orig = ws.result.rows[rIdx];
+      if (!orig) continue;
+      const sql = buildUpdateSql(ws.conn.engine, schema, ws.selectedTable.name, ws.result.columns, orig, changes, pkCols);
+      if (sql) stmts.push(sql);
+    }
+    for (const rIdx of ws.pendingDeletes) {
+      const orig = ws.result.rows[rIdx];
+      if (!orig) continue;
+      stmts.push(buildDeleteSql(ws.conn.engine, schema, ws.selectedTable.name, ws.result.columns, orig, pkCols));
+    }
+    return stmts;
+  }
+
+  async function commitPendingChanges(wsId: string) {
+    const ws = workspaces.find(x => x.id === wsId);
+    if (!ws || !ws.sessionId || !ws.selectedDb || !ws.selectedTable) return;
+    const stmts = buildPendingStatements(ws);
+    if (!stmts.length) return;
+    if (
+      !(await confirm(
+        `Simpan ${stmts.length} perubahan ke tabel "${ws.selectedTable.name}"?`,
+        stmts.slice(0, 5).join('\n') + (stmts.length > 5 ? `\n…dan ${stmts.length - 5} pernyataan lainnya` : '')
+      ))
+    )
+      return;
+    patchWs(wsId, w => (w.busy = true));
+    try {
+      await invoke('db_use_database', { sessionId: ws.sessionId, database: ws.selectedDb }).catch(() => {});
+      for (const sql of stmts) {
+        await invoke<Result>('db_run', { sessionId: ws.sessionId, sql });
+      }
+      previewSqlModal = null;
+      patchWs(wsId, w => {
+        w.pendingEdits = {};
+        w.pendingDeletes = [];
+        w.editingCell = null;
+        w.busy = false;
+      });
+      await openTable(wsId, ws.selectedDb, ws.selectedTable, 'browse', ws.offset, ws.filterApplied);
+    } catch (e) {
+      onerror(errorText(e));
+      patchWs(wsId, w => (w.busy = false));
+    }
+  }
+
+  function openInsertRow(ws: WorkspaceTab) {
+    if (!ws.selectedDb || !ws.selectedTable) return;
+    const cols = parseStructureMeta(ws.structure);
+    const fallbackCols: ColumnMeta[] =
+      cols.length > 0
+        ? cols
+        : (ws.result?.columns ?? []).map(name => ({
+            name,
+            data_type: 'TEXT',
+            nullable: true,
+            key: '',
+            default_val: null,
+            extra: '',
+          }));
+    const values: Record<string, string> = {};
+    for (const c of fallbackCols) values[c.name] = '';
+    insertRowModal = {
+      wsId: ws.id,
+      db: ws.selectedDb,
+      table: ws.selectedTable,
+      columns: fallbackCols,
+      values,
+    };
+  }
+
+  async function submitInsertRow(e: SubmitEvent) {
+    e.preventDefault();
+    if (!insertRowModal) return;
+    const ws = workspaces.find(x => x.id === insertRowModal!.wsId);
+    if (!ws || !ws.sessionId) return;
+    const schema = insertRowModal.table.schema || insertRowModal.db;
+    const sql = buildInsertSql(ws.conn.engine, schema, insertRowModal.table.name, insertRowModal.values);
+    if (!sql) {
+      onerror('Isi minimal satu kolom untuk menambahkan baris baru.');
+      return;
+    }
+    patchWs(ws.id, w => (w.busy = true));
+    try {
+      await invoke('db_use_database', { sessionId: ws.sessionId, database: insertRowModal.db }).catch(() => {});
+      await invoke<Result>('db_run', { sessionId: ws.sessionId, sql });
+      const targetDb = insertRowModal.db;
+      const targetTable = insertRowModal.table;
+      insertRowModal = null;
+      patchWs(ws.id, w => (w.busy = false));
+      await openTable(ws.id, targetDb, targetTable, 'browse', ws.offset, ws.filterApplied);
+    } catch (err) {
+      onerror(errorText(err));
+      patchWs(ws.id, w => (w.busy = false));
+    }
+  }
+
+  function applySqlTemplate(ws: WorkspaceTab, tpl: string) {
+    const tbl = ws.selectedTable?.name || 'nama_tabel';
+    const map: Record<string, string> = {
+      select: `SELECT * FROM ${tbl} LIMIT 100;`,
+      count: `SELECT COUNT(*) AS total FROM ${tbl};`,
+      group: `SELECT kolom, COUNT(*) AS jumlah\nFROM ${tbl}\nGROUP BY kolom\nORDER BY jumlah DESC\nLIMIT 50;`,
+      explain: `EXPLAIN SELECT * FROM ${tbl} LIMIT 100;`,
+      create: `CREATE TABLE contoh_tabel (\n  id BIGINT PRIMARY KEY,\n  nama VARCHAR(128) NOT NULL,\n  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP\n);`,
+    };
+    if (map[tpl]) {
+      patchWs(ws.id, w => {
+        w.sql = map[tpl];
+        w.viewMode = 'sql';
       });
     }
   }
@@ -459,18 +794,19 @@
     }
   }
 
-  function filteredSortedRows(ws: WorkspaceTab): (string | null)[][] {
+  function indexedFilteredSortedRows(ws: WorkspaceTab): { origIdx: number; cells: (string | null)[] }[] {
     if (!ws.result) return [];
     const q = ws.resultFilter.trim().toLowerCase();
-    let rows = q
-      ? ws.result.rows.filter(r => r.some(c => (c ?? '').toLowerCase().includes(q)))
-      : [...ws.result.rows];
+    let rows = ws.result.rows.map((cells, origIdx) => ({ origIdx, cells }));
+    if (q) {
+      rows = rows.filter(item => item.cells.some(c => (c ?? '').toLowerCase().includes(q)));
+    }
     if (ws.sortCol >= 0) {
       const col = ws.sortCol;
       const dir = ws.sortAsc ? 1 : -1;
       rows.sort((a, b) => {
-        const av = a[col] ?? '';
-        const bv = b[col] ?? '';
+        const av = a.cells[col] ?? '';
+        const bv = b.cells[col] ?? '';
         const an = Number(av);
         const bn = Number(bv);
         if (av !== '' && bv !== '' && !Number.isNaN(an) && !Number.isNaN(bn)) {
@@ -480,6 +816,10 @@
       });
     }
     return rows;
+  }
+
+  function filteredSortedRows(ws: WorkspaceTab): (string | null)[][] {
+    return indexedFilteredSortedRows(ws).map(item => item.cells);
   }
 
   async function copyTableFormat(ws: WorkspaceTab, fmt: 'md' | 'tsv' | 'json' | 'sql') {
@@ -546,10 +886,19 @@
         await invoke('db_use_database', { sessionId: ws.sessionId, database: ws.selectedDb }).catch(() => {});
       }
       const res = await invoke<Result>('db_run', { sessionId: ws.sessionId, sql: queryToRun });
+      const at = new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
       patchWs(wsId, w => {
         w.result = res;
         w.sortCol = -1;
         w.resultFilter = '';
+        w.pendingEdits = {};
+        w.pendingDeletes = [];
+        w.editingCell = null;
+        w.selectedRowIdx = -1;
+        w.queryHistory = [
+          { sql: queryToRun.trim(), ms: res.elapsed_ms, rows: res.rows.length, at },
+          ...w.queryHistory.filter(h => h.sql !== queryToRun.trim()),
+        ].slice(0, 30);
       });
     } catch (e) {
       onerror(errorText(e));
@@ -917,6 +1266,41 @@
             </div>
           </div>
 
+          <!-- Inner Multi-Tab Bar (ala TablePlus / Navicat) -->
+          {#if ws.openTables.length > 0}
+            <div class="db-inner-tabs">
+              {#each ws.openTables as ot (`${ot.db}.${ot.table.name}`)}
+                {@const isCurrent = ws.selectedDb === ot.db && ws.selectedTable?.name === ot.table.name && ws.viewMode !== 'overview' && ws.viewMode !== 'sql'}
+                <div class="db-inner-tab" class:active={isCurrent}>
+                  <button
+                    class="db-inner-tab-btn"
+                    onclick={() => void openTable(ws.id, ot.db, ot.table, 'browse', 0)}
+                    title={`${ot.db}.${ot.table.name}`}
+                  >
+                    {#if ot.table.is_view}<Eye size={12} />{:else}<Table2 size={12} />{/if}
+                    <span>{ot.table.name}</span>
+                  </button>
+                  <button
+                    class="icon-button"
+                    style="width:18px;height:18px"
+                    aria-label={`Tutup tab ${ot.table.name}`}
+                    onclick={() => closeOpenTableTab(ws.id, ot.db, ot.table.name)}
+                  >
+                    <X size={11} />
+                  </button>
+                </div>
+              {/each}
+              <button
+                class="db-inner-tab-add"
+                class:active={ws.viewMode === 'sql'}
+                onclick={() => patchWs(ws.id, w => (w.viewMode = 'sql'))}
+                title="Buka editor SQL"
+              >
+                <Code2 size={12} />SQL
+              </button>
+            </div>
+          {/if}
+
           <!-- Konten Utama -->
           {#if ws.viewMode === 'overview'}
             {@const curTables = ws.selectedDb ? (ws.dbTables[ws.selectedDb] ?? []) : []}
@@ -974,12 +1358,34 @@
               {/if}
             </section>
           {:else if ws.viewMode === 'structure'}
+            {@const structMeta = parseStructureMeta(ws.structure)}
+            {@const ddlText = ws.selectedTable && structMeta.length ? buildCreateTableDdl(ws.conn.engine, ws.selectedTable.schema || ws.selectedDb, ws.selectedTable.name, structMeta) : ''}
             <section class="panel results-panel">
               <div class="section-heading">
                 <h3>
                   <Columns3 size={16} />Struktur: {ws.selectedTable?.name}
                   {#if ws.structure}<span class="muted">{ws.structure.rows.length} kolom</span>{/if}
                 </h3>
+                {#if ddlText}
+                  <div class="row-actions">
+                    <button
+                      class="button secondary small"
+                      onclick={() => void copyCellValue(ddlText)}
+                    >
+                      <Copy size={13} />Salin DDL
+                    </button>
+                    <button
+                      class="button secondary small"
+                      onclick={() =>
+                        patchWs(ws.id, w => {
+                          w.sql = ddlText;
+                          w.viewMode = 'sql';
+                        })}
+                    >
+                      <FileCode2 size={13} />Buka di SQL
+                    </button>
+                  </div>
+                {/if}
               </div>
               {#if ws.busy}
                 <div class="compact-empty"><LoaderCircle size={20} class="spin" /><p>Memuat struktur tabel…</p></div>
@@ -994,11 +1400,73 @@
                     </tbody>
                   </table>
                 </div>
+                {#if ddlText}
+                  <div class="db-ddl-box">
+                    <div class="db-ddl-head"><span>Pratinjau DDL (CREATE TABLE)</span></div>
+                    <pre>{ddlText}</pre>
+                  </div>
+                {/if}
               {/if}
             </section>
           {:else}
             {#if ws.viewMode === 'sql'}
               <section class="panel sql-panel">
+                <div class="db-sql-toolbar">
+                  <div class="row-actions">
+                    <button
+                      class="button secondary small"
+                      title="Rapikan format SQL"
+                      onclick={() => patchWs(ws.id, w => (w.sql = formatSql(w.sql)))}
+                    >
+                      <Sparkles size={13} />Format SQL
+                    </button>
+                    <select
+                      aria-label="Template SQL cepat"
+                      style="width:auto;height:28px;font-size:11px;padding:0 8px"
+                      onchange={e => {
+                        const v = e.currentTarget.value;
+                        if (v) applySqlTemplate(ws, v);
+                        e.currentTarget.value = '';
+                      }}
+                    >
+                      <option value="">+ Template SQL…</option>
+                      <option value="select">SELECT * LIMIT 100</option>
+                      <option value="count">SELECT COUNT(*)</option>
+                      <option value="group">GROUP BY & COUNT</option>
+                      <option value="explain">EXPLAIN Query</option>
+                      <option value="create">CREATE TABLE</option>
+                    </select>
+                    <button
+                      class="button secondary small"
+                      class:active={ws.showHistory}
+                      onclick={() => patchWs(ws.id, w => (w.showHistory = !w.showHistory))}
+                    >
+                      <History size={13} />Riwayat ({ws.queryHistory.length})
+                    </button>
+                  </div>
+                  <span class="muted">Database aktif: <code>{ws.selectedDb || 'default'}</code></span>
+                </div>
+                {#if ws.showHistory}
+                  <div class="db-history-drawer">
+                    {#if !ws.queryHistory.length}
+                      <span class="muted" style="font-size:11px">Belum ada riwayat query pada sesi ini.</span>
+                    {:else}
+                      {#each ws.queryHistory as h}
+                        <button
+                          class="db-history-item"
+                          onclick={() =>
+                            patchWs(ws.id, w => {
+                              w.sql = h.sql;
+                              w.showHistory = false;
+                            })}
+                        >
+                          <code>{h.sql.slice(0, 140)}</code>
+                          <small>{h.at} · {h.rows} baris · {h.ms} ms</small>
+                        </button>
+                      {/each}
+                    {/if}
+                  </div>
+                {/if}
                 <textarea
                   bind:this={sqlTextarea}
                   class="sql-input"
@@ -1014,7 +1482,7 @@
                   }}
                 ></textarea>
                 <div class="sql-actions">
-                  <span class="muted">Ctrl+Enter (blok sebagian SQL untuk jalankan seleksi) · Database aktif: <code>{ws.selectedDb || 'default'}</code></span>
+                  <span class="muted">Ctrl+Enter (blok sebagian SQL untuk jalankan seleksi)</span>
                   <button class="button primary small" disabled={ws.busy} onclick={() => void runSql(ws.id)}>
                     <Play size={14} />{ws.busy ? 'Menjalankan…' : 'Jalankan query'}
                   </button>
@@ -1022,29 +1490,103 @@
               </section>
             {/if}
 
+            <!-- TablePlus Visual WHERE Filter Bar -->
+            {#if ws.viewMode === 'browse' && ws.selectedTable && ws.result && !['redis', 'mongodb'].includes(ws.conn.engine.toLowerCase())}
+              <form
+                class="panel db-filter-bar"
+                onsubmit={e => {
+                  e.preventDefault();
+                  void applyServerFilter(ws.id);
+                }}
+              >
+                <Filter size={14} />
+                <select
+                  aria-label="Kolom filter"
+                  value={ws.filterCol}
+                  onchange={e => patchWs(ws.id, w => (w.filterCol = e.currentTarget.value))}
+                >
+                  {#each ws.result.columns as col}
+                    <option value={col}>{col}</option>
+                  {/each}
+                </select>
+                <select
+                  aria-label="Operator filter"
+                  style="width:115px"
+                  value={ws.filterOp}
+                  onchange={e => patchWs(ws.id, w => (w.filterOp = e.currentTarget.value as FilterOp))}
+                >
+                  <option value="=">=</option>
+                  <option value="!=">!=</option>
+                  <option value="LIKE">LIKE</option>
+                  <option value="NOT LIKE">NOT LIKE</option>
+                  <option value=">">&gt;</option>
+                  <option value=">=">&gt;=</option>
+                  <option value="<">&lt;</option>
+                  <option value="<=">&lt;=</option>
+                  <option value="IS NULL">IS NULL</option>
+                  <option value="IS NOT NULL">IS NOT NULL</option>
+                </select>
+                {#if ws.filterOp !== 'IS NULL' && ws.filterOp !== 'IS NOT NULL'}
+                  <input
+                    style="flex:1;min-width:140px"
+                    placeholder="Nilai filter (WHERE)…"
+                    value={ws.filterVal}
+                    oninput={e => patchWs(ws.id, w => (w.filterVal = e.currentTarget.value))}
+                  />
+                {/if}
+                <button type="submit" class="button primary small" disabled={ws.busy}>Terapkan</button>
+                {#if ws.filterApplied}
+                  <button type="button" class="button secondary small" onclick={() => void resetServerFilter(ws.id)}>
+                    <RotateCcw size={12} />Reset
+                  </button>
+                {/if}
+              </form>
+            {/if}
+
             {#if ws.result}
-              {@const shownRows = filteredSortedRows(ws)}
+              {@const shownItems = indexedFilteredSortedRows(ws)}
+              {@const shownRows = shownItems.map(i => i.cells)}
+              {@const pendingCount = pendingChangeCount(ws)}
+              {@const isEditableBrowse = ws.viewMode === 'browse' && !!ws.selectedTable && !ws.selectedTable.is_view && !['redis', 'mongodb'].includes(ws.conn.engine.toLowerCase())}
+              {@const inspectedRow = ws.selectedRowIdx >= 0 ? ws.result.rows[ws.selectedRowIdx] : null}
               <section class="panel results-panel">
-                <div class="section-heading">
+                <div class="section-heading" style="flex-wrap:wrap;gap:8px">
                   <h3>
                     {ws.viewMode === 'browse' && ws.selectedTable ? ws.selectedTable.name : 'Hasil Query'}
                     <span class="muted">
-                      {shownRows.length}/{ws.result.rows.length} baris · {ws.result.elapsed_ms} ms{ws.result.truncated ? ' · dibatasi' : ''}{ws.result.affected !== null ? ` · ${ws.result.affected} terpengaruh` : ''}
+                      {shownItems.length}/{ws.result.rows.length} baris · {ws.result.elapsed_ms} ms{ws.result.truncated ? ' · dibatasi' : ''}{ws.result.affected !== null ? ` · ${ws.result.affected} terpengaruh` : ''}
                     </span>
                   </h3>
-                  <div class="row-actions">
+                  <div class="row-actions" style="flex-wrap:wrap">
                     <input
-                      style="width:150px;padding:4px 8px;font-size:12px"
-                      placeholder="Filter hasil…"
+                      style="width:140px;padding:4px 8px;font-size:12px"
+                      placeholder="Cari di halaman…"
                       aria-label="Filter baris hasil"
                       value={ws.resultFilter}
                       oninput={e => patchWs(ws.id, w => (w.resultFilter = e.currentTarget.value))}
                     />
-                    {#if ws.viewMode === 'browse'}
-                      <button class="button small secondary" onclick={() => patchWs(ws.id, w => (w.viewMode = 'sql'))}>
-                        <Code2 size={13} />Edit SQL
+                    {#if isEditableBrowse}
+                      <button class="button small primary" title="Tambah baris baru (INSERT)" onclick={() => openInsertRow(ws)}>
+                        <Plus size={13} />Baris
                       </button>
+                      {#if ws.selectedRowIdx >= 0}
+                        <button
+                          class="button small secondary danger-text"
+                          title="Tandai baris terpilih untuk dihapus"
+                          onclick={() => toggleDeleteRow(ws.id, ws.selectedRowIdx)}
+                        >
+                          <Trash2 size={13} />{ws.pendingDeletes.includes(ws.selectedRowIdx) ? 'Batal Hapus' : 'Hapus'}
+                        </button>
+                      {/if}
                     {/if}
+                    <button
+                      class="button small secondary"
+                      class:active={ws.inspectorOpen}
+                      title="Buka/tutup Row Inspector (ala TablePlus/Navicat)"
+                      onclick={() => patchWs(ws.id, w => (w.inspectorOpen = !w.inspectorOpen))}
+                    >
+                      <PanelRight size={13} />Inspector
+                    </button>
                     <button class="button small secondary" title="Salin sebagai Markdown Table" onclick={() => void copyTableFormat(ws, 'md')}>
                       <Copy size={13} />MD
                     </button>
@@ -1068,62 +1610,189 @@
                     </button>
                   </div>
                 </div>
-                <div class="result-scroll">
-                  <table>
-                    <thead>
-                      <tr>
-                        {#each ws.result.columns as c, colIdx}
-                          <th
-                            style="cursor:pointer;user-select:none"
-                            title="Klik untuk urutkan kolom"
-                            onclick={() =>
-                              patchWs(ws.id, w => {
-                                if (w.sortCol === colIdx) w.sortAsc = !w.sortAsc;
-                                else {
-                                  w.sortCol = colIdx;
-                                  w.sortAsc = true;
-                                }
-                              })}
-                          >
-                            {c}{ws.sortCol === colIdx ? (ws.sortAsc ? ' ▲' : ' ▼') : ''}
-                          </th>
-                        {/each}
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {#each shownRows as r}
+
+                <div class="db-data-split" class:with-inspector={ws.inspectorOpen}>
+                  <div class="result-scroll">
+                    <table>
+                      <thead>
                         <tr>
-                          {#each r as cell}
-                            <td
-                              class:null-value={cell === null}
-                              title="Klik ganda untuk menyalin isi sel"
-                              ondblclick={() => void copyCellValue(cell)}
+                          <th style="width:36px;text-align:center;color:var(--muted)">#</th>
+                          {#each ws.result.columns as c, colIdx}
+                            <th
+                              style="cursor:pointer;user-select:none"
+                              title="Klik untuk urutkan kolom"
+                              onclick={() =>
+                                patchWs(ws.id, w => {
+                                  if (w.sortCol === colIdx) w.sortAsc = !w.sortAsc;
+                                  else {
+                                    w.sortCol = colIdx;
+                                    w.sortAsc = true;
+                                  }
+                                })}
                             >
-                              {cell ?? 'NULL'}
-                            </td>
+                              {c}{ws.sortCol === colIdx ? (ws.sortAsc ? ' ▲' : ' ▼') : ''}
+                            </th>
                           {/each}
                         </tr>
-                      {/each}
-                    </tbody>
-                  </table>
+                      </thead>
+                      <tbody>
+                        {#each shownItems as item}
+                          {@const rIdx = item.origIdx}
+                          {@const isDel = ws.pendingDeletes.includes(rIdx)}
+                          {@const rowEdits = ws.pendingEdits[rIdx]}
+                          <tr
+                            class:row-selected={ws.selectedRowIdx === rIdx}
+                            class:row-deleted={isDel}
+                            onclick={() => patchWs(ws.id, w => (w.selectedRowIdx = rIdx))}
+                          >
+                            <td style="text-align:center;color:var(--muted);font-size:10px">{ws.offset + rIdx + 1}</td>
+                            {#each item.cells as origCell, colIdx}
+                              {@const hasEdit = rowEdits && colIdx in rowEdits}
+                              {@const shownCell = hasEdit ? rowEdits[colIdx] : origCell}
+                              {@const isEditing = ws.editingCell?.rowIdx === rIdx && ws.editingCell?.colIdx === colIdx}
+                              <td
+                                class:null-value={shownCell === null}
+                                class:cell-dirty={hasEdit}
+                                title={isEditableBrowse ? 'Klik ganda untuk ubah nilai sel inline' : 'Klik ganda untuk menyalin isi sel'}
+                                ondblclick={() =>
+                                  isEditableBrowse
+                                    ? startInlineEdit(ws.id, rIdx, colIdx, shownCell)
+                                    : void copyCellValue(shownCell)}
+                              >
+                                {#if isEditing && ws.editingCell}
+                                  <div class="inline-cell-editor">
+                                    <input
+                                      value={ws.editingCell.value}
+                                      oninput={e =>
+                                        patchWs(ws.id, w => {
+                                          if (w.editingCell) w.editingCell.value = e.currentTarget.value;
+                                        })}
+                                      onkeydown={e => {
+                                        if (e.key === 'Enter') {
+                                          e.preventDefault();
+                                          saveInlineEdit(ws.id, false);
+                                        } else if (e.key === 'Escape') {
+                                          e.preventDefault();
+                                          patchWs(ws.id, w => (w.editingCell = null));
+                                        }
+                                      }}
+                                    />
+                                    <button type="button" class="button small primary" onclick={() => saveInlineEdit(ws.id, false)}>✓</button>
+                                    <button type="button" class="button small secondary" title="Setel NULL" onclick={() => saveInlineEdit(ws.id, true)}>NULL</button>
+                                  </div>
+                                {:else}
+                                  {shownCell ?? 'NULL'}
+                                {/if}
+                              </td>
+                            {/each}
+                          </tr>
+                        {/each}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  <!-- Right-Side Row Inspector Drawer (ala TablePlus / Navicat) -->
+                  {#if ws.inspectorOpen}
+                    <aside class="db-inspector-drawer">
+                      <div class="db-inspector-head">
+                        <strong>Row Inspector {ws.selectedRowIdx >= 0 ? `#${ws.offset + ws.selectedRowIdx + 1}` : ''}</strong>
+                        <button class="icon-button" onclick={() => patchWs(ws.id, w => (w.inspectorOpen = false))}>
+                          <X size={13} />
+                        </button>
+                      </div>
+                      {#if !inspectedRow}
+                        <p class="muted" style="padding:12px;font-size:12px">Klik salah satu baris di tabel untuk memeriksa seluruh kolom dan JSON secara vertikal.</p>
+                      {:else}
+                        <div class="db-inspector-fields">
+                          {#each ws.result.columns as col, cIdx}
+                            {@const val = (ws.pendingEdits[ws.selectedRowIdx] && cIdx in ws.pendingEdits[ws.selectedRowIdx]) ? ws.pendingEdits[ws.selectedRowIdx][cIdx] : inspectedRow[cIdx]}
+                            {@const pretty = tryPrettyJson(val)}
+                            <div class="db-inspector-field">
+                              <div class="db-inspector-field-head">
+                                <strong>{col}</strong>
+                                <button class="icon-button" title="Salin nilai" onclick={() => void copyCellValue(val)}>
+                                  <Copy size={11} />
+                                </button>
+                              </div>
+                              {#if pretty}
+                                <pre class="db-inspector-json">{pretty}</pre>
+                              {:else}
+                                <div class="db-inspector-val" class:null-value={val === null}>{val ?? 'NULL'}</div>
+                              {/if}
+                            </div>
+                          {/each}
+                        </div>
+                      {/if}
+                    </aside>
+                  {/if}
                 </div>
+
+                <!-- Pending Changes Staging Bar (ala TablePlus) -->
+                {#if pendingCount > 0}
+                  <div class="db-pending-bar">
+                    <span><strong>{pendingCount} perubahan tertunda</strong> ({Object.keys(ws.pendingEdits).length} ubah, {ws.pendingDeletes.length} hapus)</span>
+                    <div class="row-actions">
+                      <button
+                        class="button small secondary"
+                        onclick={() => (previewSqlModal = { wsId: ws.id, statements: buildPendingStatements(ws) })}
+                      >
+                        <Code2 size={13} />Pratinjau SQL
+                      </button>
+                      <button class="button small secondary" onclick={() => discardPendingChanges(ws.id)}>
+                        <RotateCcw size={13} />Batalkan
+                      </button>
+                      <button class="button small primary" disabled={ws.busy} onclick={() => void commitPendingChanges(ws.id)}>
+                        <Save size={13} />Simpan (Commit)
+                      </button>
+                    </div>
+                  </div>
+                {/if}
+
                 {#if ws.viewMode === 'browse' && ws.selectedTable && ws.selectedDb}
                   <div class="sql-actions">
-                    <button
-                      class="button small secondary"
-                      disabled={ws.busy || ws.offset === 0}
-                      onclick={() => void openTable(ws.id, ws.selectedDb!, ws.selectedTable!, 'browse', Math.max(0, ws.offset - 200))}
-                    >
-                      <ChevronLeft size={14} />Sebelumnya
-                    </button>
-                    <span>{ws.offset + 1}–{ws.offset + ws.result.rows.length}</span>
-                    <button
-                      class="button small secondary"
-                      disabled={ws.busy || ws.result.rows.length < 200}
-                      onclick={() => void openTable(ws.id, ws.selectedDb!, ws.selectedTable!, 'browse', ws.offset + 200)}
-                    >
-                      Berikutnya<ChevronRight size={14} />
-                    </button>
+                    <div class="row-actions">
+                      <button
+                        class="button small secondary"
+                        disabled={ws.busy || ws.offset === 0}
+                        onclick={() => void openTable(ws.id, ws.selectedDb!, ws.selectedTable!, 'browse', Math.max(0, ws.offset - ws.pageSize), ws.filterApplied)}
+                      >
+                        <ChevronLeft size={14} />Sebelumnya
+                      </button>
+                      <span>{ws.offset + 1}–{ws.offset + ws.result.rows.length}</span>
+                      <button
+                        class="button small secondary"
+                        disabled={ws.busy || ws.result.rows.length < ws.pageSize}
+                        onclick={() => void openTable(ws.id, ws.selectedDb!, ws.selectedTable!, 'browse', ws.offset + ws.pageSize, ws.filterApplied)}
+                      >
+                        Berikutnya<ChevronRight size={14} />
+                      </button>
+                    </div>
+                    <div class="row-actions">
+                      <span class="muted">Baris/halaman:</span>
+                      <select
+                        aria-label="Baris per halaman"
+                        style="width:76px;height:26px;font-size:11px;padding:0 6px"
+                        value={ws.pageSize}
+                        onchange={e => {
+                          const nextSize = Number(e.currentTarget.value) || 200;
+                          patchWs(ws.id, w => (w.pageSize = nextSize));
+                          void openTable(ws.id, ws.selectedDb!, ws.selectedTable!, 'browse', 0, ws.filterApplied);
+                        }}
+                      >
+                        <option value={50}>50</option>
+                        <option value={100}>100</option>
+                        <option value={200}>200</option>
+                        <option value={500}>500</option>
+                      </select>
+                      <button
+                        class="button small secondary"
+                        title="Segarkan data tabel"
+                        disabled={ws.busy}
+                        onclick={() => void openTable(ws.id, ws.selectedDb!, ws.selectedTable!, 'browse', ws.offset, ws.filterApplied)}
+                      >
+                        <RefreshCw size={12} />Segarkan
+                      </button>
+                    </div>
                   </div>
                 {/if}
               </section>
@@ -1370,6 +2039,64 @@
         <button type="submit" class="button primary" disabled={shareBusy || !shareTeamId}>
           <Users size={14} /> {shareBusy ? 'Memproses…' : canManageShareTeam ? 'Bagikan ke Team' : 'Usulkan ke Team'}
         </button>
+      </div>
+    </form>
+  </Modal>
+{/if}
+
+{#if previewSqlModal}
+  <Modal
+    title="Pratinjau SQL Perubahan Tertunda"
+    subtitle={`${previewSqlModal.statements.length} pernyataan SQL siap dijalankan`}
+    onclose={() => (previewSqlModal = null)}
+  >
+    <div class="form-body">
+      <pre class="paste-preview" style="max-height:320px;overflow:auto">{previewSqlModal.statements.join('\n')}</pre>
+    </div>
+    <div class="modal-footer">
+      <button
+        type="button"
+        class="button secondary"
+        onclick={() => void copyCellValue(previewSqlModal!.statements.join('\n'))}
+      >
+        <Copy size={13} />Salin SQL
+      </button>
+      <button type="button" class="button secondary" onclick={() => (previewSqlModal = null)}>Tutup</button>
+      <button
+        type="button"
+        class="button primary"
+        onclick={() => void commitPendingChanges(previewSqlModal!.wsId)}
+      >
+        <Save size={13} />Simpan (Commit)
+      </button>
+    </div>
+  </Modal>
+{/if}
+
+{#if insertRowModal}
+  <Modal
+    title={`Tambah Baris Baru — ${insertRowModal.table.name}`}
+    subtitle="Kosongkan kolom auto-increment / default. Ketik NULL untuk nilai NULL eksplisit."
+    onclose={() => (insertRowModal = null)}
+  >
+    <form onsubmit={submitInsertRow}>
+      <div class="form-body" style="max-height:380px;overflow-y:auto">
+        {#each insertRowModal.columns as col (col.name)}
+          <label>
+            <span style="display:flex;justify-content:space-between;align-items:center">
+              <strong>{col.name}</strong>
+              <small class="muted">{col.data_type}{col.key ? ` · ${col.key}` : ''}{col.nullable ? '' : ' · NOT NULL'}</small>
+            </span>
+            <input
+              bind:value={insertRowModal.values[col.name]}
+              placeholder={col.extra ? col.extra : col.default_val !== null ? `default: ${col.default_val}` : col.nullable ? 'NULL' : 'wajib diisi'}
+            />
+          </label>
+        {/each}
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="button secondary" onclick={() => (insertRowModal = null)}>Batal</button>
+        <button type="submit" class="button primary"><Plus size={14} />Tambahkan Baris</button>
       </div>
     </form>
   </Modal>
@@ -1673,5 +2400,233 @@
   }
   .db-overview-panel {
     padding: 14px;
+  }
+  .db-inner-tabs {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .db-inner-tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 6px 3px 10px;
+    border-radius: 7px;
+    border: 1px solid var(--border);
+    background: var(--panel);
+    font-size: 12px;
+  }
+  .db-inner-tab.active {
+    border-color: var(--accent);
+    background: var(--accent-faint);
+  }
+  .db-inner-tab-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    background: none;
+    border: 0;
+    color: var(--text);
+    cursor: pointer;
+    font-size: 12px;
+    padding: 2px 0;
+  }
+  .db-inner-tab-add {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 5px 10px;
+    border-radius: 7px;
+    border: 1px dashed var(--border-strong);
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: 11.5px;
+    cursor: pointer;
+  }
+  .db-inner-tab-add.active,
+  .db-inner-tab-add:hover {
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+  .db-filter-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 12px;
+    flex-wrap: wrap;
+  }
+  .db-filter-bar select,
+  .db-filter-bar input {
+    height: 30px;
+    padding: 0 8px;
+    font-size: 12px;
+  }
+  .db-filter-bar select {
+    width: auto;
+    min-width: 120px;
+  }
+  .db-sql-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 8px 14px;
+    border-bottom: 1px solid var(--border);
+    flex-wrap: wrap;
+  }
+  .db-history-drawer {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 8px 14px;
+    max-height: 170px;
+    overflow-y: auto;
+    border-bottom: 1px solid var(--border);
+    background: var(--hover);
+  }
+  .db-history-item {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    text-align: left;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 6px 10px;
+    cursor: pointer;
+    color: var(--text);
+  }
+  .db-history-item:hover {
+    border-color: var(--accent);
+  }
+  .db-history-item code {
+    font-size: 11.5px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .db-history-item small {
+    color: var(--muted);
+    white-space: nowrap;
+    font-size: 10.5px;
+  }
+  .db-ddl-box {
+    border-top: 1px solid var(--border);
+    padding: 12px 16px;
+  }
+  .db-ddl-head {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--muted);
+    margin-bottom: 6px;
+  }
+  .db-ddl-box pre {
+    margin: 0;
+    padding: 10px 12px;
+    border-radius: 8px;
+    background: var(--terminal-bg);
+    border: 1px solid var(--border);
+    font-size: 12px;
+    overflow-x: auto;
+  }
+  .db-data-split {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .db-data-split.with-inspector {
+    grid-template-columns: minmax(0, 1fr) 310px;
+  }
+  .db-inspector-drawer {
+    border-left: 1px solid var(--border);
+    background: var(--sidebar);
+    display: flex;
+    flex-direction: column;
+    max-height: 410px;
+    overflow-y: auto;
+  }
+  .db-inspector-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--border);
+    font-size: 12px;
+    position: sticky;
+    top: 0;
+    background: var(--sidebar);
+  }
+  .db-inspector-fields {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px 12px;
+  }
+  .db-inspector-field {
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 7px 9px;
+    background: var(--panel);
+  }
+  .db-inspector-field-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 11px;
+    color: var(--muted);
+    margin-bottom: 4px;
+  }
+  .db-inspector-val {
+    font-family: Consolas, monospace;
+    font-size: 11.5px;
+    word-break: break-word;
+  }
+  .db-inspector-json {
+    margin: 0;
+    font-size: 11px;
+    max-height: 150px;
+    overflow: auto;
+    background: var(--terminal-bg);
+    padding: 6px;
+    border-radius: 5px;
+  }
+  .db-pending-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 16px;
+    background: var(--amber-faint);
+    border-top: 1px solid var(--amber-line);
+    color: var(--text);
+    font-size: 12px;
+    flex-wrap: wrap;
+  }
+  tr.row-selected td {
+    background: var(--accent-faint);
+  }
+  tr.row-deleted td {
+    background: var(--red-faint) !important;
+    text-decoration: line-through;
+    opacity: 0.72;
+  }
+  td.cell-dirty {
+    background: var(--amber-faint) !important;
+    box-shadow: inset 0 0 0 1px var(--amber-line);
+    font-weight: 600;
+  }
+  .inline-cell-editor {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 160px;
+  }
+  .inline-cell-editor input {
+    flex: 1;
+    height: 24px;
+    padding: 0 6px;
+    font-size: 11.5px;
+    font-family: Consolas, monospace;
   }
 </style>
