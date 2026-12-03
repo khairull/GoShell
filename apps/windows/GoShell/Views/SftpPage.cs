@@ -13,9 +13,15 @@ using uniffi.goshell_core;
 
 namespace GoShell.Views;
 
-/// <summary>SFTP dua panel: PC ini ↔ server. Drag & drop antarpanel dan dari File Explorer.</summary>
+/// <summary>
+/// SFTP dua panel: kiri = PC ini atau server lain, kanan = server. Drag & drop antarpanel dan dari File Explorer;
+/// antar dua server, data dialirkan lewat PC ini (lihat <see cref="SftpModel.Relay"/>).
+/// </summary>
 internal sealed class SftpPage : PageBase
 {
+    /// <summary>Panel tempat sebuah daftar berada.</summary>
+    private enum Side { Local, LeftRemote, Right }
+
     private SftpModel S => M.Sftp;
     private readonly Border _top = new();
     private readonly Border _localPane = new();
@@ -50,7 +56,7 @@ internal sealed class SftpPage : PageBase
         _connected.Visibility = showPicker ? Visibility.Collapsed : Visibility.Visible;
         if (showPicker) { RenderPicker(); return; }
         RenderTop();
-        RenderLocal();
+        if (S.LeftIsRemote) RenderLeftRemote(); else RenderLocal();
         RenderRemote();
         RenderTransfers();
     }
@@ -102,7 +108,7 @@ internal sealed class SftpPage : PageBase
         hidden.Toggled += (_, _) => { if (hidden.IsOn != S.ShowHidden) S.SetShowHidden(hidden.IsOn); };
         var actions = Ui.Row(8, hidden,
             S.State == SftpModel.Status.Failed && h != null ? Ui.Secondary("Coba lagi", G.Refresh, () => _ = M.OpenSftp(h)) : null,
-            Ui.Secondary("Ganti server", G.Server, () => _ = S.Disconnect()),
+            Ui.Secondary("Daftar server", G.Server, () => _ = S.Disconnect()),
             h != null ? Ui.Secondary("Terminal", G.Terminal, () => M.Connect([h.Id])) : null);
         var row = Ui.Columns("*,Auto", 12, title, actions);
         var err = S.Error is { } e ? new InfoBar { Severity = InfoBarSeverity.Warning, Message = e, IsOpen = true, IsClosable = false } : null;
@@ -125,47 +131,72 @@ internal sealed class SftpPage : PageBase
 
     // MARK: Panel
 
-    private Border Pane(string title, string glyph, string path, Action up, Action home, Action refresh, Action<string> go, Action newFolder, ListView list, UIElement? extra)
+    private Border Pane(string title, string glyph, string path, Action up, Action home, Action refresh, Action<string> go, Action newFolder, ListView list, UIElement? extra, UIElement? source = null)
     {
         var pathBox = new TextBox { Text = path, FontFamily = Theme.MonoFont, FontSize = 12 };
         pathBox.KeyDown += (_, e) => { if (e.Key == Windows.System.VirtualKey.Enter) go(pathBox.Text.Trim()); };
         var tools = Ui.Row(2, Ui.IconBtn(G.Up, "Folder induk", up), Ui.IconBtn(G.Home, "Folder rumah", home),
             Ui.IconBtn(G.Refresh, "Muat ulang", refresh), Ui.IconBtn(G.NewFolder, "Folder baru", newFolder));
-        var head = Ui.Columns("Auto,*,Auto", 8, Ui.Row(7, Ui.Icon(glyph, 13, Theme.AccentBrush), Ui.Text(title, 13, FontWeights.SemiBold)), new Border(), extra);
+        var head = Ui.Columns("Auto,*,Auto", 8, Ui.Row(7, Ui.Icon(glyph, 13, Theme.AccentBrush), source ?? Ui.Text(title, 13, FontWeights.SemiBold)), new Border(), extra);
         var bar = Ui.Columns("*,Auto", 6, pathBox, tools);
-        var cols = Ui.Columns("26,*,90,130,90", 8, new Border(), Ui.Caps("Nama"), Ui.Caps("Ukuran").With(t => t.HorizontalAlignment = HorizontalAlignment.Right), Ui.Caps("Diubah"), Ui.Caps(title == "Server" ? "Izin" : ""));
+        var cols = Ui.Columns("26,*,90,130,90", 8, new Border(), Ui.Caps("Nama"), Ui.Caps("Ukuran").With(t => t.HorizontalAlignment = HorizontalAlignment.Right), Ui.Caps("Diubah"), Ui.Caps(glyph == G.Server ? "Izin" : ""));
         cols.Padding = new Thickness(12, 0, 12, 0);
         var root = Ui.Rows("Auto,Auto,Auto,*", 8, head, bar, cols, list);
         return new Border { Child = root, Padding = new Thickness(12), CornerRadius = new CornerRadius(14), Background = Theme.Card, BorderBrush = Theme.CardStroke, BorderThickness = new Thickness(1) };
     }
 
-    private ListView MakeList(List<FileItem> items, bool remote)
+    /// <summary>Kirim item dari satu panel ke panel seberang (upload / download / antar server).</summary>
+    private void SendAcross(Side from, List<FileItem> items)
     {
+        if (items.Count == 0) return;
+        switch (from)
+        {
+            case Side.Local: if (S.Connected) S.Upload(items.Select(f => f.Path).ToList()); break;
+            case Side.LeftRemote: if (S.Connected && S.LeftConnected) S.Relay(true, items); break;
+            case Side.Right:
+                if (S.LeftIsRemote) { if (S.LeftConnected) S.Relay(false, items); }
+                else S.Download(items);
+                break;
+        }
+    }
+
+    private ListView MakeList(List<FileItem> items, Side side)
+    {
+        var remote = side != Side.Local;
         var lv = new ListView { SelectionMode = ListViewSelectionMode.Extended, CanDragItems = true, AllowDrop = true, IsDoubleTapEnabled = true };
         foreach (var it in items) lv.Items.Add(new ListViewItem { Content = Row(it, remote), Tag = it, Padding = new Thickness(4, 0, 4, 0), MinHeight = 32 });
+        var loading = side switch { Side.Right => S.RemoteLoading, Side.LeftRemote => S.LeftLoading || S.LeftState == SftpModel.Status.Connecting, _ => false };
         if (items.Count == 0)
-            lv.Header = Ui.Secondary(remote && S.RemoteLoading ? "Memuat…" : "Folder kosong", 12).With(t => { t.Margin = new Thickness(14, 10, 0, 0); });
+            lv.Header = Ui.Secondary(loading ? "Memuat…" : "Folder kosong", 12).With(t => { t.Margin = new Thickness(14, 10, 0, 0); });
         lv.DoubleTapped += (_, e) =>
         {
-            if ((e.OriginalSource as FrameworkElement)?.DataContext is not null) { }
             if (lv.SelectedItem is ListViewItem { Tag: FileItem f })
             {
-                if (f.IsDir) { if (remote) _ = S.OpenRemote(f.Path); else S.OpenLocal(f.Path); }
-                else if (remote) S.Download([f]);
-                else if (S.Connected) S.Upload([f.Path]);
+                if (f.IsDir)
+                {
+                    if (side == Side.Right) _ = S.OpenRemote(f.Path);
+                    else if (side == Side.LeftRemote) _ = S.OpenLeft(f.Path);
+                    else S.OpenLocal(f.Path);
+                }
+                else SendAcross(side, [f]);
             }
         };
         lv.DragItemsStarting += (_, e) =>
         {
             var paths = e.Items.OfType<ListViewItem>().Select(i => ((FileItem)i.Tag).Path).ToList();
-            e.Data.SetData(DragFormat, (remote ? "remote\n" : "local\n") + string.Join("\n", paths));
+            e.Data.SetData(DragFormat, side + "\n" + string.Join("\n", paths));
             e.Data.RequestedOperation = DataPackageOperation.Copy;
         };
         lv.DragOver += (_, e) =>
         {
             var ok = e.DataView.Contains(DragFormat) || (remote && e.DataView.Contains(StandardDataFormats.StorageItems));
             e.AcceptedOperation = ok ? DataPackageOperation.Copy : DataPackageOperation.None;
-            if (ok) e.DragUIOverride.Caption = remote ? "Upload ke server" : "Download ke sini";
+            if (ok) e.DragUIOverride.Caption = side switch
+            {
+                Side.Local => "Download ke sini",
+                Side.LeftRemote => $"Kirim ke {S.LeftHost?.Title()}",
+                _ => $"Kirim ke {S.Host?.Title()}",
+            };
         };
         lv.Drop += async (_, e) =>
         {
@@ -173,19 +204,50 @@ internal sealed class SftpPage : PageBase
             {
                 var text = (string)await e.DataView.GetDataAsync(DragFormat);
                 var lines = text.Split('\n');
-                var fromRemote = lines[0] == "remote";
-                var paths = lines.Skip(1).Where(p => p.Length > 0).ToList();
-                if (remote && !fromRemote) S.Upload(paths);
-                else if (!remote && fromRemote) S.Download(S.RemoteItems.Where(i => paths.Contains(i.Path)).ToList());
+                if (!Enum.TryParse<Side>(lines[0], out var from) || from == side) return;
+                var paths = lines.Skip(1).Where(p => p.Length > 0).ToHashSet();
+                var source = from switch { Side.Right => S.RemoteItems, Side.LeftRemote => S.LeftItems, _ => S.LocalItems };
+                SendAcross(from, source.Where(i => paths.Contains(i.Path)).ToList());
             }
             else if (remote && e.DataView.Contains(StandardDataFormats.StorageItems))
             {
                 var items = await e.DataView.GetStorageItemsAsync();
-                S.Upload(items.Select(i => i.Path).ToList());
+                var paths = items.Select(i => i.Path).ToList();
+                if (side == Side.Right) S.Upload(paths); else S.UploadLeft(paths);
             }
         };
-        lv.ContextFlyout = remote ? RemoteMenu(lv) : LocalMenu(lv);
+        lv.ContextFlyout = side switch { Side.Right => RemoteMenu(lv), Side.LeftRemote => LeftRemoteMenu(lv), _ => LocalMenu(lv) };
         return lv;
+    }
+
+    /// <summary>Pemilih isi panel: kiri = PC ini atau host; kanan = host.</summary>
+    private UIElement SourcePicker(bool left)
+    {
+        var current = left ? (S.LeftHost?.Title() ?? "PC ini") : (S.Host?.Title() ?? "Server");
+        var b = new DropDownButton
+        {
+            Content = Ui.Text(current, 13, FontWeights.SemiBold).With(t => { t.MaxWidth = 220; t.TextTrimming = TextTrimming.CharacterEllipsis; }),
+            Padding = new Thickness(8, 3, 8, 4), Background = Theme.Ink(0.05), BorderThickness = new Thickness(0), CornerRadius = new CornerRadius(7),
+        };
+        ToolTipService.SetToolTip(b, left ? "Pilih isi panel kiri: PC ini atau server lain" : "Ganti server di panel kanan");
+        var f = new MenuFlyout();
+        if (left)
+        {
+            var pc = new MenuFlyoutItem { Text = "PC ini", Icon = new FontIcon { Glyph = G.Home } };
+            pc.Click += (_, _) => _ = S.ConnectLeft(null);
+            f.Items.Add(pc);
+            f.Items.Add(new MenuFlyoutSeparator());
+        }
+        foreach (var h in M.HostsShown)
+        {
+            var host = h;
+            var it = new MenuFlyoutItem { Text = h.Title(), Icon = new FontIcon { Glyph = G.Server } };
+            if ((left ? S.LeftHost?.Id : S.Host?.Id) == h.Id) it.FontWeight = FontWeights.SemiBold;
+            it.Click += (_, _) => _ = left ? S.ConnectLeft(host) : M.OpenSftp(host);
+            f.Items.Add(it);
+        }
+        b.Flyout = f;
+        return b;
     }
 
     private static List<FileItem> Selected(ListView lv) => lv.SelectedItems.OfType<ListViewItem>().Select(i => (FileItem)i.Tag).ToList();
@@ -201,19 +263,66 @@ internal sealed class SftpPage : PageBase
 
     private void RenderLocal()
     {
-        _localList = MakeList(S.LocalItems, false);
+        _localList = MakeList(S.LocalItems, Side.Local);
         _localPane.Child = Pane("PC ini", G.Home, S.LocalPath, S.LocalUp,
             () => S.OpenLocal(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)), S.ReloadLocal,
-            p => { if (System.IO.Directory.Exists(p)) S.OpenLocal(p); }, () => _ = NewFolder(false), _localList,
-            Ui.Primary("Upload", G.Upload, () => { var sel = Selected(_localList); if (sel.Count > 0) S.Upload(sel.Select(f => f.Path).ToList()); }).With(b => b.IsEnabled = S.Connected));
+            p => { if (System.IO.Directory.Exists(p)) S.OpenLocal(p); }, () => _ = NewFolder(Side.Local), _localList,
+            Ui.Primary("Upload →", G.Upload, () => SendAcross(Side.Local, Selected(_localList!))).With(b => b.IsEnabled = S.Connected),
+            SourcePicker(left: true));
+    }
+
+    /// <summary>Panel kiri berupa server kedua (transfer antar server).</summary>
+    private void RenderLeftRemote()
+    {
+        _localList = MakeList(S.LeftItems, Side.LeftRemote);
+        UIElement? status = S.LeftState switch
+        {
+            SftpModel.Status.Connecting => Ui.Row(6, new ProgressRing { Width = 12, Height = 12, IsActive = true }, Ui.Text("Menyambung…", 11.5, fg: Theme.Text2)),
+            SftpModel.Status.Failed => Ui.Row(6, Ui.Icon(G.Warning, 12, Theme.Brush(Theme.Orange)),
+                Ui.Text(S.LeftFailMessage ?? "Gagal", 11.5, fg: Theme.Brush(Theme.Orange)).With(t => { t.MaxWidth = 260; t.TextTrimming = TextTrimming.CharacterEllipsis; }),
+                S.LeftHost is { } lh ? Ui.Secondary("Coba lagi", G.Refresh, () => _ = S.ConnectLeft(lh)) : null),
+            _ => null,
+        };
+        var send = Ui.Primary("Kirim", G.Next, () => SendAcross(Side.LeftRemote, Selected(_localList!)))
+            .With(b => { b.IsEnabled = S.Connected && S.LeftConnected; ToolTipService.SetToolTip(b, $"Salin ke {S.Host?.Title()} (lewat PC ini)"); });
+        _localPane.Child = Pane("Server", G.Server, S.LeftPath, () => _ = S.LeftRemoteUp(), () => _ = S.LeftRemoteHome(), () => _ = S.RefreshLeft(),
+            p => _ = S.OpenLeft(p), () => _ = NewFolder(Side.LeftRemote), _localList,
+            status is null ? send : Ui.Row(8, status, send), SourcePicker(left: true));
     }
 
     private void RenderRemote()
     {
-        _remoteList = MakeList(S.RemoteItems, true);
+        _remoteList = MakeList(S.RemoteItems, Side.Right);
+        var toLeft = S.LeftIsRemote
+            ? Ui.Primary("Kirim", G.Back, () => SendAcross(Side.Right, Selected(_remoteList!)))
+                .With(b => { b.IsEnabled = S.Connected && S.LeftConnected; ToolTipService.SetToolTip(b, $"Salin ke {S.LeftHost?.Title()} (lewat PC ini)"); })
+            : Ui.Primary("← Download", G.Download, () => SendAcross(Side.Right, Selected(_remoteList!))).With(b => b.IsEnabled = S.Connected);
         _remotePane.Child = Pane("Server", G.Server, S.RemotePath, () => _ = S.RemoteUp(), () => _ = S.RemoteHome(), () => _ = S.RefreshRemote(),
-            p => _ = S.OpenRemote(p), () => _ = NewFolder(true), _remoteList,
-            Ui.Primary("Download", G.Download, () => { var sel = Selected(_remoteList); if (sel.Count > 0) S.Download(sel); }).With(b => b.IsEnabled = S.Connected));
+            p => _ = S.OpenRemote(p), () => _ = NewFolder(Side.Right), _remoteList, toLeft, SourcePicker(left: false));
+    }
+
+    private MenuFlyout LeftRemoteMenu(ListView lv)
+    {
+        var f = new MenuFlyout();
+        void Item(string t, string g, Action<List<FileItem>> a, bool single = false)
+        {
+            var i = new MenuFlyoutItem { Text = t, Icon = new FontIcon { Glyph = g } };
+            i.Click += (_, _) => { var sel = Selected(lv); if (sel.Count > 0 && (!single || sel.Count == 1)) a(sel); };
+            f.Items.Add(i);
+        }
+        Item($"Kirim ke {S.Host?.Title() ?? "panel kanan"}", G.Forward, sel => SendAcross(Side.LeftRemote, sel));
+        f.Items.Add(new MenuFlyoutSeparator());
+        Item("Buka folder", G.Folder, sel => { if (sel[0].IsDir) _ = S.OpenLeft(sel[0].Path); }, true);
+        Item("Ganti nama…", G.Rename, sel => _ = Rename(sel[0], Side.LeftRemote), true);
+        Item("Izin (chmod)…", G.Permissions, sel => _ = Chmod(sel[0], Side.LeftRemote), true);
+        Item("Salin path", G.Copy, sel => Ui.CopyText(string.Join("\n", sel.Select(x => x.Path))));
+        f.Items.Add(new MenuFlyoutSeparator());
+        Item("Hapus", G.Delete, async sel =>
+        {
+            if (await Ui.Confirm(sel.Count == 1 ? $"Hapus “{sel[0].Name}”?" : $"Hapus {sel.Count} item?", $"File di {S.LeftHost?.Title()} akan dihapus permanen (folder beserta isinya)."))
+                await S.DeleteLeft(sel);
+        });
+        return f;
     }
 
     private MenuFlyout RemoteMenu(ListView lv)
@@ -225,14 +334,14 @@ internal sealed class SftpPage : PageBase
             i.Click += (_, _) => { var sel = Selected(lv); if (sel.Count > 0 && (!single || sel.Count == 1)) a(sel); };
             f.Items.Add(i);
         }
-        Item("Download", G.Download, sel => S.Download(sel));
+        Item(S.LeftIsRemote ? $"Kirim ke {S.LeftHost?.Title()}" : "Download", S.LeftIsRemote ? G.Back : G.Download, sel => SendAcross(Side.Right, sel));
         Item("Edit di GoShell…", G.Edit, sel => { if (!sel[0].IsDir) _ = EditRemoteFile(sel[0]); }, true);
         Item("Buka di app bawaan (auto-upload)", G.Document, sel => { if (!sel[0].IsDir) _ = OpenExternal(sel[0], false); }, true);
         Item("Buka dengan… (auto-upload)", G.Apps, sel => { if (!sel[0].IsDir) _ = OpenExternal(sel[0], true); }, true);
         f.Items.Add(new MenuFlyoutSeparator());
         Item("Buka folder", G.Folder, sel => { if (sel[0].IsDir) _ = S.OpenRemote(sel[0].Path); }, true);
-        Item("Ganti nama…", G.Rename, sel => _ = Rename(sel[0], true), true);
-        Item("Izin (chmod)…", G.Permissions, sel => _ = Chmod(sel[0]), true);
+        Item("Ganti nama…", G.Rename, sel => _ = Rename(sel[0], Side.Right), true);
+        Item("Izin (chmod)…", G.Permissions, sel => _ = Chmod(sel[0], Side.Right), true);
         Item("Salin path", G.Copy, sel => Ui.CopyText(string.Join("\n", sel.Select(x => x.Path))));
         f.Items.Add(new MenuFlyoutSeparator());
         Item("Hapus", G.Delete, async sel =>
@@ -252,8 +361,8 @@ internal sealed class SftpPage : PageBase
             i.Click += (_, _) => { var sel = Selected(lv); if (sel.Count > 0 && (!single || sel.Count == 1)) a(sel); };
             f.Items.Add(i);
         }
-        Item("Upload ke server", G.Upload, sel => S.Upload(sel.Select(x => x.Path).ToList()));
-        Item("Ganti nama…", G.Rename, sel => _ = Rename(sel[0], false), true);
+        Item("Upload ke server", G.Upload, sel => SendAcross(Side.Local, sel));
+        Item("Ganti nama…", G.Rename, sel => _ = Rename(sel[0], Side.Local), true);
         Item("Tampilkan di File Explorer", G.Folder, sel =>
         {
             try { System.Diagnostics.Process.Start("explorer.exe", $"/select,\"{sel[0].Path}\""); } catch { }
@@ -267,13 +376,15 @@ internal sealed class SftpPage : PageBase
         return f;
     }
 
-    private async Task NewFolder(bool remote)
+    private async Task NewFolder(Side side)
     {
         var name = Ui.Field("Nama folder");
         var d = Ui.Dialog("Folder baru", name, "Buat");
         name.Loaded += (_, _) => name.Focus(FocusState.Programmatic);
         if (await d.ShowAsync() != ContentDialogResult.Primary || name.Text.Trim().Length == 0) return;
-        if (remote) await S.MkdirRemote(name.Text.Trim()); else S.MkdirLocal(name.Text.Trim());
+        if (side == Side.Right) await S.MkdirRemote(name.Text.Trim());
+        else if (side == Side.LeftRemote) await S.MkdirLeft(name.Text.Trim());
+        else S.MkdirLocal(name.Text.Trim());
     }
 
     private async Task OpenExternal(FileItem item, bool openWith)
@@ -390,16 +501,18 @@ internal sealed class SftpPage : PageBase
         }
     }
 
-    private async Task Rename(FileItem item, bool remote)
+    private async Task Rename(FileItem item, Side side)
     {
         var name = Ui.Field("Nama baru", item.Name);
         var d = Ui.Dialog("Ganti nama", name, "Simpan");
         name.Loaded += (_, _) => { name.Focus(FocusState.Programmatic); name.SelectAll(); };
         if (await d.ShowAsync() != ContentDialogResult.Primary) return;
-        if (remote) await S.RenameRemote(item, name.Text.Trim()); else S.RenameLocal(item, name.Text.Trim());
+        if (side == Side.Right) await S.RenameRemote(item, name.Text.Trim());
+        else if (side == Side.LeftRemote) await S.RenameLeft(item, name.Text.Trim());
+        else S.RenameLocal(item, name.Text.Trim());
     }
 
-    private async Task Chmod(FileItem item)
+    private async Task Chmod(FileItem item, Side side)
     {
         var mode = item.Permissions & 0x1FF;
         var boxes = new List<CheckBox>();
@@ -432,7 +545,11 @@ internal sealed class SftpPage : PageBase
         var content = Ui.Col(12, Ui.Text(item.Name, 13, FontWeights.SemiBold, mono: true), grid, Ui.Row(8, Ui.Text("Oktal", 12.5), octal));
         var d = Ui.Dialog("Izin file", content, "Terapkan");
         if (await d.ShowAsync() != ContentDialogResult.Primary) return;
-        try { await S.ChmodRemote(item, Convert.ToUInt32(octal.Text.Trim(), 8)); }
+        try
+        {
+            var mode2 = Convert.ToUInt32(octal.Text.Trim(), 8);
+            if (side == Side.LeftRemote) await S.ChmodLeft(item, mode2); else await S.ChmodRemote(item, mode2);
+        }
         catch { M.Flash("Format oktal tidak valid (mis. 755)"); }
     }
 
@@ -458,8 +575,9 @@ internal sealed class SftpPage : PageBase
             if (t.Status != Transfer.State.Running) bar.Foreground = Theme.Brush(color);
             var cancel = t.Status == Transfer.State.Running ? Ui.IconBtn(G.Close, "Batalkan", () => S.Cancel(t), size: 10) : null;
             var row = Ui.Columns("Auto,180,*,220,Auto", 10,
-                Ui.Icon(t.Direction == Transfer.Kind.Upload ? G.Upload : G.Download, 13, Theme.AccentBrush),
-                Ui.Text(t.Name, 12.5, FontWeights.Medium), bar, Ui.Text(text, 11.5, fg: Theme.Brush(color)).With(x => x.HorizontalAlignment = HorizontalAlignment.Right), cancel);
+                Ui.Icon(t.Direction switch { Transfer.Kind.Upload => G.Upload, Transfer.Kind.Relay => G.Sync, _ => G.Download }, 13, Theme.AccentBrush),
+                Ui.Col(0, Ui.Text(t.Name, 12.5, FontWeights.Medium).With(x => x.TextTrimming = TextTrimming.CharacterEllipsis),
+                    t.Route.Length > 0 ? Ui.Text(t.Route, 10.5, fg: Theme.Text3).With(x => x.TextTrimming = TextTrimming.CharacterEllipsis) : null), bar, Ui.Text(text, 11.5, fg: Theme.Brush(color)).With(x => x.HorizontalAlignment = HorizontalAlignment.Right), cancel);
             if (t.Status == Transfer.State.Running && t.CurrentFile.Length > 0) ToolTipService.SetToolTip(row, t.CurrentFile);
             list.Children.Add(row);
         }

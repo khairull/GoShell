@@ -1,8 +1,27 @@
-# Status Implementasi — GoShell v0.8.2
+# Status Implementasi — GoShell v0.8.4
 
-Diperbarui: 2026-12-01. Legenda: ✅ selesai & teruji · 🟡 terkompilasi, **belum diuji end-to-end** · ⬜ belum dikerjakan
+Diperbarui: 2026-12-04. Legenda: ✅ selesai & teruji · 🟡 terkompilasi, **belum diuji end-to-end** · ⬜ belum dikerjakan
 
 Microsoft Store: **GoShell SSH Client** (`9NLMVVDMN0VZ`) — v0.7.7 terbit; **v0.8.2 dikirim ke sertifikasi 2026-12-01**.
+
+### Pembaruan v0.8.4 (SFTP Antar Server)
+| Item | Status | Catatan |
+|---|---|---|
+| **Panel kiri bisa server** (`Core/SftpModel.cs`, `Views/SftpPage.cs`) | ✅ selesai | Pemilih di atas panel kiri: *PC ini* atau host mana pun (sesi SFTP kedua); panel kanan punya pemilih host sendiri. Navigasi, folder baru, ganti nama, chmod, hapus di kedua panel |
+| **Transfer antar server** (`SftpModel.Relay`) | ✅ selesai | Tombol *Kirim* di kedua panel & seret-lepas antar panel. Data lewat PC ini: diunduh ke `%LOCALAPPDATA%\GoShell\sftp-relay\<acak>`, diunggah ke tujuan, folder sementara langsung dihapus (juga dibersihkan saat start). Kredensial tidak pernah dikirim ke server lain. Satu bilah progress (ambil 0–50%, kirim 50–100%), bisa dibatalkan, rute tampil di daftar transfer |
+| Kunci vault menutup kedua sesi SFTP | ✅ selesai | `Sftp.DisconnectAll()` |
+| Uji langsung | ✅ | Dua server SFTP lokal: berkas 8 MB (hash sama), folder bertingkat, dua arah; folder sementara kosong setelahnya. Demo: `GOSHELL_TEST_HOST2`, `GOSHELL_DEMO_SFTP_LEFT=1`, `GOSHELL_DEMO_RELAY=<nama>` (`<nama` = kanan → kiri) |
+
+---
+
+### Pembaruan v0.8.3 (Salinan Identik Satu Kartu)
+| Item | Status | Catatan |
+|---|---|---|
+| **Kartu gabungan** (`Core/CopyGroups.cs`, `Core/AppModel.Copies.cs`) | ✅ selesai | Host/snippet/SSH key/port forward/DB yang isinya identik di pribadi & beberapa team tampil sebagai satu kartu dengan lencana semua sumber; isi beda tetap terpisah. Penyimpanan & enkripsi per team tidak berubah |
+| Edit/hapus kartu gabungan | ✅ selesai | Memperbarui/menghapus semua salinan yang boleh ditulis (salinan sebagai anggota tidak disentuh); centang team di editor = team tempat salinan ada. 9 unit test (`GoShell.Tests/CopyTests.cs`) |
+| Uji dengan team Nextcloud sungguhan | 🟡 | Teruji di demo (`GOSHELL_DEMO_COPIES=1`) & unit test |
+
+---
 
 ### Pembaruan v0.8.2 (Lihat Kata Sandi Terverifikasi & Tombol Jendela)
 | Item | Status | Catatan |

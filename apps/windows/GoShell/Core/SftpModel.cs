@@ -14,11 +14,13 @@ internal sealed record FileItem(string Name, string Path, bool IsDir, ulong Size
 /// <summary>Satu transfer (upload / download).</summary>
 internal sealed class Transfer
 {
-    public enum Kind { Upload, Download }
+    public enum Kind { Upload, Download, Relay }
     public enum State { Running, Done, Failed, Cancelled }
     public Guid Id { get; } = Guid.NewGuid();
     public Kind Direction { get; init; }
     public string Name { get; init; } = "";
+    /// <summary>Untuk transfer antar server: "server A → server B".</summary>
+    public string Route { get; init; } = "";
     public ulong Done { get; set; }
     public ulong Total { get; set; }
     public string CurrentFile { get; set; } = "";
@@ -237,6 +239,7 @@ internal sealed class SftpModel
         ShowHidden = on;
         ReloadLocal();
         _ = RefreshRemote();
+        if (LeftConnected) _ = RefreshLeft();
     }
 
     public void MkdirLocal(string name)
@@ -296,6 +299,189 @@ internal sealed class SftpModel
     {
         Transfers.RemoveAll(t => t.Status != Transfer.State.Running);
         RaiseTransfers();
+    }
+
+    // MARK: Panel kiri sebagai server (transfer antar server)
+
+    /// <summary>Host di panel kiri; null = panel kiri menampilkan PC ini.</summary>
+    public Host? LeftHost { get; private set; }
+    public Status LeftState { get; private set; } = Status.Idle;
+    public string? LeftFailMessage { get; private set; }
+    public string LeftPath { get; private set; } = "";
+    public string LeftHomePath { get; private set; } = "/";
+    public List<FileItem> LeftItems { get; private set; } = [];
+    public bool LeftLoading { get; private set; }
+    private SftpClient? _leftClient;
+    public bool LeftIsRemote => LeftHost != null;
+    public bool LeftConnected => _leftClient != null;
+
+    private SshTarget TargetFor(Host host)
+    {
+        var key = _model.KeyById(host.KeyId);
+        return _model.SshTarget(host.Id) ?? new SshTarget(host.Hostname, host.Port, host.Username,
+            host.Auth == AuthMethod.Password ? host.Password : null,
+            host.Auth == AuthMethod.Key ? key?.PrivateKey : null,
+            host.Auth == AuthMethod.Key ? key?.Passphrase : null, true, host.Proxy, null);
+    }
+
+    /// <summary>Panel kiri menjadi server lain (sesi SFTP kedua). null = kembali ke PC ini.</summary>
+    public async Task ConnectLeft(Host? host)
+    {
+        await DisconnectLeft();
+        if (host == null) { Raise(); return; }
+        LeftHost = host;
+        LeftState = Status.Connecting;
+        Raise();
+        try
+        {
+            var target = TargetFor(host);
+            var c = await HostKeys.Connect("SFTP", () => SftpClient.Connect(target));
+            _leftClient = c;
+            LeftHomePath = await c.Home();
+            LeftState = Status.Connected;
+            Raise();
+            await OpenLeft(LeftHomePath);
+        }
+        catch (Exception e)
+        {
+            LeftState = Status.Failed;
+            LeftFailMessage = Errors.Text(e);
+            Raise();
+        }
+    }
+
+    public async Task DisconnectLeft()
+    {
+        if (_leftClient is { } c) { try { await c.Close(); } catch { } }
+        _leftClient = null;
+        LeftHost = null;
+        LeftState = Status.Idle;
+        LeftFailMessage = null;
+        LeftItems = [];
+        LeftPath = "";
+        Raise();
+    }
+
+    /// <summary>Tutup kedua sesi (mis. saat vault dikunci).</summary>
+    public async Task DisconnectAll()
+    {
+        await DisconnectLeft();
+        await Disconnect();
+    }
+
+    public async Task OpenLeft(string path)
+    {
+        if (_leftClient == null) return;
+        LeftLoading = true; Raise();
+        try
+        {
+            var entries = await _leftClient.List(path);
+            LeftPath = path;
+            LeftItems = entries.Where(e => ShowHidden || !e.Name.StartsWith('.'))
+                .Select(e => new FileItem(e.Name, e.Path, e.IsDir, e.Size, e.Modified > 0 ? DateTimeOffset.FromUnixTimeSeconds(e.Modified) : null, e.Permissions))
+                .OrderBy(e => !e.IsDir).ThenBy(e => e.Name, StringComparer.OrdinalIgnoreCase).ToList();
+        }
+        catch (Exception e) { FlashError(e); }
+        LeftLoading = false;
+        Raise();
+    }
+
+    public Task RefreshLeft() => OpenLeft(LeftPath);
+
+    public Task LeftRemoteUp()
+    {
+        if (LeftPath == "/" || LeftPath == "") return Task.CompletedTask;
+        var i = LeftPath.TrimEnd('/').LastIndexOf('/');
+        return OpenLeft(i <= 0 ? "/" : LeftPath[..i]);
+    }
+
+    public Task LeftRemoteHome() => OpenLeft(LeftHomePath);
+
+    public async Task MkdirLeft(string name)
+    {
+        if (_leftClient == null || name.Length == 0) return;
+        try { await _leftClient.Mkdir(Join(LeftPath, name)); await RefreshLeft(); } catch (Exception e) { FlashError(e); }
+    }
+
+    public async Task RenameLeft(FileItem item, string name)
+    {
+        if (_leftClient == null || name.Length == 0 || name == item.Name) return;
+        try { await _leftClient.Rename(item.Path, Join(LeftPath, name)); await RefreshLeft(); } catch (Exception e) { FlashError(e); }
+    }
+
+    public async Task ChmodLeft(FileItem item, uint mode)
+    {
+        if (_leftClient == null) return;
+        try { await _leftClient.Chmod(item.Path, mode); await RefreshLeft(); } catch (Exception e) { FlashError(e); }
+    }
+
+    public async Task DeleteLeft(IEnumerable<FileItem> items)
+    {
+        if (_leftClient == null) return;
+        foreach (var i in items)
+        {
+            try { await _leftClient.Remove(i.Path); } catch (Exception e) { FlashError(e); }
+        }
+        await RefreshLeft();
+    }
+
+    /// <summary>Unggah file dari PC (mis. seret dari File Explorer) ke folder panel kiri yang berupa server.</summary>
+    public void UploadLeft(IEnumerable<string> paths)
+    {
+        if (_leftClient == null) return;
+        var client = _leftClient;
+        var dir = LeftPath;
+        foreach (var p in paths)
+        {
+            var t = new Transfer { Direction = Transfer.Kind.Upload, Name = System.IO.Path.GetFileName(p.TrimEnd('\\')), Route = $"PC ini → {LeftHost?.Title()}" };
+            Start(t, b => client.Upload(p, dir, b), async () => { if (LeftPath == dir) await RefreshLeft(); });
+        }
+    }
+
+    /// <summary>Progress dua tahap (unduh lalu unggah) digabung menjadi satu bilah 0–100%.</summary>
+    private sealed class PhaseProgress(ProgressBridge bridge, int phase) : TransferProgress
+    {
+        public bool IsCancelled() => bridge.IsCancelled();
+        public void OnProgress(ulong done, ulong total, string currentFile) =>
+            bridge.OnProgress(phase == 0 ? done : total + done, total * 2, (phase == 0 ? "Mengambil: " : "Mengirim: ") + currentFile);
+    }
+
+    private static string RelayRoot => System.IO.Path.Combine(Config.LocalDir, "sftp-relay");
+
+    /// <summary>
+    /// Salin antar server (kiri ↔ kanan). Data lewat PC ini: diunduh ke folder sementara pribadi (%LOCALAPPDATA%\GoShell),
+    /// lalu diunggah ke tujuan, dan folder sementara langsung dihapus — kredensial server tidak pernah dikirim ke server lain.
+    /// </summary>
+    public void Relay(bool leftToRight, IEnumerable<FileItem> items, string? into = null)
+    {
+        var src = leftToRight ? _leftClient : _client;
+        var dst = leftToRight ? _client : _leftClient;
+        if (src == null || dst == null) return;
+        var dir = into ?? (leftToRight ? RemotePath : LeftPath);
+        var route = $"{(leftToRight ? LeftHost : Host)?.Title()} → {(leftToRight ? Host : LeftHost)?.Title()}";
+        foreach (var item in items)
+        {
+            var t = new Transfer { Direction = Transfer.Kind.Relay, Name = item.Name, Route = route };
+            Start(t, async b =>
+            {
+                var tmp = System.IO.Path.Combine(RelayRoot, Guid.NewGuid().ToString("N"));
+                Directory.CreateDirectory(tmp);
+                try
+                {
+                    await src.Download(item.Path, tmp, new PhaseProgress(b, 0));
+                    if (b.IsCancelled()) throw new CoreException.Cancelled();
+                    await dst.Upload(System.IO.Path.Combine(tmp, item.Name), dir, new PhaseProgress(b, 1));
+                }
+                finally
+                {
+                    try { Directory.Delete(tmp, true); } catch { }
+                }
+            }, async () =>
+            {
+                if (leftToRight && RemotePath == dir) await RefreshRemote();
+                if (!leftToRight && LeftPath == dir) await RefreshLeft();
+            });
+        }
     }
 
     // MARK: Editor bawaan & "Buka dengan…" (auto-upload saat simpan)
@@ -405,6 +591,8 @@ internal sealed class SftpModel
         {
             var root = System.IO.Path.Combine(Config.LocalDir, "sftp-edit");
             if (Directory.Exists(root)) Directory.Delete(root, true);
+            // Sisa folder sementara transfer antar server (mis. app ditutup di tengah transfer)
+            if (Directory.Exists(RelayRoot)) Directory.Delete(RelayRoot, true);
         }
         catch { }
     }

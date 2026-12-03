@@ -240,6 +240,18 @@ internal sealed partial class AppModel
             var old = v.Hosts().FirstOrDefault(x => x.Label == "server-tes");
             v.UpsertHost(old == null ? h : h with { Id = old.Id });
         }
+        // GOSHELL_TEST_HOST2=user@host:port (password GOSHELL_TEST_PW) → host "server-tes2" untuk uji SFTP antar server
+        if (Environment.GetEnvironmentVariable("GOSHELL_TEST_HOST2") is { Length: > 0 } env2)
+        {
+            var at = env2.IndexOf('@'); var colon = env2.LastIndexOf(':');
+            var h2 = HostExt.Blank() with
+            {
+                Label = "server-tes2", Username = env2[..at], Hostname = env2[(at + 1)..colon], Port = ushort.Parse(env2[(colon + 1)..]), Color = "#5AB0F2",
+                Password = Environment.GetEnvironmentVariable("GOSHELL_TEST_PW"),
+            };
+            var old2 = v.Hosts().FirstOrDefault(x => x.Label == "server-tes2");
+            v.UpsertHost(old2 == null ? h2 : h2 with { Id = old2.Id });
+        }
         // GOSHELL_DEMO_COPIES=1 : buat salinan identik (host & snippet) untuk menguji kartu gabungan
         if (Environment.GetEnvironmentVariable("GOSHELL_DEMO_COPIES") == "1" && v.Hosts().Count(x => x.Label == "prod-api") == 1)
         {
@@ -273,7 +285,7 @@ internal sealed partial class AppModel
         var test = Hosts.FirstOrDefault(x => x.Label == "server-tes");
         if (Environment.GetEnvironmentVariable("GOSHELL_DEMO_LIGHT") == "1") SetAppearance("light");
         if (Environment.GetEnvironmentVariable("GOSHELL_DEMO_EDIT") is "1" or "test") Edit(Environment.GetEnvironmentVariable("GOSHELL_DEMO_EDIT") == "test" ? test : Hosts.FirstOrDefault());
-        if (Environment.GetEnvironmentVariable("GOSHELL_DEMO_SFTP") == "1" && test != null) _ = OpenSftp(test);
+        if (Environment.GetEnvironmentVariable("GOSHELL_DEMO_SFTP") == "1" && test != null) _ = DemoSftp(test);
         if (Environment.GetEnvironmentVariable("GOSHELL_DEMO_TUNNEL") is { Length: > 0 } tport && test != null)
         {
             // Tunnel tes: 127.0.0.1:<tport> → 127.0.0.1:<port ssh server> lewat server-tes
@@ -482,7 +494,7 @@ internal sealed partial class AppModel
         RevealGuard.Revoke();
         Sftp.StopAllWatches();
         SftpModel.CleanupStaleEditTemp();
-        _ = Sftp.Disconnect();
+        _ = Sftp.DisconnectAll();
         foreach (var s in Sessions) s.Terminate();
         Tunnels.StopAll();
         _syncCts?.Cancel();
@@ -1402,6 +1414,24 @@ internal sealed partial class AppModel
         ActiveSessionId = null;
         Raise("nav");
         await Sftp.Connect(h, KeyById(h.KeyId));
+    }
+
+    /// <summary>
+    /// Demo: buka SFTP server-tes; GOSHELL_DEMO_SFTP_LEFT=1 → panel kiri server-tes2;
+    /// GOSHELL_DEMO_RELAY=&lt;nama&gt; → salin berkas/folder itu dari kiri ke kanan (uji transfer antar server).
+    /// </summary>
+    private async Task DemoSftp(Host test)
+    {
+        await OpenSftp(test);
+        if (Environment.GetEnvironmentVariable("GOSHELL_DEMO_SFTP_LEFT") != "1") return;
+        if (Hosts.FirstOrDefault(x => x.Label == "server-tes2") is not { } h2) return;
+        await Sftp.ConnectLeft(h2);
+        // "<nama" = arah kanan → kiri
+        if (Environment.GetEnvironmentVariable("GOSHELL_DEMO_RELAY") is not { Length: > 0 } name) return;
+        var ltr = !name.StartsWith('<');
+        name = name.TrimStart('<');
+        if ((ltr ? Sftp.LeftItems : Sftp.RemoteItems).FirstOrDefault(i => i.Name == name) is { } item)
+            Sftp.Relay(ltr, [item]);
     }
 
     // MARK: Logs

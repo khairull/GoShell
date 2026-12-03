@@ -14,7 +14,7 @@ lewat GoCloud/Nextcloud dan/atau Google Drive milik sendiri, dan audit log teren
 |---|---|
 | Hosts & terminal | Grup, tag, warna; password / SSH key / agent; jump host; proxy SOCKS5/HTTP; terminal lokal PowerShell/CMD/WSL; info server dengan grafik live & cek pembaruan paket (apt, dnf/yum, zypper, pacman, apk, …) |
 | Tampilan terminal | Sorot Otomatis (pewarnaan log ala ccze), font terpasang + JetBrains Mono & Nerd Font bawaan, tema termasuk Neon, Kontras Tinggi, Hacker |
-| SFTP | Dua panel, upload/download folder dengan progress & batal, chmod |
+| SFTP | Dua panel, upload/download folder dengan progress & batal, chmod; transfer antar server (panel kiri bisa PC ini atau server lain) |
 | Database | MySQL/MariaDB, PostgreSQL, SQL Server, SQLite, Redis, MongoDB, ClickHouse — langsung, TLS, atau lewat tunnel SSH; diagram ERD tersimpan (posisi, warna, grup, keterangan); ekspor Kamus Data Word/Markdown, DBML, DDL; snapshot & Schema Diff dengan SQL migrasi |
 | API client | Koleksi, environment, riwayat, impor Postman/OpenAPI/cURL |
 | Keychain & tunnel | Ed25519 / impor OpenSSH; port forwarding L/R/D |
