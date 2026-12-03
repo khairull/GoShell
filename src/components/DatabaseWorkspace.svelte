@@ -33,6 +33,7 @@
   import { errorText } from '../lib/types';
   import type { Host, ApiError, TeamSummary } from '../lib/types';
   import { toJsonRows, toMarkdownTable, toSqlInsert, toTsv } from '../lib/dbExport';
+  import { dedupeDbConnsByIdentity } from '../lib/multiTeam';
 
   let {
     hosts,
@@ -592,6 +593,7 @@
   const canManageShareTeam = $derived(
     selectedShareTeam ? ['master', 'admin'].includes(selectedShareTeam.role) : false
   );
+  const dedupedConns = $derived(dedupeDbConnsByIdentity(connections, teams));
 
   function openEditConn(c: Conn) {
     clearTimeout(editRevealTimer);
@@ -743,14 +745,15 @@
       </div>
     {:else}
       <div class="db-card-grid">
-        {#each connections as c (c.id)}
+        {#each dedupedConns as item (item.key)}
+          {@const c = item.conn}
           {@const p = preset(c.engine)}
           <article class="panel db-card">
             <div class="db-card-head">
               <div class="db-engine-icon" style={`background:${p.color}`}>{p.abbr}</div>
               <div class="db-card-title">
                 <h3>{c.label || c.host}</h3>
-                <span>{p.name}{c.team_id ? ' · TEAM' : ''}</span>
+                <span>{p.name}{#if item.teamNames.length} · {item.teamNames.join(', ')}{/if}</span>
               </div>
               <div class="row-actions">
                 {#if teams.length > 0 && !c.team_id}

@@ -75,3 +75,36 @@ dialog{color:var(--text);background:var(--floating);border:1px solid var(--borde
   padding: 12px;
   border-left: 1px solid var(--border, rgba(148, 163, 184, 0.16));
 }
+
+:root[data-theme="light"] .panel,
+:root[data-theme="light"] .host-card {
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06), 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+:root[data-theme="light"] .team-pill {
+  background: #e0e7ff;
+  color: #3730a3;
+  border: 1px solid #c7d2fe;
+}
+:root[data-theme="light"] .host-tags > span {
+  background: #e2e8f0;
+  color: #1e293b;
+  border: 1px solid #cbd5e1;
+}
+:root[data-theme="light"] .host-icon {
+  filter: saturate(1.15) brightness(0.82);
+}
+:root[data-theme="light"] .host-address > small,
+:root[data-theme="light"] .host-auth,
+:root[data-theme="light"] .segmented > button {
+  color: #334155;
+}
+:root[data-theme="light"] .segmented > button.active {
+  background: #ffffff;
+  color: #0f172a;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.1);
+}
+:root[data-theme="light"] .badge.neutral {
+  background: #e2e8f0;
+  color: #1e293b;
+  border-color: #cbd5e1;
+}

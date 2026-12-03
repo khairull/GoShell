@@ -28,6 +28,7 @@
   import Modal from './Modal.svelte';
   import type { ApiError, Host, ServerUpdateInfo, Tab, TeamSummary } from '../lib/types';
   import { errorText } from '../lib/types';
+  import { dedupeHostsByIdentity } from '../lib/multiTeam';
 
   let {
     hosts,
@@ -254,22 +255,24 @@
   let updateInfo = $state<ServerUpdateInfo | null>(null);
 
   const hasTeamHosts = $derived(hosts.some(h => !!h.teamId));
+  const dedupedHosts = $derived(dedupeHostsByIdentity(hosts, teams));
 
   const filtered = $derived(
-    hosts
-      .filter(h => {
-        if (scopeFilter === 'personal' && h.teamId) return false;
-        if (scopeFilter === 'team' && !h.teamId) return false;
-        return [h.label, h.hostname, h.username, h.group, h.os, ...h.tags]
+    dedupedHosts
+      .filter(g => {
+        const h = g.host;
+        if (scopeFilter === 'personal' && !g.hasPersonal) return false;
+        if (scopeFilter === 'team' && g.teamIds.length === 0) return false;
+        return [h.label, h.hostname, h.username, h.group, h.os, ...h.tags, ...g.teamNames]
           .join(' ')
           .toLowerCase()
           .includes(search.toLowerCase());
       })
-      .sort((a, b) => a.label.localeCompare(b.label))
+      .sort((a, b) => (a.host.label || a.host.hostname).localeCompare(b.host.label || b.host.hostname))
   );
 
   const groups = $derived(
-    [...new Set(filtered.map(h => (byOs ? h.os : h.group) || 'Tanpa grup'))].sort((a, b) =>
+    [...new Set(filtered.map(g => (byOs ? g.host.os : g.host.group) || 'Tanpa grup'))].sort((a, b) =>
       a === 'Tanpa grup' ? 1 : b === 'Tanpa grup' ? -1 : a.localeCompare(b)
     )
   );
@@ -312,7 +315,7 @@
         </span>
       {/if}
     </h1>
-    <p>{hosts.length} server · {tabs.filter(t => t.state === 'connected').length} terhubung</p>
+    <p>{dedupedHosts.length} server · {tabs.filter(t => t.state === 'connected').length} terhubung</p>
   </div>
   <div class="row-actions">
     <button
@@ -382,12 +385,13 @@
       <ChevronDown size={14} style={`transform:rotate(${collapsed.includes(g) ? -90 : 0}deg)`} />
       <h3>{g}</h3>
     </button>
-    <span>{filtered.filter(h => ((byOs ? h.os : h.group) || 'Tanpa grup') === g).length}</span>
+    <span>{filtered.filter(item => ((byOs ? item.host.os : item.host.group) || 'Tanpa grup') === g).length}</span>
     <i></i>
   </div>
   {#if !collapsed.includes(g)}
     <div class="host-grid" class:list-view={listView}>
-      {#each filtered.filter(h => ((byOs ? h.os : h.group) || 'Tanpa grup') === g) as host (host.id)}
+      {#each filtered.filter(item => ((byOs ? item.host.os : item.host.group) || 'Tanpa grup') === g) as item (item.key)}
+        {@const host = item.host}
         <article class="host-card" class:host-selected={selected.includes(host.id)} style={`--host-color:${host.color}`}>
           <div class="host-card-top">
             <button class="host-icon" aria-label={`Pilih ${host.label}`} onclick={() => toggle(host.id)}>
@@ -401,16 +405,18 @@
               >
                 <h3>{host.label || host.hostname}</h3>
               </button>
-              <span>
-                {host.os || 'SSH'}
-                {#if host.teamId}
-                  · <strong class="team-pill"><Users size={11} /> TEAM</strong>
-                {:else if host.proposedTeamId}
-                  · <strong class="team-pill">USULAN</strong>
+              <span style="display:flex;flex-wrap:wrap;align-items:center;gap:4px">
+                <span>{host.os || 'SSH'}</span>
+                {#if item.teamNames.length > 0}
+                  {#each item.teamNames as tName}
+                    <strong class="team-pill"><Users size={10} /> {tName}</strong>
+                  {/each}
+                {:else if item.proposedTeamIds.length > 0}
+                  <strong class="team-pill">USULAN</strong>
                 {/if}
               </span>
             </div>
-            {#if tabs.some(t => t.hostId === host.id && t.state === 'connected')}
+            {#if tabs.some(t => item.records.some(r => r.id === t.hostId) && t.state === 'connected')}
               <span class="connection-pip" title="Memiliki sesi aktif"></span>
             {/if}
             <div class="host-menu-wrap">
