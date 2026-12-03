@@ -391,23 +391,9 @@ internal sealed class DbWorkspace : IDisposable
         return System.Text.Json.JsonSerializer.Serialize(list, new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
     }
 
-    public static string ToSqlInserts(QueryResult r, string tableName)
-    {
-        var sb = new System.Text.StringBuilder();
-        var cols = string.Join(", ", r.Columns.Select(c => $"\"{c.Replace("\"", "\"\"")}\""));
-        var tbl = $"\"{tableName.Replace("\"", "\"\"")}\"";
-        foreach (var row in r.Rows)
-        {
-            var vals = new List<string>();
-            for (int i = 0; i < r.Columns.Length; i++)
-            {
-                var v = i < row.Length ? row[i] : null;
-                vals.Add(v == null ? "NULL" : $"'{v.Replace("'", "''")}'");
-            }
-            sb.AppendLine($"INSERT INTO {tbl} ({cols}) VALUES ({string.Join(", ", vals)});");
-        }
-        return sb.ToString();
-    }
+    /// <summary>INSERT per baris dengan kutipan identifier & literal sesuai dialek koneksi ini.</summary>
+    public string ToSqlInserts(QueryResult r, string tableName) =>
+        SqlText.Inserts(r.Columns, r.Rows, SqlText.Ident(tableName, Dialect), Dialect);
 
     public async Task Connect(SshTarget? ssh)
     {
@@ -689,19 +675,15 @@ internal sealed class DbWorkspace : IDisposable
         await LoadPage(t);
     }
 
-    private string QuoteIdent(string id) => Conn.Engine switch
-    {
-        DbEngine.Mysql or DbEngine.Mariadb or DbEngine.Clickhouse => $"`{id.Replace("`", "``")}`",
-        DbEngine.Sqlserver => $"[{id.Replace("]", "]]")}]",
-        _ => $"\"{id.Replace("\"", "\"\"")}\"",
-    };
+    /// <summary>Dialek SQL koneksi ini (penentu kutipan identifier & escape literal).</summary>
+    public SqlDialect Dialect => Conn.Engine.Dialect();
 
-    private string QualTable(string schema, string name) =>
-        string.IsNullOrEmpty(schema) || schema == "main" || Conn.Engine is DbEngine.Sqlite or DbEngine.Mysql or DbEngine.Mariadb
-            ? QuoteIdent(name)
-            : $"{QuoteIdent(schema)}.{QuoteIdent(name)}";
+    public string QuoteIdent(string id) => SqlText.Ident(id, Dialect);
 
-    private static string SqlLiteral(string? v) => v == null ? "NULL" : $"'{v.Replace("'", "''")}'";
+    public string QualTable(string schema, string name) => SqlText.Table(schema, name, Dialect);
+
+    /// <summary>Literal string sesuai dialek (MySQL/MariaDB/ClickHouse juga meng-escape backslash).</summary>
+    public string SqlLiteral(string? v) => SqlText.Literal(v, Dialect);
 
     private string BuildSortedPageSql(string schema, string table, string sortCol, bool desc, uint limit, ulong offset)
     {
@@ -851,44 +833,97 @@ internal sealed class DbWorkspace : IDisposable
 
     // MARK: SQL Dump Database & Saved Queries
 
-    public async Task<string> ExportDatabaseDumpAsync()
+    /// <summary>Kolom primary key dari hasil Struktur (kolom ke-4 berisi PRI/PRIMARY/PK).</summary>
+    private static List<string> PrimaryKeyColumns(QueryResult structure)
     {
-        if (_session == null || SelectedDb is not { } db) return "";
-        if (!DbTables.TryGetValue(db, out var tbls)) { await LoadTables(db); DbTables.TryGetValue(db, out tbls); }
-        tbls ??= [];
-        var sb = new StringBuilder();
-        sb.AppendLine($"-- GoShell SQL Dump · Database: {db} · Engine: {Conn.Engine}");
-        sb.AppendLine($"-- Dibuat: {DateTime.Now:yyyy-MM-dd HH:mm:ss}");
-        sb.AppendLine();
-        foreach (var t in tbls.Where(x => !x.IsView))
+        var pk = new List<string>();
+        foreach (var r in structure.Rows)
         {
-            sb.AppendLine($"-- --------------------------------------------------------");
-            sb.AppendLine($"-- Tabel: {t.Name}");
-            sb.AppendLine($"-- --------------------------------------------------------");
+            var cn = r.Length > 0 ? r[0] ?? "" : "";
+            var ck = r.Length > 3 ? r[3] ?? "" : "";
+            if (cn.Length > 0 && (ck.Contains("PRI", StringComparison.OrdinalIgnoreCase) || ck.Contains("PK", StringComparison.OrdinalIgnoreCase)))
+                pk.Add(cn);
+        }
+        return pk;
+    }
+
+    private static string OneLine(string s) => s.Replace("\r", " ").Replace("\n", " ");
+
+    /// <summary>
+    /// SQL Dump seluruh tabel database terpilih, ditulis bertahap ke <paramref name="w"/> (tidak ditampung di memori).
+    /// Tanpa batas jumlah baris; dibaca per halaman berurutan primary key agar tidak ada baris dobel/terlewat.
+    /// Tabel yang DDL/datanya gagal dibaca dicatat di berkas (komentar) dan di laporan — tidak lagi ditelan diam-diam.
+    /// </summary>
+    public async Task<DumpReport> ExportDatabaseDumpAsync(TextWriter w, Action<string>? progress = null)
+    {
+        var report = new DumpReport();
+        if (_session == null || SelectedDb is not { } db) { report.Failed.Add("Tidak ada koneksi atau database terpilih"); return report; }
+        if (!DbTables.TryGetValue(db, out var tbls)) { await LoadTables(db); DbTables.TryGetValue(db, out tbls); }
+        var list = (tbls ?? []).Where(x => !x.IsView).ToList();
+        var d = Dialect;
+        const int PkBatch = 1000;   // < batas 5.000 baris per kueri di core
+        const int NoPkBatch = 5000; // tabel tanpa PK: sebisa mungkin satu kueri
+
+        await w.WriteAsync($"-- GoShell SQL Dump · Database: {db} · Engine: {Conn.Engine}\n");
+        await w.WriteAsync($"-- Dibuat: {DateTime.Now:yyyy-MM-dd HH:mm:ss}\n");
+        await w.WriteAsync("-- Hanya tabel & data (tanpa view, trigger, prosedur). Untuk backup produksi tetap gunakan mysqldump/pg_dump/sqlcmd.\n\n");
+        await w.WriteAsync(SqlText.DumpPrologue(d));
+        await w.WriteAsync("\n");
+
+        for (int i = 0; i < list.Count; i++)
+        {
+            var t = list[i];
+            var tbl = QualTable(t.Schema, t.Name);
+            progress?.Invoke($"Tabel {i + 1}/{list.Count}: {t.Name}");
+            await w.WriteAsync($"-- --------------------------------------------------------\n-- Tabel: {OneLine(t.Name)}\n-- --------------------------------------------------------\n");
             try
             {
                 var ddl = (await _session.TableDdl(t.Schema, t.Name)).Trim();
-                if (ddl.Length > 0) sb.AppendLine(ddl.EndsWith(';') ? ddl : ddl + ";");
+                if (ddl.Length > 0) await w.WriteAsync((ddl.EndsWith(';') ? ddl : ddl + ";") + "\n");
             }
-            catch { }
-            sb.AppendLine();
+            catch (Exception e)
+            {
+                report.Failed.Add($"{t.Name}: DDL tidak terbaca ({OneLine(Errors.Text(e))})");
+                await w.WriteAsync($"-- GAGAL membaca DDL: {OneLine(Errors.Text(e))}\n");
+            }
+            await w.WriteAsync("\n");
+
+            long rows = 0;
             try
             {
-                ulong off = 0;
-                const uint batch = 500;
-                while (off < 25_000)
+                List<string> pk;
+                try { pk = PrimaryKeyColumns(await _session.Columns(t.Schema, t.Name)); }
+                catch (Exception) { pk = []; } // struktur tak terbaca → diperlakukan sebagai tabel tanpa PK (dicatat di bawah bila perlu)
+                int limit = pk.Count > 0 ? PkBatch : NoPkBatch;
+                long off = 0;
+                while (true)
                 {
-                    var page = await _session.Page(t.Schema, t.Name, batch, off);
+                    if (off > 0 && pk.Count == 0 && !report.Unordered.Contains(t.Name))
+                    {
+                        report.Unordered.Add(t.Name);
+                        await w.WriteAsync("-- PERINGATAN: tabel tanpa primary key, dibaca per halaman tanpa urutan pasti; bila tabel berubah selama dump, baris bisa dobel/terlewat.\n");
+                    }
+                    var page = await _session.Run(SqlText.PageSql(tbl, pk, d, limit, off));
                     if (page.Rows.Length == 0) break;
-                    sb.Append(ToSqlInserts(page, t.Name));
-                    if (page.Rows.Length < batch) break;
-                    off += batch;
+                    await w.WriteAsync(SqlText.Inserts(page.Columns, page.Rows, tbl, d));
+                    rows += page.Rows.Length;
+                    if (page.Rows.Length < limit && !page.Truncated) break;
+                    off += page.Rows.Length;
+                    progress?.Invoke($"Tabel {i + 1}/{list.Count}: {t.Name} ({rows:N0} baris)");
                 }
+                report.Tables++;
             }
-            catch { }
-            sb.AppendLine();
+            catch (Exception e)
+            {
+                report.Failed.Add($"{t.Name}: data gagal dibaca setelah {rows:N0} baris ({OneLine(Errors.Text(e))})");
+                await w.WriteAsync($"-- GAGAL membaca data setelah {rows} baris: {OneLine(Errors.Text(e))}\n");
+            }
+            report.Rows += rows;
+            await w.WriteAsync($"-- {rows} baris\n\n");
         }
-        return sb.ToString();
+        await w.WriteAsync(SqlText.DumpEpilogue(d));
+        await w.FlushAsync();
+        return report;
     }
 
     private static string SavedQueriesPath => Path.Combine(Config.DataDir, "saved-queries.json");
@@ -1321,4 +1356,16 @@ internal sealed class DbWorkspace : IDisposable
         if (SelectedRedisKey?.Key == key) SelectedRedisKey = null;
         await RedisScanAsync(RedisPattern);
     }
+}
+
+/// <summary>Ringkasan hasil SQL Dump untuk ditampilkan ke pengguna.</summary>
+internal sealed class DumpReport
+{
+    /// <summary>Tabel yang datanya terbaca sampai habis.</summary>
+    public int Tables { get; set; }
+    public long Rows { get; set; }
+    /// <summary>Tabel yang DDL atau datanya gagal dibaca, beserta alasannya.</summary>
+    public List<string> Failed { get; } = [];
+    /// <summary>Tabel tanpa primary key yang dibaca lebih dari satu halaman (urutan tidak dijamin).</summary>
+    public List<string> Unordered { get; } = [];
 }

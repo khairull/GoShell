@@ -965,9 +965,23 @@ internal sealed class DatabasePage : PageBase
                 var file = await picker.PickSaveFileAsync();
                 if (file == null) return;
                 M.Flash($"Menyiapkan SQL Dump untuk “{db}”…");
-                var dump = await ws.ExportDatabaseDumpAsync();
-                await File.WriteAllTextAsync(file.Path, dump, new System.Text.UTF8Encoding(false));
-                M.Flash($"SQL Dump berhasil disimpan ke {file.Name}");
+                DumpReport rep;
+                try
+                {
+                    await using var writer = new StreamWriter(file.Path, false, new System.Text.UTF8Encoding(false)) { NewLine = "\n" };
+                    rep = await ws.ExportDatabaseDumpAsync(writer, msg => M.Flash($"SQL Dump: {msg}"));
+                }
+                catch (Exception e) { M.Flash($"SQL Dump gagal: {Errors.Text(e)}"); return; }
+                var summary = $"{rep.Tables} tabel, {rep.Rows:N0} baris disimpan ke {file.Name}.";
+                if (rep.Failed.Count == 0 && rep.Unordered.Count == 0) { M.Flash($"SQL Dump selesai: {summary}"); return; }
+                var detail = summary;
+                if (rep.Failed.Count > 0)
+                    detail += $"\n\nTIDAK LENGKAP — {rep.Failed.Count} tabel gagal dibaca:\n• " + string.Join("\n• ", rep.Failed);
+                if (rep.Unordered.Count > 0)
+                    detail += $"\n\nTabel tanpa primary key (dibaca per halaman tanpa urutan pasti; bila data berubah selama dump, baris bisa dobel/terlewat):\n• " + string.Join("\n• ", rep.Unordered);
+                var box = new TextBox { Text = detail.Replace("\n", "\r\n"), IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MaxHeight = 360, Width = 560 };
+                ScrollViewer.SetVerticalScrollBarVisibility(box, ScrollBarVisibility.Auto);
+                await Ui.Dialog(rep.Failed.Count > 0 ? "SQL Dump tidak lengkap" : "SQL Dump selesai dengan catatan", box, null, "Tutup").ShowAsync();
             })
             : null;
         var card = Ui.Card(Ui.Rows("Auto,*", 10, Ui.Columns("*,Auto,Auto", 8, Ui.Text(db, 15, FontWeights.SemiBold), dumpBtn, filter), listHost), 12, 12);
@@ -994,13 +1008,13 @@ internal sealed class DatabasePage : PageBase
         void Add(string t, string g, Func<Task> act) { var i = new MenuFlyoutItem { Text = t, Icon = new FontIcon { Glyph = g } }; i.Click += (_, _) => _ = act(); f.Items.Add(i); }
         Add("Ekspor CSV…", G.Table, () => ExportCsv(ws));
         Add("Ekspor JSON…", G.Code, () => ExportFile(ws, ".json", "JSON", r => DbWorkspace.ToJson(r)));
-        Add("Ekspor SQL INSERT…", G.Database, () => ExportFile(ws, ".sql", "SQL", r => DbWorkspace.ToSqlInserts(r, ws.SelectedTable?.Name ?? "tabel")));
+        Add("Ekspor SQL INSERT…", G.Database, () => ExportFile(ws, ".sql", "SQL", r => ws.ToSqlInserts(r, ws.SelectedTable?.Name ?? "tabel")));
         Add("Ekspor Markdown Table (.md)…", G.Document, () => ExportFile(ws, ".md", "Markdown", r => DbWorkspace.ToMarkdown(r)));
         f.Items.Add(new MenuFlyoutSeparator());
         Add("Salin sebagai Markdown Table", G.Copy, () => { if (ws.ShownResult is { } r) { Ui.CopyText(DbWorkspace.ToMarkdown(r)); M.Flash("Tabel Markdown disalin"); } return Task.CompletedTask; });
         Add("Salin sebagai TSV (Excel / Sheets)", G.Copy, () => { if (ws.ShownResult is { } r) { Ui.CopyText(DbWorkspace.ToTsv(r)); M.Flash("TSV disalin — siap paste ke Excel"); } return Task.CompletedTask; });
         Add("Salin sebagai JSON", G.Copy, () => { if (ws.ShownResult is { } r) { Ui.CopyText(DbWorkspace.ToJson(r)); M.Flash("JSON disalin"); } return Task.CompletedTask; });
-        Add("Salin sebagai SQL INSERT", G.Copy, () => { if (ws.ShownResult is { } r) { Ui.CopyText(DbWorkspace.ToSqlInserts(r, ws.SelectedTable?.Name ?? "tabel")); M.Flash("SQL INSERT disalin"); } return Task.CompletedTask; });
+        Add("Salin sebagai SQL INSERT", G.Copy, () => { if (ws.ShownResult is { } r) { Ui.CopyText(ws.ToSqlInserts(r, ws.SelectedTable?.Name ?? "tabel")); M.Flash("SQL INSERT disalin"); } return Task.CompletedTask; });
         b.Flyout = f;
         return b;
     }
@@ -1058,10 +1072,10 @@ internal sealed class DatabasePage : PageBase
             foreach (var (c, b) in inputs)
             {
                 if (string.IsNullOrEmpty(b.Text)) continue;
-                cols.Add($"\"{c.Replace("\"", "\"\"")}\"");
-                vals.Add(b.Text.Equals("NULL", StringComparison.OrdinalIgnoreCase) ? "NULL" : $"'{b.Text.Replace("'", "''")}'");
+                cols.Add(ws.QuoteIdent(c));
+                vals.Add(b.Text.Equals("NULL", StringComparison.OrdinalIgnoreCase) ? "NULL" : ws.SqlLiteral(b.Text));
             }
-            var tbl = string.IsNullOrEmpty(t.Schema) || t.Schema == "main" ? $"\"{t.Name}\"" : $"\"{t.Schema}\".\"{t.Name}\"";
+            var tbl = ws.QualTable(t.Schema, t.Name);
             return cols.Count == 0 ? $"-- Isi minimal satu kolom untuk INSERT ke {tbl}" : $"INSERT INTO {tbl} ({string.Join(", ", cols)}) VALUES ({string.Join(", ", vals)});";
         }
         foreach (var (_, b) in inputs) b.TextChanged += (_, _) => preview.Text = BuildInsert();
