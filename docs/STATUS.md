@@ -4,6 +4,20 @@ Diperbarui: 2026-12-04. Legenda: ✅ selesai & teruji · 🟡 terkompilasi, **be
 
 Microsoft Store: **GoShell SSH Client** (`9NLMVVDMN0VZ`) — v0.7.7 terbit; **v0.8.2 dikirim ke sertifikasi 2026-12-01**.
 
+### Belum dirilis (Redesign Halaman Team)
+| Item | Status | Catatan |
+|---|---|---|
+| **Tata letak baru** (`Views/TeamPage.cs`) | ✅ selesai | Daftar team di kiri (peran, jumlah orang, lencana perlu tindakan) + Buat/Gabung; header team dengan status "Tersinkron x lalu", tombol Sinkronkan, menu ⋯ (undang, pengaturan, bubarkan/keluar) |
+| Tab Ringkasan | ✅ selesai | 4 angka (anggota aktif, undangan, aset, usulan) yang bisa diklik, *Langkah awal* untuk team baru, *Perlu tindakan* (usulan, undangan belum dipakai, aset dengan rahasia, item milik anggota), isi team per jenis |
+| Tab Aset | ✅ selesai | Pengganti dialog Kelola Aset: daftar penuh, filter jenis/grup/status (termasuk "dengan rahasia"), aksi massal, lencana perubahan, bilah "N perubahan belum disimpan" → Simpan & sinkronkan |
+| Tab Anggota | ✅ selesai | Pencarian, avatar, tanggal bergabung, peran lewat dropdown (Ketua), aksi di menu ⋯, undangan menunggu dipisah dengan tombol Kode baru |
+| Tab Usulan | ✅ selesai | Baru / Milik anggota, filter per anggota, Integrasikan semua (konfirmasi menyebut item berisi rahasia) |
+| Tab Pengaturan | ✅ selesai | Informasi team, versi kunci enkripsi, hak akses peran, keamanan, zona berbahaya |
+| Tampilan Anggota | ✅ selesai | Ringkasan, Aset team (baca-saja, dikelompokkan), Usulan saya, Pengaturan |
+| Uji dengan Nextcloud sungguhan | 🟡 | Teruji di demo `GOSHELL_DEMO_TEAM=1`; logika core tidak berubah |
+
+---
+
 ### Pembaruan v0.8.4 (SFTP Antar Server)
 | Item | Status | Catatan |
 |---|---|---|

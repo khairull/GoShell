@@ -1049,6 +1049,12 @@ internal sealed partial class AppModel
 
     // MARK: Team (Nextcloud)
 
+    private const string TeamLastSyncKey = "team.lastSync";
+
+    /// <summary>Waktu sync team terakhir yang berhasil di perangkat ini (null = belum pernah).</summary>
+    public DateTimeOffset? TeamLastSync =>
+        long.TryParse(Settings.Str(TeamLastSyncKey), out var ms) ? DateTimeOffset.FromUnixTimeMilliseconds(ms) : null;
+
     public TeamSummary? TeamById(string? id) => string.IsNullOrEmpty(id) ? null : Teams.FirstOrDefault(t => t.Id == id);
     public bool IsMemberTeamRecord(string? teamId) => TeamById(teamId)?.Role == TeamRole.Member;
     public TeamMemberInfo[] TeamMembers(string teamId) => _vault?.TeamMembers(teamId) ?? [];
@@ -1085,6 +1091,7 @@ internal sealed partial class AppModel
     {
         if (_vault == null) throw new InvalidOperationException("Vault terkunci");
         var r = await _vault.TeamSyncAll(RequireNextcloud());
+        Settings.Set(TeamLastSyncKey, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds().ToString());
         Reload();
         Raise("data");
         return r;

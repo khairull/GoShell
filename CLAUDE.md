@@ -39,7 +39,8 @@ jangan dicetak atau di-commit).
 `GOSHELL_DEMO_SECTION=<Section>`, `GOSHELL_DEMO_DB=1` + `GOSHELL_DEMO_DBTAB=diagram|sql|structure`, `GOSHELL_DEMO_DBMETA=1`,
 `GOSHELL_DEMO_API=<url>`, `GOSHELL_DEMO_LOCAL=powershell` + `GOSHELL_DEMO_RUN=<perintah>`, `GOSHELL_DEMO_EDIT=test` +
 `GOSHELL_TEST_HOST=user@host:port` + `GOSHELL_TEST_PW=…`, `GOSHELL_DEMO_SFTP=1` (+ `GOSHELL_TEST_HOST2`,
-`GOSHELL_DEMO_SFTP_LEFT=1`, `GOSHELL_DEMO_RELAY=<nama>` untuk SFTP antar server), `GOSHELL_DEMO_COPIES=1`.
+`GOSHELL_DEMO_SFTP_LEFT=1`, `GOSHELL_DEMO_RELAY=<nama>` untuk SFTP antar server), `GOSHELL_DEMO_COPIES=1`,
+`GOSHELL_DEMO_TEAM=1` (team tiruan tanpa Nextcloud) + `GOSHELL_DEMO_TEAMSEL=<indeks>` + `GOSHELL_DEMO_TEAMTAB=summary|assets|members|proposals|settings`.
 `GOSHELL_KNOWN_HOSTS=<berkas>` memakai known_hosts terpisah untuk uji. Pengaturan lokal ada di `<DATA_DIR>\local\settings.json`.
 
 ## Jebakan WinUI yang pernah terjadi
