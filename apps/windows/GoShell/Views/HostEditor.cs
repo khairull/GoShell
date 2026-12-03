@@ -47,8 +47,9 @@ internal sealed class HostEditor : Grid
         {
             var del = Ui.Secondary("Hapus host", G.Delete, async () =>
             {
-                if (await Ui.Confirm($"Hapus host “{_original.Title()}”?", "Host akan dihapus dari vault di semua perangkat yang tersinkron."))
-                { M.Delete(_original); M.Edit(null); }
+                var copies = M.CopiesOf(_original);
+                if (await Ui.Confirm($"Hapus host “{_original.Title()}”?", M.DeleteNote(copies, x => x.TeamId, "Host akan dihapus dari vault di semua perangkat yang tersinkron.")))
+                { M.DeleteCopies(copies, x => x.TeamId, M.Delete); M.Edit(null); }
             }, Theme.Brush("#E5484D"));
             del.HorizontalAlignment = HorizontalAlignment.Stretch;
             body.Children.Add(del);
@@ -87,9 +88,11 @@ internal sealed class HostEditor : Grid
 
     private void RenderTeam()
     {
+        var copies = IsNew ? [] : M.CopiesOf(_original);
         var (card, isRo, sel) = TeamUi.ScopePickerMulti(
             TeamRecordKind.Host, _original.Id, _original.TeamId, _original.ProposedTeamId, _original.StripSecrets, true,
-            newId => { if (M.HostById(newId) is { } copy) M.Edit(copy); });
+            newId => { if (M.HostById(newId) is { } copy) M.Edit(copy); },
+            M.WritableTeamIds(copies, x => x.TeamId));
         _teamSel = sel;
         if (card == null) { _teamCard.Visibility = Visibility.Collapsed; return; }
         _teamCard.Visibility = Visibility.Visible;
@@ -114,28 +117,32 @@ internal sealed class HostEditor : Grid
             Group = string.IsNullOrWhiteSpace(_h.Group) ? null : _h.Group!.Trim(),
             Env = _h.Env.Where(e => !string.IsNullOrWhiteSpace(e.Name)).ToArray(),
         };
-        var h = IsMemberReadOnly || _teamSel == null
-            ? baseHost
-            : baseHost with
-            {
-                TeamId = _teamSel.PrimaryTeamId,
-                ProposedTeamId = _teamSel.PrimaryProposedTeamId,
-                StripSecrets = _teamSel.StripSecrets,
-            };
-        if (M.Save(MergeWithLatest(NoTeamForwarding(h))) is not { } saved) return;
-        int extraCount = 0;
-        if (!IsMemberReadOnly && _teamSel != null)
+        Host? saved;
+        int teamCount = 0;
+        if (IsMemberReadOnly || _teamSel == null)
         {
-            foreach (var extraTid in _teamSel.ExtraTeamIds)
-                if (M.Save(NoTeamForwarding(baseHost with { Id = "", TeamId = extraTid, ProposedTeamId = null, StripSecrets = _teamSel.StripSecrets })) != null)
-                    extraCount++;
-            foreach (var extraPid in _teamSel.ExtraProposedTeamIds)
-                if (M.Save(NoTeamForwarding(baseHost with { Id = "", TeamId = null, ProposedTeamId = extraPid, StripSecrets = false })) != null)
-                    extraCount++;
+            // Salinan team sebagai anggota (isi kredensial sendiri): hanya salinan ini yang disimpan
+            saved = M.Save(MergeWithLatest(NoTeamForwarding(baseHost)));
         }
+        else
+        {
+            // Semua salinan identik (pribadi & team yang dikelola) ikut diperbarui; team yang dicentang-hapus dicabut
+            var copies = IsNew ? (IReadOnlyList<Host>)[] : M.CopiesOf(_original);
+            var edited = MergeWithLatest(baseHost);
+            var strip = _teamSel.StripSecrets;
+            (saved, teamCount) = M.SaveCopies(copies, edited, _teamSel.TeamIds, _teamSel.TeamIds.Count == 0 ? _teamSel.ProposedTeamIds : [],
+                x => x.Id, x => x.TeamId,
+                (sib, ed) => AppModel.CopyContent(sib, ed, _original),
+                (x, t, p, existing) => NoTeamForwarding(x with
+                {
+                    Id = existing ? x.Id : "", TeamId = t, ProposedTeamId = p, StripSecrets = t != null && strip,
+                }),
+                M.Save, M.Delete);
+        }
+        if (saved == null) return;
         M.Edit(null);
-        M.Flash(extraCount > 0
-            ? $"Host “{saved.Title()}” disimpan & dibagikan ke {extraCount + 1} team"
+        M.Flash(teamCount > 1
+            ? $"Host “{saved.Title()}” disimpan & dibagikan ke {teamCount} team"
             : IsNew ? $"Host “{saved.Title()}” ditambahkan" : "Perubahan disimpan");
         if (connect) M.Connect([saved.Id]);
     }
@@ -303,7 +310,7 @@ internal sealed class HostEditor : Grid
             Padding = new Thickness(12, 9, 12, 9), CornerRadius = new CornerRadius(10), Background = Theme.Field, BorderBrush = Theme.Ink(0.1)
         };
         var f = new MenuFlyout();
-        foreach (var k in M.Keys)
+        foreach (var k in M.KeysShown)
         {
             var item = new ToggleMenuFlyoutItem { Text = $"{k.Label} · {k.KeyType}", IsChecked = _h.KeyId == k.Id };
             item.Click += (_, _) => { _h = _h with { KeyId = k.Id }; RenderSsh(); };
@@ -378,7 +385,8 @@ internal sealed class HostEditor : Grid
 
         var jump = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch, PlaceholderText = "Tanpa jump host" };
         jump.Items.Add(new ComboBoxItem { Content = "Tanpa jump host", Tag = "" });
-        foreach (var x in M.Hosts.Where(x => x.Id != _h.Id)) jump.Items.Add(new ComboBoxItem { Content = x.Title(), Tag = x.Id });
+        var selfCopies = IsNew ? [] : M.CopiesOf(_original).Select(c => c.Id).ToHashSet();
+        foreach (var x in M.HostsShown.Where(x => x.Id != _h.Id && !selfCopies.Contains(x.Id))) jump.Items.Add(new ComboBoxItem { Content = x.Title(), Tag = x.Id });
         jump.SelectedItem = jump.Items.OfType<ComboBoxItem>().FirstOrDefault(i => (string)i.Tag == (_h.JumpHostId ?? "")) ?? jump.Items[0];
         jump.SelectionChanged += (_, _) => { var id = (jump.SelectedItem as ComboBoxItem)?.Tag as string; _h = _h with { JumpHostId = string.IsNullOrEmpty(id) ? null : id }; };
 

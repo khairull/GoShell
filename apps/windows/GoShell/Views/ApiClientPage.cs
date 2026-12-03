@@ -1248,7 +1248,7 @@ internal sealed class ApiClientPage : PageBase
         var proxyBox = Ui.Field("Contoh: socks5://127.0.0.1:1080 atau http://127.0.0.1:8080 (kosong = langsung)", req.ProxyUrl, mono: true);
         proxyBox.TextChanged += (_, _) => { req.ProxyUrl = proxyBox.Text; Persist(); };
 
-        var dynForwards = M.Forwards.Where(f => f.Kind == ForwardKind.Dynamic).ToList();
+        var dynForwards = M.ForwardsShown.Where(f => f.Kind == ForwardKind.Dynamic).ToList();
         UIElement? tunnelPick = null;
         if (dynForwards.Count > 0)
         {

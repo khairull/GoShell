@@ -202,9 +202,9 @@ internal sealed class HostsPage : PageBase
 
     private Host[] Filtered()
     {
-        IEnumerable<Host> list = M.Hosts;
-        if (_scopeFilter == 1) list = list.Where(h => string.IsNullOrEmpty(h.TeamId));
-        else if (_scopeFilter == 2) list = list.Where(h => !string.IsNullOrEmpty(h.TeamId));
+        // Salinan identik (pribadi / beberapa team) tampil sebagai satu kartu
+        IEnumerable<Host> list = M.HostsShown;
+        if (_scopeFilter is 1 or 2) list = list.Where(h => AppModel.MatchScope(_scopeFilter, M.SourcesOf(h)));
         var q = _query.Trim().ToLowerInvariant();
         if (q.Length == 0) return list.ToArray();
         return list.Where(h => new[] { h.Label, h.Hostname, h.Username, h.Group ?? "", h.Os ?? "" }.Concat(h.Tags).Any(s => s.ToLowerInvariant().Contains(q))).ToArray();
@@ -220,8 +220,8 @@ internal sealed class HostsPage : PageBase
         if (_subtitle != null)
         {
             var online = M.OnlineCount;
-            var up = HostStatus.Enabled ? M.Hosts.Count(h => HostStatus.Get(h.Id)?.State == HostStatus.State.Online) : 0;
-            _subtitle.Text = $"{M.Hosts.Length} server" + (online > 0 ? $"  ·  ● {online} terhubung" : "") + (up > 0 ? $"  ·  {up} online" : "");
+            var up = HostStatus.Enabled ? M.HostsShown.Count(h => HostStatus.Get(h.Id)?.State == HostStatus.State.Online) : 0;
+            _subtitle.Text = $"{M.HostsShown.Length} server" + (online > 0 ? $"  ·  ● {online} terhubung" : "") + (up > 0 ? $"  ·  {up} online" : "");
         }
         _groups.Children.Clear();
         _dots.Clear();
@@ -335,15 +335,7 @@ internal sealed class HostsPage : PageBase
         var edit = Ui.IconBtn(G.Edit, "Edit", () => M.Edit(h));
 
         var tags = Ui.Row(5);
-        if (!string.IsNullOrEmpty(h.TeamId))
-        {
-            var tname = M.TeamById(h.TeamId)?.Name ?? "Team";
-            tags.Children.Add(Ui.Badge(h.StripSecrets ? $"{tname} · isi kredensial" : tname, "#A855F7"));
-        }
-        else if (!string.IsNullOrEmpty(h.ProposedTeamId))
-        {
-            tags.Children.Add(Ui.Badge("Usulan Team", Theme.Orange));
-        }
+        foreach (var b in TeamUi.Badges(M.SourcesOf(h))) tags.Children.Add(b);
         if (UpdateBadge(h.Id) is { } ub) tags.Children.Add(ub);
         foreach (var t in h.Tags.Take(grid ? 3 : 4))
             tags.Children.Add(new Border
@@ -448,7 +440,12 @@ internal sealed class HostsPage : PageBase
         Item("Salin alamat", G.Link, () => { Ui.CopyText(h.Address()); M.Flash("Alamat disalin"); });
         f.Items.Add(new MenuFlyoutSeparator());
         var del = new MenuFlyoutItem { Text = "Hapus", Icon = new FontIcon { Glyph = G.Delete }, Foreground = Theme.Brush("#E5484D") };
-        del.Click += async (_, _) => { if (await Ui.Confirm($"Hapus host “{h.Title()}”?", "Host akan dihapus dari vault di semua perangkat yang tersinkron.")) M.Delete(h); };
+        del.Click += async (_, _) =>
+        {
+            var copies = M.CopiesOf(h);
+            if (await Ui.Confirm($"Hapus host “{h.Title()}”?", M.DeleteNote(copies, x => x.TeamId, "Host akan dihapus dari vault di semua perangkat yang tersinkron.")))
+                M.DeleteCopies(copies, x => x.TeamId, M.Delete);
+        };
         f.Items.Add(del);
         return f;
     }
@@ -553,8 +550,8 @@ internal sealed class HostsPage : PageBase
         if (_subtitle != null && HostStatus.Enabled)
         {
             var online = M.OnlineCount;
-            var up = M.Hosts.Count(h => HostStatus.Get(h.Id)?.State == HostStatus.State.Online);
-            _subtitle.Text = $"{M.Hosts.Length} server" + (online > 0 ? $"  ·  ● {online} terhubung" : "") + (up > 0 ? $"  ·  {up} online" : "");
+            var up = M.HostsShown.Count(h => HostStatus.Get(h.Id)?.State == HostStatus.State.Online);
+            _subtitle.Text = $"{M.HostsShown.Length} server" + (online > 0 ? $"  ·  ● {online} terhubung" : "") + (up > 0 ? $"  ·  {up} online" : "");
         }
     });
 

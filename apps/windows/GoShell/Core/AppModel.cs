@@ -44,7 +44,7 @@ internal static class SectionInfo
 }
 
 /// <summary>State utama app. Semua data persisten lewat Vault (goshell-core, Rust) — sama dengan AppModel.swift.</summary>
-internal sealed class AppModel
+internal sealed partial class AppModel
 {
     public Phase Phase { get; private set; }
     public Section Section { get; private set; } = Section.Hosts;
@@ -239,6 +239,13 @@ internal sealed class AppModel
             if (Environment.GetEnvironmentVariable("GOSHELL_TEST_X11") == "1") h = h with { X11Forwarding = true };
             var old = v.Hosts().FirstOrDefault(x => x.Label == "server-tes");
             v.UpsertHost(old == null ? h : h with { Id = old.Id });
+        }
+        // GOSHELL_DEMO_COPIES=1 : buat salinan identik (host & snippet) untuk menguji kartu gabungan
+        if (Environment.GetEnvironmentVariable("GOSHELL_DEMO_COPIES") == "1" && v.Hosts().Count(x => x.Label == "prod-api") == 1)
+        {
+            var src = v.Hosts().First(x => x.Label == "prod-api");
+            v.UpsertHost(src with { Id = "" });
+            if (v.Snippets().FirstOrDefault() is { } sn) v.UpsertSnippet(sn with { Id = "" });
         }
         Open(v);
         // GOSHELL_DEMO_API=<base url> : isi API Client dengan koleksi contoh (hanya bila masih kosong)
@@ -600,6 +607,7 @@ internal sealed class AppModel
         Logs = _vault.Logs();
         Databases = _vault.Databases();
         Teams = _vault.Teams();
+        RebuildCopyGroups();
     }
 
     /// <summary>Setelah setiap perubahan data: muat ulang tampilan & jadwalkan sync.</summary>
@@ -1232,14 +1240,14 @@ internal sealed class AppModel
 
     // MARK: Snippets
 
-    public void Save(Snippet s) { try { _vault?.UpsertSnippet(s); DataChanged(); } catch (Exception e) { Flash(Errors.Text(e)); } }
+    public Snippet? Save(Snippet s) { try { var r = _vault?.UpsertSnippet(s); DataChanged(); return r; } catch (Exception e) { Flash(Errors.Text(e)); return null; } }
     public void Delete(Snippet s) { try { _vault?.DeleteSnippet(s.Id); } catch { } DataChanged(); }
 
     public void RunInActiveSession(Snippet s) => ActiveSession?.Send(s.Command + "\r");
 
     // MARK: Port forwarding
 
-    public void Save(PortForward f) { try { _vault?.UpsertForward(f); DataChanged(); } catch (Exception e) { Flash(Errors.Text(e)); } }
+    public PortForward? Save(PortForward f) { try { var r = _vault?.UpsertForward(f); DataChanged(); return r; } catch (Exception e) { Flash(Errors.Text(e)); return null; } }
 
     public void Delete(PortForward f)
     {
@@ -1257,7 +1265,7 @@ internal sealed class AppModel
 
     // MARK: Database
 
-    public void Save(DbConnection c) { try { _vault?.UpsertDatabase(c); DataChanged(); } catch (Exception e) { Flash(Errors.Text(e)); } }
+    public DbConnection? Save(DbConnection c) { try { var r = _vault?.UpsertDatabase(c); DataChanged(); return r; } catch (Exception e) { Flash(Errors.Text(e)); return null; } }
 
     public void Delete(DbConnection c)
     {

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
@@ -29,7 +30,8 @@ internal sealed class KeychainPage : PageBase
             Ui.Secondary("Import", G.Download, () => _ = ImportDialog()),
             Ui.Primary("Generate Key", G.Sparkle, () => _ = GenerateDialog()));
         _list.Children.Clear();
-        var keys = M.Keys.Where(k => TeamUi.MatchScope(_scopeFilter, k.TeamId)).ToArray();
+        // Salinan key identik (pribadi / beberapa team) tampil sebagai satu baris
+        var keys = M.KeysShown.Where(k => AppModel.MatchScope(_scopeFilter, M.SourcesOf(k))).ToArray();
         if (M.Keys.Length == 0)
         {
             _list.Children.Add(Ui.EmptyState(G.Key, "Belum ada SSH key", "Generate key Ed25519 baru atau import dari %USERPROFILE%\\.ssh.",
@@ -52,14 +54,16 @@ internal sealed class KeychainPage : PageBase
     private FrameworkElement KeyRow(SshKey k)
     {
         var icon = Ui.TintIcon(G.Key, "#F59E0B", 40, 16, 11);
-        var used = M.Hosts.Count(h => h.KeyId == k.Id);
+        var copyIds = M.CopiesOf(k).Select(x => x.Id).ToHashSet();
+        var used = M.HostsShown.Count(h => h.KeyId != null && copyIds.Contains(h.KeyId));
         var title = Ui.Text(k.Label, 14, FontWeights.SemiBold);
         var titleBox = new Grid { Children = { title } };
         title.DoubleTapped += (_, _) => StartRename(titleBox, k);
         ToolTipService.SetToolTip(title, "Klik dua kali untuk ganti nama");
         var isMemberRo = M.IsMemberTeamRecord(k.TeamId);
         var info = Ui.Col(3,
-            Ui.Row(8, titleBox, TeamUi.Badge(k.TeamId, k.ProposedTeamId, k.StripSecrets), Ui.Badge(k.KeyType.Replace("ssh-", "").ToUpperInvariant(), Theme.Accent2), used > 0 ? Ui.Pill($"{used} host") : null),
+            Ui.Row(8, new UIElement?[] { titleBox }.Concat(TeamUi.Badges(M.SourcesOf(k)))
+                .Append(Ui.Badge(k.KeyType.Replace("ssh-", "").ToUpperInvariant(), Theme.Accent2)).Append(used > 0 ? Ui.Pill($"{used} host") : null).ToArray()),
             Ui.Text(k.Fingerprint, 11, fg: Theme.Text2, mono: true).With(t => t.IsTextSelectionEnabled = true));
         var copy = Ui.Secondary("Salin public key", G.Copy, () => { Ui.CopyText(k.PublicKey); M.Flash("Public key disalin"); });
         var teamBtn = M.Teams.Length > 0 ? Ui.IconBtn(G.Team, "Pengaturan Team", () => _ = KeyTeamDialog(k)) : null;
@@ -67,7 +71,8 @@ internal sealed class KeychainPage : PageBase
         var del = isMemberRo ? null : Ui.IconBtn(G.Delete, "Hapus key", async () =>
         {
             var msg = used > 0 ? $"Key ini dipakai {used} host. Host tersebut tidak bisa login dengan key sampai kamu memilih key lain." : "Key akan dihapus dari vault di semua perangkat.";
-            if (await Ui.Confirm($"Hapus “{k.Label}”?", msg)) M.DeleteKey(k);
+            var copies = M.CopiesOf(k);
+            if (await Ui.Confirm($"Hapus “{k.Label}”?", M.DeleteNote(copies, x => x.TeamId, msg))) M.DeleteCopies(copies, x => x.TeamId, M.DeleteKey);
         }, Theme.Brush("#E5484D"));
         var install = Ui.Primary("Pasang ke server…", G.Upload, () => _ = InstallDialog(k));
         ToolTipService.SetToolTip(install, "Tambahkan public key ini ke ~/.ssh/authorized_keys server (seperti ssh-copy-id)");
@@ -85,31 +90,57 @@ internal sealed class KeychainPage : PageBase
         return card;
     }
 
+    /// <summary>
+    /// Terapkan centang team ke semua salinan key yang boleh ditulis: salinan team yang masih dicentang dipertahankan,
+    /// team baru dibuatkan salinan, team yang dicentang-hapus dicabut (salinannya dihapus; bila tak tersisa, jadi pribadi).
+    /// </summary>
     private void ApplyKeyTeamScope(SshKey k, TeamScopeSelection sel)
     {
-        if (sel.TeamIds.Count > 0 || sel.ProposedTeamIds.Count > 0 || !string.IsNullOrEmpty(k.TeamId) || !string.IsNullOrEmpty(k.ProposedTeamId))
-            M.TeamSetRecordScope(TeamRecordKind.SshKey, k.Id, sel.PrimaryTeamId, sel.PrimaryProposedTeamId, sel.StripSecrets);
-        int extra = 0;
-        foreach (var extraTid in sel.ExtraTeamIds)
+        var copies = M.CopiesOf(k).Where(c => M.CanWriteCopy(c.TeamId)).ToList();
+        var used = new HashSet<string>(StringComparer.Ordinal);
+        int shared = 0;
+        if (sel.TeamIds.Count > 0)
         {
-            var copy = M.ImportKey(k.Label, k.PrivateKey, k.Passphrase);
-            M.TeamSetRecordScope(TeamRecordKind.SshKey, copy.Id, extraTid, null, sel.StripSecrets);
-            extra++;
+            foreach (var t in sel.TeamIds)
+            {
+                var target = copies.FirstOrDefault(c => c.TeamId == t && !used.Contains(c.Id))
+                    ?? copies.FirstOrDefault(c => c.Id == k.Id && string.IsNullOrEmpty(c.TeamId) && !used.Contains(c.Id));
+                var id = target?.Id ?? M.ImportKey(k.Label, k.PrivateKey, k.Passphrase).Id;
+                M.TeamSetRecordScope(TeamRecordKind.SshKey, id, t, null, sel.StripSecrets);
+                used.Add(id);
+                shared++;
+            }
         }
-        foreach (var extraPid in sel.ExtraProposedTeamIds)
+        else if (sel.ProposedTeamIds.Count > 0)
         {
-            var copy = M.ImportKey(k.Label, k.PrivateKey, k.Passphrase);
-            M.TeamSetRecordScope(TeamRecordKind.SshKey, copy.Id, null, extraPid, false);
-            extra++;
+            var first = true;
+            foreach (var pt in sel.ProposedTeamIds)
+            {
+                var id = first && copies.FirstOrDefault(c => c.Id == k.Id) is { } prim ? prim.Id : M.ImportKey(k.Label, k.PrivateKey, k.Passphrase).Id;
+                M.TeamSetRecordScope(TeamRecordKind.SshKey, id, null, pt, false);
+                used.Add(id);
+                first = false;
+            }
         }
-        if (extra > 0) M.Flash($"SSH key “{k.Label}” dibagikan ke {extra + 1} team");
+        foreach (var c in copies.Where(c => string.IsNullOrEmpty(c.TeamId) && !used.Contains(c.Id)))
+        {
+            if (sel.TeamIds.Count == 0 && sel.ProposedTeamIds.Count == 0 && !string.IsNullOrEmpty(c.ProposedTeamId))
+                M.TeamSetRecordScope(TeamRecordKind.SshKey, c.Id, null, null, false);
+            used.Add(c.Id);
+        }
+        foreach (var c in copies.Where(c => !string.IsNullOrEmpty(c.TeamId) && !used.Contains(c.Id)))
+        {
+            if (used.Count == 0) { M.TeamSetRecordScope(TeamRecordKind.SshKey, c.Id, null, null, false); used.Add(c.Id); }
+            else M.DeleteKey(c);
+        }
+        if (shared > 1) M.Flash($"SSH key “{k.Label}” dibagikan ke {shared} team");
     }
 
     private async Task KeyTeamDialog(SshKey k)
     {
         ContentDialog? d = null;
         var (card, isRo, sel) = TeamUi.ScopePickerMulti(TeamRecordKind.SshKey, k.Id, k.TeamId, k.ProposedTeamId, k.StripSecrets, true,
-            _ => d?.Hide());
+            _ => d?.Hide(), M.WritableTeamIds(M.CopiesOf(k), x => x.TeamId));
         if (card == null) return;
         d = Ui.Dialog($"Team — {k.Label}", card.With(c => ((FrameworkElement)c).Width = 420), isRo ? null : "Simpan");
         if (await d.ShowAsync() == ContentDialogResult.Primary && !isRo)
@@ -126,7 +157,7 @@ internal sealed class KeychainPage : PageBase
     /// </summary>
     private async Task InstallDialog(SshKey k)
     {
-        var hosts = M.Hosts.OrderBy(h => h.Title(), StringComparer.OrdinalIgnoreCase).ToList();
+        var hosts = M.HostsShown.OrderBy(h => h.Title(), StringComparer.OrdinalIgnoreCase).ToList();
         if (hosts.Count == 0) { M.Flash("Belum ada host. Tambahkan host dulu."); return; }
         var pick = new ComboBox { PlaceholderText = "Pilih host", MinWidth = 380, HorizontalAlignment = HorizontalAlignment.Stretch };
         foreach (var h in hosts) pick.Items.Add($"{h.Title()} — {h.Address()}");
@@ -168,7 +199,9 @@ internal sealed class KeychainPage : PageBase
         void Commit()
         {
             var v = tb.Text.Trim();
-            if (v.Length > 0 && v != k.Label) M.RenameKey(k, v); else Render();
+            // Ganti nama semua salinan yang boleh ditulis agar tetap tampil sebagai satu
+            if (v.Length > 0 && v != k.Label) { foreach (var c in M.CopiesOf(k).Where(c => M.CanWriteCopy(c.TeamId))) M.RenameKey(c, v); }
+            else Render();
         }
         tb.KeyDown += (_, e) =>
         {

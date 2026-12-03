@@ -285,8 +285,9 @@ internal sealed class ShellPage : Grid
 
     private int Badge(Section s) => s switch
     {
-        Section.Hosts => M.Hosts.Length, Section.Keychain => M.Keys.Length, Section.Snippets => M.Snippets.Length,
-        Section.Forwarding => M.Forwards.Length, Section.Database => M.Databases.Length,
+        // Hitungan kartu yang tampil (salinan identik dihitung satu)
+        Section.Hosts => M.HostsShown.Length, Section.Keychain => M.KeysShown.Length, Section.Snippets => M.SnippetsShown.Length,
+        Section.Forwarding => M.ForwardsShown.Length, Section.Database => M.DatabasesShown.Length,
         Section.Team => M.Teams.Sum(t => (int)t.PendingProposals) is var p && p > 0 ? p : M.Teams.Length,
         _ => 0,
     };
@@ -404,7 +405,9 @@ internal sealed class ShellPage : Grid
             right.Children.Add(bc);
             right.Children.Add(AutocompleteMenu(compact));
             var activeHostId = M.ActiveSession?.IsLocal == false ? M.ActiveSession.Host.Id : null;
-            var matchingSnippets = M.Snippets.Where(s => SnippetScopes.MatchesHost(s.Id, activeHostId)).ToList();
+            // Host aktif bisa berupa salinan mana pun dari kartu host yang sama
+            var activeHostIds = M.ActiveSession?.IsLocal == false && M.HostById(activeHostId) is { } ah ? M.CopiesOf(ah).Select(x => (string?)x.Id).ToList() : [activeHostId];
+            var matchingSnippets = M.SnippetsShown.Where(s => M.CopiesOf(s).Any(c => activeHostIds.Any(hid => SnippetScopes.MatchesHost(c.Id, hid)))).ToList();
             if (matchingSnippets.Count > 0)
             {
                 var sn = new DropDownButton

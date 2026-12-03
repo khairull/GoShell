@@ -215,7 +215,7 @@ internal sealed class TerminalSession
         t = "cfg", enabled = Settings.Bool(Settings.Autocomplete, !Settings.Bool(Settings.LinuxMode, true)), hostId = Host.Id,
         linuxMode = Settings.Bool(Settings.LinuxMode, true),
         history = CommandHistory.Commands(Host.Id), common = CommonCommands,
-        snippets = _model.Snippets.Select(s => new { label = s.Label, command = s.Command }).ToArray()
+        snippets = _model.SnippetsShown.Select(s => new { label = s.Label, command = s.Command }).ToArray()
     });
 
     private bool _pasting;

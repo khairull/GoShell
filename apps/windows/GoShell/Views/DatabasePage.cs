@@ -155,7 +155,7 @@ internal sealed class DatabasePage : PageBase
             importBtn,
             Ui.Primary("Baru", G.Add, () => _ = PickEngine()).With(b => ToolTipService.SetToolTip(b, "Tambah Koneksi Database Baru")));
         var col = Ui.Col(22, header);
-        var dbs = M.Databases.Where(c => TeamUi.MatchScope(_scopeFilter, c.TeamId)).ToArray();
+        var dbs = M.DatabasesShown.Where(c => AppModel.MatchScope(_scopeFilter, M.SourcesOf(c))).ToArray();
         if (M.Databases.Length == 0)
             col.Children.Add(Ui.EmptyState(G.Database, "Belum ada koneksi database", "Simpan koneksi database (password ikut terenkripsi di vault), atau impor langsung dari Navicat, TablePlus, DBX, DBeaver, maupun Connection URI.",
                 Ui.Primary("Koneksi Baru", G.Add, () => _ = PickEngine())));
@@ -195,12 +195,17 @@ internal sealed class DatabasePage : PageBase
         static Grid Line(string glyph, TextBlock text) => Ui.Columns("Auto,*", 6, Ui.Icon(glyph, 11, Theme.Text3), Fit(text));
         bool isOpen = M.DbWorkspaces.Any(w => w.Conn.Id == c.Id);
         var info = Ui.Col(3,
-            Ui.Row(6, Fit(Ui.Text(c.Title(), 15, FontWeights.SemiBold)), isOpen ? Ui.Badge("Terbuka", Theme.Green) : null, TeamUi.Badge(c.TeamId, c.ProposedTeamId, c.StripSecrets)),
+            Ui.Row(6, new UIElement?[] { Fit(Ui.Text(c.Title(), 15, FontWeights.SemiBold)), isOpen ? Ui.Badge("Terbuka", Theme.Green) : null }.Concat(TeamUi.Badges(M.SourcesOf(c))).ToArray()),
             Fit(Ui.Text(p.Name, 11.5, fg: Theme.Text2)));
         var isMemberRo = M.IsMemberTeamRecord(c.TeamId);
         var top = Ui.Columns("Auto,*,Auto", 12, EngineBadge(p), info, Ui.Row(2,
             Ui.IconBtn(G.Edit, isMemberRo ? "Lihat / kredensial" : "Edit", () => _ = Editor(c)),
-            isMemberRo ? null : Ui.IconBtn(G.Delete, "Hapus", async () => { if (await Ui.Confirm($"Hapus koneksi “{c.Title()}”?", "Koneksi dan password-nya dihapus dari vault.")) M.Delete(c); }, Theme.Brush("#E5484D"))));
+            isMemberRo ? null : Ui.IconBtn(G.Delete, "Hapus", async () =>
+            {
+                var copies = M.CopiesOf(c);
+                if (await Ui.Confirm($"Hapus koneksi “{c.Title()}”?", M.DeleteNote(copies, x => x.TeamId, "Koneksi dan password-nya dihapus dari vault.")))
+                    M.DeleteCopies(copies, x => x.TeamId, M.Delete);
+            }, Theme.Brush("#E5484D"))));
         var meta = Ui.Col(4,
             Line(c.Engine == DbEngine.Sqlite ? G.Document : G.Globe, Ui.Text(where, 11.5, fg: Theme.Text2, mono: true)),
             tunnel != null ? Line(G.Forward, Ui.Text($"Tunnel SSH lewat {tunnel.Title()}", 11.5, fg: Theme.Text2)) : null,
@@ -293,7 +298,7 @@ internal sealed class DatabasePage : PageBase
         UpdateTls();
         var tunnel = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch };
         tunnel.Items.Add(new ComboBoxItem { Content = "Tanpa tunnel — koneksi langsung", Tag = "" });
-        foreach (var h in M.Hosts) tunnel.Items.Add(new ComboBoxItem { Content = $"Lewat {h.Title()}", Tag = h.Id });
+        foreach (var h in M.HostsShown) tunnel.Items.Add(new ComboBoxItem { Content = $"Lewat {h.Title()}", Tag = h.Id });
         tunnel.SelectedItem = tunnel.Items.OfType<ComboBoxItem>().FirstOrDefault(i => (string)i.Tag == (c.SshHostId ?? "")) ?? tunnel.Items[0];
         var tunnelNote = Ui.Secondary("Host & port di atas dilihat dari sisi server SSH, biasanya 127.0.0.1.", 11.5, true);
         void UpdateNote() => tunnelNote.Visibility = string.IsNullOrEmpty((tunnel.SelectedItem as ComboBoxItem)?.Tag as string) ? Visibility.Collapsed : Visibility.Visible;
@@ -303,8 +308,10 @@ internal sealed class DatabasePage : PageBase
         var testing = new ProgressRing { Width = 14, Height = 14, IsActive = false };
 
         ContentDialog? d = null;
+        var groupCopies = string.IsNullOrEmpty(original.Id) ? (IReadOnlyList<DbConnection>)[] : M.CopiesOf(original);
+        var memberCopy = !string.IsNullOrEmpty(original.Id) && M.IsMemberTeamRecord(original.TeamId);
         var (teamCard, isReadOnly, teamSel) = TeamUi.ScopePickerMulti(TeamRecordKind.Database, c.Id, c.TeamId, c.ProposedTeamId, c.StripSecrets, true,
-            _ => d?.Hide());
+            _ => d?.Hide(), M.WritableTeamIds(groupCopies, x => x.TeamId));
 
         DbConnection Current() => c with
         {
@@ -364,23 +371,22 @@ internal sealed class DatabasePage : PageBase
         if (r == ContentDialogResult.None) return;
         var saved = Current();
         if (saved.Label.Length == 0) saved = saved with { Label = saved.Title() };
-        M.Save(saved);
-        if (!isReadOnly)
+        DbConnection? conn;
+        if (isReadOnly || memberCopy)
         {
-            int extra = 0;
-            foreach (var extraTid in teamSel.ExtraTeamIds)
-            { M.Save(saved with { Id = "", TeamId = extraTid, ProposedTeamId = null, StripSecrets = teamSel.StripSecrets }); extra++; }
-            foreach (var extraPid in teamSel.ExtraProposedTeamIds)
-            { M.Save(saved with { Id = "", TeamId = null, ProposedTeamId = extraPid, StripSecrets = false }); extra++; }
-            if (extra > 0) M.Flash($"Koneksi “{saved.Label}” dibagikan ke {extra + 1} team");
+            // Salinan team sebagai anggota (isi kredensial sendiri): hanya salinan ini yang disimpan
+            conn = M.Save(saved);
         }
-        if (r == ContentDialogResult.Primary)
+        else
         {
-            var conn = string.IsNullOrEmpty(original.Id)
-                ? M.Databases.LastOrDefault(x => x.Label == saved.Label && x.Engine == saved.Engine)
-                : M.Databases.FirstOrDefault(x => x.Id == original.Id);
-            if (conn != null) await M.OpenDatabase(conn);
+            var strip = teamSel.StripSecrets;
+            (conn, var teamCount) = M.SaveCopies(groupCopies, saved, teamSel.TeamIds, teamSel.TeamIds.Count == 0 ? teamSel.ProposedTeamIds : [],
+                x => x.Id, x => x.TeamId, (sib, ed) => AppModel.CopyContent(sib, ed, original),
+                (x, t, p, existing) => x with { Id = existing ? x.Id : "", TeamId = t, ProposedTeamId = p, StripSecrets = t != null && strip },
+                M.Save, M.Delete);
+            if (teamCount > 1) M.Flash($"Koneksi “{saved.Label}” dibagikan ke {teamCount} team");
         }
+        if (r == ContentDialogResult.Primary && conn != null) await M.OpenDatabase(conn);
     }
 
     // MARK: Workspace

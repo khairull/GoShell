@@ -69,7 +69,7 @@ internal sealed class SftpPage : PageBase
             var rep = new ItemsRepeater
             {
                 Layout = new UniformGridLayout { MinItemWidth = 240, MinItemHeight = 72, MinColumnSpacing = 12, MinRowSpacing = 12, ItemsStretch = UniformGridLayoutItemsStretch.Fill },
-                ItemsSource = M.Hosts.Select((h, i) =>
+                ItemsSource = M.HostsShown.Select((h, i) =>
                 {
                     var row = Ui.Columns("Auto,*,Auto", 12, Ui.TintIcon(G.Folder, h.Color, 38, 15, 10),
                         Ui.Col(2, Ui.Text(h.Title(), 13.5, FontWeights.SemiBold), Ui.Text(h.DisplayAddress(M.HideAddresses), 11, fg: Theme.Text2, mono: true)),

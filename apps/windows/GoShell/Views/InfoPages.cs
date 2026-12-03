@@ -180,8 +180,8 @@ internal sealed class AccountPage : PageBase
         var stats = new Grid { ColumnSpacing = 10 };
         (string label, int value, string glyph, string tint)[] items =
         [
-            ("Host", M.Hosts.Length, G.Server, "#3B82F6"), ("SSH key", M.Keys.Length, G.Key, "#F59E0B"),
-            ("Snippet", M.Snippets.Length, G.Code, "#8B5CF6"), ("Database", M.Databases.Length, G.Database, "#F97316"),
+            ("Host", M.HostsShown.Length, G.Server, "#3B82F6"), ("SSH key", M.KeysShown.Length, G.Key, "#F59E0B"),
+            ("Snippet", M.SnippetsShown.Length, G.Code, "#8B5CF6"), ("Database", M.DatabasesShown.Length, G.Database, "#F97316"),
         ];
         for (int i = 0; i < items.Length; i++)
         {

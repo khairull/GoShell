@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.UI.Text;
@@ -28,7 +29,7 @@ internal sealed class ForwardingPage : PageBase
         _headerHost.Child = Ui.Header("Port Forwarding", "Teruskan port lewat SSH — buka database, dashboard, atau proxy SOCKS dengan aman.",
             TeamUi.ScopeFilter(_scopeFilter, i => { _scopeFilter = i; Render(); }), add);
         _list.Children.Clear();
-        var items = M.Forwards.Where(f => TeamUi.MatchScope(_scopeFilter, f.TeamId)).ToArray();
+        var items = M.ForwardsShown.Where(f => AppModel.MatchScope(_scopeFilter, M.SourcesOf(f))).ToArray();
         if (M.Forwards.Length == 0)
         {
             _list.Children.Add(Ui.EmptyState(G.Forward, "Belum ada aturan",
@@ -67,12 +68,20 @@ internal sealed class ForwardingPage : PageBase
             _ => null,
         };
         var isMemberRo = M.IsMemberTeamRecord(f.TeamId);
-        var info = Ui.Col(4, Ui.Row(8, Ui.Text(string.IsNullOrEmpty(f.Label) ? f.Kind.Short() : f.Label, 14, FontWeights.SemiBold), TeamUi.Badge(f.TeamId, f.ProposedTeamId), Ui.Badge(f.Kind.Short(), color)), summary, state);
+        var head = Ui.Row(8, Ui.Text(string.IsNullOrEmpty(f.Label) ? f.Kind.Short() : f.Label, 14, FontWeights.SemiBold));
+        foreach (var b in TeamUi.Badges(M.SourcesOf(f))) head.Children.Add(b);
+        head.Children.Add(Ui.Badge(f.Kind.Short(), color));
+        var info = Ui.Col(4, head, summary, state);
         var toggle = new ToggleSwitch { IsOn = running, OnContent = "", OffContent = "", MinWidth = 0 };
         toggle.Toggled += (_, _) => { if (toggle.IsOn != M.Tunnels.IsRunning(f.Id)) M.ToggleTunnel(f); };
         var copy = f.Kind == ForwardKind.Remote ? null : Ui.IconBtn(G.Copy, "Salin alamat lokal", () => { Ui.CopyText($"{f.BindAddress}:{f.BindPort}"); M.Flash("Alamat disalin"); });
         var actions = Ui.Row(4, copy, Ui.IconBtn(G.Edit, isMemberRo ? "Lihat" : "Edit", () => _ = Editor(f)),
-            isMemberRo ? null : Ui.IconBtn(G.Delete, "Hapus", async () => { if (await Ui.Confirm("Hapus aturan ini?", "Tunnel yang sedang berjalan akan dihentikan.")) M.Delete(f); }, Theme.Brush("#E5484D")),
+            isMemberRo ? null : Ui.IconBtn(G.Delete, "Hapus", async () =>
+            {
+                var copies = M.CopiesOf(f);
+                if (await Ui.Confirm("Hapus aturan ini?", M.DeleteNote(copies, x => x.TeamId, "Tunnel yang sedang berjalan akan dihentikan.")))
+                    M.DeleteCopies(copies, x => x.TeamId, M.Delete);
+            }, Theme.Brush("#E5484D")),
             toggle);
         return Ui.HoverCard(Ui.Columns("Auto,*,Auto", 14, icon, info, actions), 14);
     }
@@ -82,7 +91,7 @@ internal sealed class ForwardingPage : PageBase
         var f = original;
         var label = Ui.Field("Nama (mis. Postgres produksi)", f.Label);
         var host = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch, Header = "Lewat host" };
-        foreach (var h in M.Hosts) host.Items.Add(new ComboBoxItem { Content = h.Title(), Tag = h.Id });
+        foreach (var h in M.HostsShown) host.Items.Add(new ComboBoxItem { Content = h.Title(), Tag = h.Id });
         host.SelectedItem = host.Items.OfType<ComboBoxItem>().FirstOrDefault(i => (string)i.Tag == f.HostId) ?? host.Items.FirstOrDefault();
         var kindBox = new Border();
         var explain = Ui.Secondary("", 12, true);
@@ -103,8 +112,9 @@ internal sealed class ForwardingPage : PageBase
         }
         RenderKind();
         ContentDialog? d = null;
+        var groupCopies = string.IsNullOrEmpty(original.Id) ? (IReadOnlyList<PortForward>)[] : M.CopiesOf(original);
         var (teamCard, isRo, teamSel) = TeamUi.ScopePickerMulti(TeamRecordKind.PortForward, f.Id, f.TeamId, f.ProposedTeamId, false, false,
-            _ => d?.Hide());
+            _ => d?.Hide(), M.WritableTeamIds(groupCopies, x => x.TeamId));
         var content = Ui.Col(10, teamCard, label, host, kindBox, explain, bindTitle, Ui.Columns("*,Auto", 8, bindAddr, bindPort), destTitle, destRow);
         content.Width = 460;
         d = Ui.Dialog(string.IsNullOrEmpty(original.Id) ? "Aturan baru" : "Edit aturan", new ScrollViewer { Content = content, MaxHeight = 540 }, isRo ? null : "Simpan");
@@ -120,13 +130,11 @@ internal sealed class ForwardingPage : PageBase
         };
         var wasRunning = M.Tunnels.IsRunning(original.Id);
         if (wasRunning) M.Tunnels.Stop(original.Id);
-        M.Save(saved);
-        int extra = 0;
-        foreach (var extraTid in teamSel.ExtraTeamIds)
-        { M.Save(saved with { Id = "", TeamId = extraTid, ProposedTeamId = null }); extra++; }
-        foreach (var extraPid in teamSel.ExtraProposedTeamIds)
-        { M.Save(saved with { Id = "", TeamId = null, ProposedTeamId = extraPid }); extra++; }
-        if (extra > 0) M.Flash($"Aturan “{saved.Label}” dibagikan ke {extra + 1} team");
+        var (_, teamCount) = M.SaveCopies(groupCopies, saved, teamSel.TeamIds, teamSel.TeamIds.Count == 0 ? teamSel.ProposedTeamIds : [],
+            x => x.Id, x => x.TeamId, (sib, ed) => AppModel.CopyContent(sib, ed, original),
+            (x, t, p, existing) => x with { Id = existing ? x.Id : "", TeamId = t, ProposedTeamId = p },
+            M.Save, M.Delete);
+        if (teamCount > 1) M.Flash($"Aturan “{saved.Label}” dibagikan ke {teamCount} team");
         if (wasRunning && M.Forwards.FirstOrDefault(x => x.Id == original.Id) is { } updated) M.ToggleTunnel(updated);
     }
 }

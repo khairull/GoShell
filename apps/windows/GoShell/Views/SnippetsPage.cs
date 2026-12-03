@@ -102,7 +102,8 @@ internal sealed class SnippetsPage : PageBase
             return;
         }
         var q = _query.Trim();
-        var items = M.Snippets.Where(s => TeamUi.MatchScope(_scopeFilter, s.TeamId) && (q.Length == 0 || s.Label.Contains(q, StringComparison.OrdinalIgnoreCase) || s.Command.Contains(q, StringComparison.OrdinalIgnoreCase))).ToList();
+        // Salinan identik (pribadi / beberapa team) tampil sebagai satu baris
+        var items = M.SnippetsShown.Where(s => AppModel.MatchScope(_scopeFilter, M.SourcesOf(s)) && (q.Length == 0 || s.Label.Contains(q, StringComparison.OrdinalIgnoreCase) || s.Command.Contains(q, StringComparison.OrdinalIgnoreCase))).ToList();
         if (items.Count == 0)
         {
             _list.Children.Add(Ui.Secondary("Tidak ada snippet yang cocok.").With(t => { t.HorizontalAlignment = HorizontalAlignment.Center; t.Margin = new Thickness(0, 60, 0, 0); }));
@@ -139,7 +140,9 @@ internal sealed class SnippetsPage : PageBase
             scopeBadge = Ui.Badge(labelText, Theme.Accent2);
             ToolTipService.SetToolTip(scopeBadge, hostNames.Count > 0 ? "Khusus server: " + string.Join(", ", hostNames) : $"Khusus {scopedIds.Count} server tertentu");
         }
-        var info = Ui.Col(5, Ui.Row(8, Ui.Text(s.Label, 14, FontWeights.SemiBold), scopeBadge, TeamUi.Badge(s.TeamId, s.ProposedTeamId)), cmd);
+        var head = Ui.Row(8, Ui.Text(s.Label, 14, FontWeights.SemiBold), scopeBadge);
+        foreach (var b in TeamUi.Badges(M.SourcesOf(s))) head.Children.Add(b);
+        var info = Ui.Col(5, head, cmd);
         var active = M.ActiveSession;
         var inTab = Ui.Secondary("Tab aktif", G.Terminal, async () =>
         {
@@ -155,7 +158,12 @@ internal sealed class SnippetsPage : PageBase
         var actions = Ui.Row(4, inTab, run,
             Ui.IconBtn(G.Copy, "Salin perintah", () => { Ui.CopyText(s.Command); M.Flash("Perintah disalin"); }),
             Ui.IconBtn(G.Edit, isMemberRo ? "Lihat" : "Edit", () => _ = Editor(s)),
-            isMemberRo ? null : Ui.IconBtn(G.Delete, "Hapus", async () => { if (await Ui.Confirm($"Hapus “{s.Label}”?", "Snippet akan dihapus dari semua perangkat.")) { SnippetScopes.Remove(s.Id); M.Delete(s); } }, Theme.Brush("#E5484D")));
+            isMemberRo ? null : Ui.IconBtn(G.Delete, "Hapus", async () =>
+            {
+                var copies = M.CopiesOf(s);
+                if (await Ui.Confirm($"Hapus “{s.Label}”?", M.DeleteNote(copies, x => x.TeamId, "Snippet akan dihapus dari semua perangkat.")))
+                    M.DeleteCopies(copies, x => x.TeamId, x => { SnippetScopes.Remove(x.Id); M.Delete(x); });
+            }, Theme.Brush("#E5484D")));
         return Ui.HoverCard(Ui.Columns("Auto,*,Auto", 14, icon, info, actions), 14);
     }
 
@@ -207,11 +215,14 @@ internal sealed class SnippetsPage : PageBase
         cmd.Text = s.Command.Replace("\r\n", "\n").Replace("\r", "\n").Replace("\n", "\r\n");
         var paramHint = Ui.Secondary("Tip: gunakan {{nama_param}} atau {{nama_param=nilai_awal}} untuk parameter interaktif saat dijalankan.", 11.5, true);
         ContentDialog? d = null;
+        var groupCopies = string.IsNullOrEmpty(s.Id) ? (IReadOnlyList<Snippet>)[] : M.CopiesOf(s);
         var (teamCard, isRo, teamSel) = TeamUi.ScopePickerMulti(TeamRecordKind.Snippet, s.Id, s.TeamId, s.ProposedTeamId, false, false,
-            _ => d?.Hide());
+            _ => d?.Hide(), M.WritableTeamIds(groupCopies, x => x.TeamId));
 
         // Cakupan server: Global atau Server Tertentu
-        var selectedHosts = new HashSet<string>(SnippetScopes.GetHosts(s.Id));
+        // Host khusus disimpan per id salinan; tampilkan sebagai kartu host gabungan
+        var scopedIds = SnippetScopes.GetHosts(s.Id);
+        var selectedHosts = new HashSet<string>(M.HostsShown.Where(h => M.CopiesOf(h).Any(c => scopedIds.Contains(c.Id))).Select(h => h.Id));
         bool specificMode = selectedHosts.Count > 0;
         var hostChecklist = Ui.Col(4);
         var hostPickerBox = new Border
@@ -229,7 +240,7 @@ internal sealed class SnippetsPage : PageBase
                 hostChecklist.Children.Add(Ui.Secondary("Belum ada server tersimpan.", 11.5));
                 return;
             }
-            foreach (var h in M.Hosts)
+            foreach (var h in M.HostsShown)
             {
                 var hostId = h.Id;
                 var cb = new CheckBox
@@ -261,32 +272,16 @@ internal sealed class SnippetsPage : PageBase
 
         var finalLabel = label.Text.Trim().Length == 0 ? cmd.Text.Trim().Split('\n')[0] : label.Text.Trim();
         var finalCmd = cmd.Text.TrimEnd().Replace("\r\n", "\n").Replace("\r", "\n");
-        var beforeIds = M.Snippets.Select(x => x.Id).ToHashSet();
-        M.Save(s with { Label = finalLabel, Command = finalCmd, TeamId = teamSel.PrimaryTeamId, ProposedTeamId = teamSel.PrimaryProposedTeamId });
-        var savedId = !string.IsNullOrEmpty(s.Id)
-            ? s.Id
-            : M.Snippets.FirstOrDefault(x => !beforeIds.Contains(x.Id))?.Id ?? M.Snippets.LastOrDefault(x => x.Label == finalLabel && x.Command == finalCmd)?.Id;
-        if (!string.IsNullOrEmpty(savedId))
-            SnippetScopes.SetHosts(savedId, specificMode ? selectedHosts : null);
-
-        int extra = 0;
-        foreach (var extraTid in teamSel.ExtraTeamIds)
-        {
-            var prev = M.Snippets.Select(x => x.Id).ToHashSet();
-            M.Save(s with { Id = "", Label = finalLabel, Command = finalCmd, TeamId = extraTid, ProposedTeamId = null });
-            var newId = M.Snippets.FirstOrDefault(x => !prev.Contains(x.Id))?.Id;
-            if (!string.IsNullOrEmpty(newId) && specificMode) SnippetScopes.SetHosts(newId, selectedHosts);
-            extra++;
-        }
-        foreach (var extraPid in teamSel.ExtraProposedTeamIds)
-        {
-            var prev = M.Snippets.Select(x => x.Id).ToHashSet();
-            M.Save(s with { Id = "", Label = finalLabel, Command = finalCmd, TeamId = null, ProposedTeamId = extraPid });
-            var newId = M.Snippets.FirstOrDefault(x => !prev.Contains(x.Id))?.Id;
-            if (!string.IsNullOrEmpty(newId) && specificMode) SnippetScopes.SetHosts(newId, selectedHosts);
-            extra++;
-        }
-        if (extra > 0) M.Flash($"Snippet “{finalLabel}” dibagikan ke {extra + 1} team");
+        // Semua salinan identik yang boleh ditulis ikut diperbarui; team yang dicentang-hapus dicabut
+        var edited = s with { Label = finalLabel, Command = finalCmd };
+        var (saved, teamCount) = M.SaveCopies(groupCopies, edited, teamSel.TeamIds, teamSel.TeamIds.Count == 0 ? teamSel.ProposedTeamIds : [],
+            x => x.Id, x => x.TeamId, AppModel.CopyContent,
+            (x, t, p, existing) => x with { Id = existing ? x.Id : "", TeamId = t, ProposedTeamId = p },
+            M.Save, x => { SnippetScopes.Remove(x.Id); M.Delete(x); });
+        if (saved != null)
+            foreach (var c in M.CopiesOf(saved))
+                SnippetScopes.SetHosts(c.Id, specificMode ? selectedHosts : null);
+        if (teamCount > 1) M.Flash($"Snippet “{finalLabel}” dibagikan ke {teamCount} team");
         RenderListOnly();
     }
 
@@ -294,14 +289,15 @@ internal sealed class SnippetsPage : PageBase
     private async Task RunDialog(Snippet s)
     {
         if (M.Hosts.Length == 0) { M.Flash("Tambahkan host dulu"); return; }
-        var picked = new HashSet<string>(SnippetScopes.GetHosts(s.Id).Where(id => M.Hosts.Any(h => h.Id == id)));
+        // Host khusus snippet bisa menunjuk salinan mana pun dari host yang sama: petakan ke kartu yang ditampilkan
+        var picked = new HashSet<string>(M.HostsShown.Where(h => M.CopiesOf(h).Any(c => M.CopiesOf(s).Any(sc => SnippetScopes.GetHosts(sc.Id).Contains(c.Id)))).Select(h => h.Id));
         var list = Ui.Col(6);
         Button? runButton = null;
         ContentDialog? d = null;
         void RenderList()
         {
             list.Children.Clear();
-            foreach (var h in M.Hosts)
+            foreach (var h in M.HostsShown)
             {
                 var on = picked.Contains(h.Id);
                 var row = Ui.Columns("Auto,Auto,*,Auto", 10,
@@ -322,7 +318,7 @@ internal sealed class SnippetsPage : PageBase
         }
         var all = Ui.Plain(Ui.Text("Pilih semua / batal", 12.5, fg: Theme.AccentBrush), () =>
         {
-            if (picked.Count == M.Hosts.Length) picked.Clear(); else foreach (var h in M.Hosts) picked.Add(h.Id);
+            if (picked.Count == M.HostsShown.Length) picked.Clear(); else foreach (var h in M.HostsShown) picked.Add(h.Id);
             RenderList();
         });
         all.HorizontalAlignment = HorizontalAlignment.Left;

@@ -1,6 +1,6 @@
 [package]
 name = "goshell-core"
-version = "0.8.2"
+version = "0.8.3"
 edition = "2024"
 description = "GoShell shared core: vault, models, SSH, SFTP, DB, audit"
 license = "MIT"

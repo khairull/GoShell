@@ -44,6 +44,18 @@ internal static class TeamUi
         return Ui.Segmented(["Semua", "Pribadi", "Team"], current, onChanged).With(s => s.Width = 175);
     }
 
+    /// <summary>Lencana semua sumber salinan (pribadi tidak diberi lencana): Team A, Team B, Usulan Team.</summary>
+    public static IEnumerable<UIElement> Badges(IEnumerable<CopySource> sources)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var s in sources)
+        {
+            var key = (s.TeamId ?? "") + "|" + (s.ProposedTeamId ?? "");
+            if (!seen.Add(key)) continue;
+            if (Badge(s.TeamId, s.ProposedTeamId, s.StripSecrets) is { } b) yield return b;
+        }
+    }
+
     public static bool MatchScope(int filter, string? teamId) => filter switch
     {
         1 => string.IsNullOrEmpty(teamId),
@@ -62,10 +74,13 @@ internal static class TeamUi
         string? initialProposedId,
         bool initialStripSecrets,
         bool canStripSecrets,
-        Action<string>? onDuplicated = null)
+        Action<string>? onDuplicated = null,
+        IEnumerable<string>? initialTeamIds = null)
     {
         var sel = new TeamScopeSelection { StripSecrets = initialStripSecrets };
         if (!string.IsNullOrEmpty(initialTeamId)) sel.TeamIds.Add(initialTeamId);
+        // Kartu gabungan: centang semua team tempat salinan identiknya sudah ada
+        foreach (var t in initialTeamIds ?? []) if (!sel.TeamIds.Contains(t)) sel.TeamIds.Add(t);
         if (!string.IsNullOrEmpty(initialProposedId)) sel.ProposedTeamIds.Add(initialProposedId);
 
         var m = App.Model;
