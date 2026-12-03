@@ -64,9 +64,9 @@
     id: string;
     label: string;
     kind: string;
-    local_port: number;
-    remote_host: string;
-    remote_port: number;
+    bind_port: number;
+    dest_host: string;
+    dest_port: number;
     team_id?: string | null;
     proposed_team_id?: string | null;
   };
@@ -138,7 +138,7 @@
         kindLabel: 'Database',
         id: d.id,
         label: d.label || d.host,
-        detail: `${d.engine.toUpperCase()} · ${d.host}:${d.port}${d.database ? '/' + d.database : ''}`,
+        detail: `${(d.engine || 'db').toUpperCase()} · ${d.host}:${d.port}${d.database ? '/' + d.database : ''}`,
         teamId: d.team_id ?? null,
         proposedTeamId: d.proposed_team_id ?? null,
         stripSecrets: !!d.strip_secrets,
@@ -166,7 +166,7 @@
         kindLabel: 'Snippet',
         id: s.id,
         label: s.label,
-        detail: s.command.slice(0, 60),
+        detail: (s.command || '').slice(0, 60),
         teamId: s.team_id ?? null,
         proposedTeamId: s.proposed_team_id ?? null,
         stripSecrets: false,
@@ -179,8 +179,8 @@
         kind: 'portforward',
         kindLabel: 'Port Forward',
         id: f.id,
-        label: f.label || `:${f.local_port}`,
-        detail: `${f.kind.toUpperCase()} :${f.local_port} → ${f.remote_host}:${f.remote_port}`,
+        label: f.label || `:${f.bind_port}`,
+        detail: `${(f.kind || 'local').toUpperCase()} :${f.bind_port}${f.dest_host ? ` → ${f.dest_host}:${f.dest_port}` : ''}`,
         teamId: f.team_id ?? null,
         proposedTeamId: f.proposed_team_id ?? null,
         stripSecrets: false,
@@ -242,10 +242,12 @@
       cloudLogin = st.displayName || st.email || st.login || '';
       cloudServer = st.server || '';
       teams = await invoke<TeamSummary[]>('teams_list');
-      [dbConns, forwards] = await Promise.all([
-        invoke<DbConnRow[]>('db_connections').catch(() => []),
-        invoke<ForwardRow[]>('forwards_list').catch(() => []),
+      const [dbList, fwdResp] = await Promise.all([
+        invoke<DbConnRow[]>('db_connections').catch(() => [] as DbConnRow[]),
+        invoke<{ rules?: ForwardRow[] }>('forwards_list').catch(() => ({ rules: [] as ForwardRow[] })),
       ]);
+      dbConns = Array.isArray(dbList) ? dbList : [];
+      forwards = Array.isArray(fwdResp?.rules) ? fwdResp.rules : [];
       if (teams.length && !teams.some(t => t.id === selectedTeamId)) {
         selectedTeamId = teams[0].id;
       }
@@ -278,13 +280,18 @@
   async function syncTeams() {
     busy = true;
     try {
-      const rep = await invoke<{ syncedTeams: number; warnings: string[] }>('team_sync_all');
+      const rep = await invoke<{
+        localChanged?: boolean;
+        newProposals?: number;
+        membersActivated?: number;
+        warnings?: string[];
+      }>('team_sync_all');
       await onrefreshvault();
       await loadAll();
       onsuccess(
         rep.warnings?.length
-          ? `Team disinkronkan (${rep.syncedTeams}) dengan catatan: ${rep.warnings.join('; ')}`
-          : `Sinkronisasi ${rep.syncedTeams} team selesai.`
+          ? `Sinkronisasi team selesai dengan catatan: ${rep.warnings.join('; ')}`
+          : `Sinkronisasi team selesai.`
       );
     } catch (e) {
       onerror(errorText(e));
@@ -613,7 +620,7 @@
       >
         <strong>{t.name}</strong>
         <span class="badge neutral">
-          {t.role === 'master' ? 'Ketua' : t.role === 'admin' ? 'Admin' : 'Anggota'} · Epoch {t.keyEpoch}
+          {t.role === 'master' ? 'Ketua' : t.role === 'admin' ? 'Admin' : 'Anggota'} · Epoch {t.epoch ?? 1}
         </span>
       </button>
     {/each}

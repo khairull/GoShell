@@ -213,13 +213,14 @@ export interface TeamSummary {
   id: string;
   name: string;
   role: 'master' | 'admin' | 'member';
+  provider?: string;
   server: string;
   masterLogin: string;
   masterDisplay: string;
-  keyEpoch: number;
+  epoch: number;
   memberCount: number;
   pendingProposals: number;
-  lastSyncedAt: number;
+  keptMemberItems?: number;
 }
 
 export interface TeamMemberInfo {
