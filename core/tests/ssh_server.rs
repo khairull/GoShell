@@ -131,9 +131,19 @@ async fn end_to_end_server_uji() {
     assert_eq!(std::fs::metadata(dl.join("proyek").join("sub").join("besar.bin")).unwrap().len(), 3 * 1024 * 1024);
     let cancel = Arc::new(P { last: AtomicU64::new(0), cancel: AtomicBool::new(true) });
     assert!(matches!(c.download("/proyek/sub/besar.bin".into(), dl.to_string_lossy().into_owned(), cancel).await, Err(CoreError::Cancelled)));
+    // Timpa aman: batal tidak menyentuh file lama, timpa sukses mengganti isi, tanpa sisa file sementara
+    let baru = dir.join("lokal").join("hai.txt");
+    std::fs::write(&baru, "isi baru").unwrap();
+    let batal = Arc::new(P { last: AtomicU64::new(0), cancel: AtomicBool::new(true) });
+    assert!(matches!(c.upload(baru.to_string_lossy().into_owned(), "/proyek".into(), batal).await, Err(CoreError::Cancelled)));
+    assert_eq!(std::fs::read_to_string(root.join("proyek").join("hai.txt")).unwrap(), "halo goshell");
+    assert!(!root.join("proyek").join("hai.txt.goshell-part").exists());
+    c.upload(baru.to_string_lossy().into_owned(), "/proyek".into(), progress()).await.unwrap();
+    assert_eq!(std::fs::read_to_string(root.join("proyek").join("hai.txt")).unwrap(), "isi baru");
+    assert!(!root.join("proyek").join("hai.txt.goshell-part").exists());
     c.remove("/proyek".into()).await.unwrap();
     assert!(!root.join("proyek").exists());
-    eprintln!("[5] SFTP: upload folder 3 MB, list, rename, download, batal, hapus — OK");
+    eprintln!("[5] SFTP: upload folder 3 MB, list, rename, download, batal, timpa aman, hapus — OK");
 
     // ---- 6. Path traversal dari server jahat ----
     let trap = dir.join("a").join("b").join("tujuan");

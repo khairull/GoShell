@@ -293,6 +293,30 @@ internal sealed class SftpModel
         }
     }
 
+    /// <summary>Nama berkas/folder yang sudah ada di folder server (kanan, atau kiri bila <paramref name="left"/>).</summary>
+    public async Task<HashSet<string>> ExistingNamesAsync(bool left, string dir)
+    {
+        var c = left ? _leftClient : _client;
+        if (c == null) return [];
+        try { return (await c.List(dir)).Select(e => e.Name).ToHashSet(StringComparer.Ordinal); }
+        catch (Exception) { return []; } // daftar gagal dibaca: unggahan tetap aman karena file lama baru diganti setelah lengkap
+    }
+
+    /// <summary>Info terkini satu berkas di server kanan (null bila tidak ada / gagal dibaca).</summary>
+    public async Task<FileItem?> StatRemoteAsync(string path)
+    {
+        if (_client == null) return null;
+        var idx = path.TrimEnd('/').LastIndexOf('/');
+        var dir = idx > 0 ? path[..idx] : "/";
+        var name = path[(idx + 1)..];
+        try
+        {
+            var e = (await _client.List(dir)).FirstOrDefault(x => x.Name == name);
+            return e == null ? null : new FileItem(e.Name, e.Path, e.IsDir, e.Size, e.Modified > 0 ? DateTimeOffset.FromUnixTimeSeconds(e.Modified) : null, e.Permissions);
+        }
+        catch (Exception) { return null; }
+    }
+
     public void Cancel(Transfer t) { if (_bridges.TryGetValue(t.Id, out var b)) b.Cancel(); }
 
     public void ClearFinished()

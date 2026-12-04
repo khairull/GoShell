@@ -229,41 +229,80 @@ impl SftpClient {
         progress.on_progress(0, total, name.clone());
 
         for (lp, rp, _) in files {
-            let mut src = tokio::fs::File::open(&lp).await?;
-            let mut dst = self
-                .sftp
-                .open_with_flags(rp.clone(), OpenFlags::CREATE | OpenFlags::TRUNCATE | OpenFlags::WRITE)
-                .await
-                .map_err(err)?;
-            let mut buf = vec![0u8; CHUNK];
             let fname = lp.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            loop {
-                if progress.is_cancelled() {
-                    drop(dst);
-                    let _ = self.sftp.remove_file(rp.clone()).await;
-                    return Err(CoreError::Cancelled);
-                }
-                let n = src.read(&mut buf).await?;
-                if n == 0 { break; }
-                dst.write_all(&buf[..n]).await?;
-                done += n as u64;
-                progress.on_progress(done, total, fname.clone());
-            }
-            dst.flush().await?;
-            dst.shutdown().await?;
-            // Pertahankan izin eksekusi file lokal
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                if let Ok(m) = std::fs::metadata(&lp) {
-                    let _ = self.chmod(rp.clone(), m.permissions().mode()).await;
-                }
-            }
+            self.upload_file(&lp, &rp, &fname, &mut done, total, &progress).await?;
         }
         progress.on_progress(total, total, name);
         Ok(())
     }
 
+
+    /// Unggah satu file dengan aman: data ditulis ke `<nama>.goshell-part`, lalu menggantikan file tujuan
+    /// setelah lengkap. Batal atau koneksi putus hanya membuang file sementara — file lama di server tetap utuh
+    /// (sebelumnya file tujuan langsung dipotong, dan saat batal malah dihapus). Izin file lama dipertahankan.
+    async fn upload_file(&self, lp: &Path, rp: &str, fname: &str, done: &mut u64, total: u64, progress: &Arc<dyn TransferProgress>) -> Result<(), CoreError> {
+        let existing_mode = match self.sftp.metadata(rp.to_string()).await {
+            Ok(m) if m.is_dir() => return Err(err(format!("“{rp}” sudah ada sebagai folder"))),
+            Ok(m) => Some(m.permissions.unwrap_or(0o644) & 0o7777),
+            Err(_) => None,
+        };
+        let tmp = format!("{rp}.goshell-part");
+        let res: Result<(), CoreError> = async {
+            let mut src = tokio::fs::File::open(lp).await?;
+            let mut dst = self
+                .sftp
+                .open_with_flags(tmp.clone(), OpenFlags::CREATE | OpenFlags::TRUNCATE | OpenFlags::WRITE)
+                .await
+                .map_err(err)?;
+            let mut buf = vec![0u8; CHUNK];
+            loop {
+                if progress.is_cancelled() {
+                    return Err(CoreError::Cancelled);
+                }
+                let n = src.read(&mut buf).await?;
+                if n == 0 { break; }
+                dst.write_all(&buf[..n]).await?;
+                *done += n as u64;
+                progress.on_progress(*done, total, fname.to_string());
+            }
+            dst.flush().await?;
+            dst.shutdown().await?;
+            Ok(())
+        }
+        .await;
+        if let Err(e) = res {
+            let _ = self.sftp.remove_file(tmp.clone()).await;
+            return Err(e);
+        }
+
+        // Izin: file lama dipertahankan; file baru ikut izin eksekusi file lokal (unix).
+        #[allow(unused_mut)]
+        let mut mode = existing_mode;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if mode.is_none() {
+                if let Ok(m) = std::fs::metadata(lp) { mode = Some(m.permissions().mode() & 0o7777); }
+            }
+        }
+        if let Some(m) = mode {
+            let mut attrs = FileAttributes::empty();
+            attrs.permissions = Some(m);
+            let _ = self.sftp.set_metadata(tmp.clone(), attrs).await;
+        }
+
+        // SFTP v3 menolak rename ke nama yang sudah ada: hapus file lama tepat sebelum rename.
+        if self.sftp.rename(tmp.clone(), rp.to_string()).await.is_err() {
+            if existing_mode.is_some() {
+                let _ = self.sftp.remove_file(rp.to_string()).await;
+            }
+            if let Err(e) = self.sftp.rename(tmp.clone(), rp.to_string()).await {
+                let _ = self.sftp.remove_file(tmp.clone()).await;
+                return Err(err(format!("gagal mengganti “{rp}”: {e}")));
+            }
+        }
+        Ok(())
+    }
 
     fn audit<T>(&self, kind: &str, detail: &str, r: &Result<T, CoreError>) {
         let msg = match r { Ok(_) => detail.to_string(), Err(e) => format!("{detail} — {e}") };

@@ -146,18 +146,66 @@ internal sealed class SftpPage : PageBase
     }
 
     /// <summary>Kirim item dari satu panel ke panel seberang (upload / download / antar server).</summary>
-    private void SendAcross(Side from, List<FileItem> items)
+    private void SendAcross(Side from, List<FileItem> items) => _ = SendAcrossAsync(from, items);
+
+    private async Task SendAcrossAsync(Side from, List<FileItem> items)
     {
         if (items.Count == 0) return;
-        switch (from)
+        try
         {
-            case Side.Local: if (S.Connected) S.Upload(items.Select(f => f.Path).ToList()); break;
-            case Side.LeftRemote: if (S.Connected && S.LeftConnected) S.Relay(true, items); break;
-            case Side.Right:
-                if (S.LeftIsRemote) { if (S.LeftConnected) S.Relay(false, items); }
-                else S.Download(items);
-                break;
+            switch (from)
+            {
+                case Side.Local:
+                    if (!S.Connected) return;
+                    if (await ResolveConflicts(items, false, S.RemotePath) is { Count: > 0 } up) S.Upload(up.Select(f => f.Path).ToList());
+                    break;
+                case Side.LeftRemote:
+                    if (!(S.Connected && S.LeftConnected)) return;
+                    if (await ResolveConflicts(items, false, S.RemotePath) is { Count: > 0 } toRight) S.Relay(true, toRight);
+                    break;
+                case Side.Right:
+                    if (S.LeftIsRemote)
+                    {
+                        if (S.LeftConnected && await ResolveConflicts(items, true, S.LeftPath) is { Count: > 0 } toLeft) S.Relay(false, toLeft);
+                    }
+                    else S.Download(items); // unduhan ke PC tidak pernah menimpa (nama dibuat unik)
+                    break;
+            }
         }
+        catch (Exception e) { M.Flash("SFTP: " + Errors.Text(e)); }
+    }
+
+    /// <summary>Unggah berkas dari Explorer ke panel server, dengan konfirmasi bila nama sudah ada.</summary>
+    private async Task UploadPathsAsync(Side side, List<string> paths)
+    {
+        var items = paths.Select(p => new FileItem(System.IO.Path.GetFileName(p.TrimEnd('\\')), p, System.IO.Directory.Exists(p), 0, null, 0)).ToList();
+        var left = side == Side.LeftRemote;
+        if (await ResolveConflicts(items, left, left ? S.LeftPath : S.RemotePath) is not { Count: > 0 } ok) return;
+        var okPaths = ok.Select(i => i.Path).ToList();
+        if (left) S.UploadLeft(okPaths); else S.Upload(okPaths);
+    }
+
+    /// <summary>
+    /// Cek nama yang sudah ada di folder tujuan. Tidak ada bentrok → semua item; bentrok → tanya Timpa / Lewati / Batal.
+    /// Hasil null atau kosong = tidak ada yang dikirim.
+    /// </summary>
+    private async Task<List<FileItem>?> ResolveConflicts(List<FileItem> items, bool leftTarget, string dir)
+    {
+        var existing = await S.ExistingNamesAsync(leftTarget, dir);
+        var dup = items.Where(i => existing.Contains(i.Name)).ToList();
+        if (dup.Count == 0) return items;
+        var names = string.Join("\n", dup.Take(8).Select(i => "• " + i.Name)) + (dup.Count > 8 ? $"\n… dan {dup.Count - 8} lainnya" : "");
+        var body = Ui.Secondary($"Sudah ada di {dir}:\n{names}\n\nFile lama baru diganti setelah unggahan selesai, jadi tetap utuh bila dibatalkan. " +
+            "Untuk folder, isinya digabung dan file bernama sama ditimpa.", 12.5, true);
+        body.MaxWidth = 460;
+        var d = Ui.Dialog(dup.Count == 1 ? $"“{dup[0].Name}” sudah ada" : $"{dup.Count} item sudah ada", body, "Timpa");
+        if (dup.Count < items.Count) d.SecondaryButtonText = "Lewati yang sudah ada";
+        return await d.ShowAsync() switch
+        {
+            ContentDialogResult.Primary => items,
+            ContentDialogResult.Secondary => items.Except(dup).ToList(),
+            _ => null,
+        };
     }
 
     private ListView MakeList(List<FileItem> items, Side side)
@@ -213,7 +261,7 @@ internal sealed class SftpPage : PageBase
             {
                 var items = await e.DataView.GetStorageItemsAsync();
                 var paths = items.Select(i => i.Path).ToList();
-                if (side == Side.Right) S.Upload(paths); else S.UploadLeft(paths);
+                await UploadPathsAsync(side, paths);
             }
         };
         lv.ContextFlyout = side switch { Side.Right => RemoteMenu(lv), Side.LeftRemote => LeftRemoteMenu(lv), _ => LocalMenu(lv) };
@@ -401,6 +449,12 @@ internal sealed class SftpPage : PageBase
             M.Flash("File terlalu besar untuk editor bawaan (> 5 MB). Gunakan \"Buka dengan…\" atau Download.");
             return;
         }
+        const ulong MaxEditBytes = 10UL * 1024 * 1024;
+        if (item.Size > MaxEditBytes)
+        {
+            M.Flash($"“{item.Name}” terlalu besar untuk editor bawaan ({item.Size / 1048576.0:N1} MB, maks 10 MB). Gunakan Buka dengan aplikasi.");
+            return;
+        }
         string localFile;
         try
         {
@@ -411,7 +465,19 @@ internal sealed class SftpPage : PageBase
 
         try
         {
-            var origText = await System.IO.File.ReadAllTextAsync(localFile);
+            // Hanya teks UTF-8 yang dibuka, agar berkas Latin-1/biner tidak rusak saat disimpan; BOM dipertahankan.
+            var bytes = await System.IO.File.ReadAllBytesAsync(localFile);
+            var hasBom = bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF;
+            string origText;
+            try { origText = new System.Text.UTF8Encoding(false, true).GetString(bytes, hasBom ? 3 : 0, bytes.Length - (hasBom ? 3 : 0)); }
+            catch (System.Text.DecoderFallbackException) { origText = "\0"; }
+            if (origText.Contains('\0'))
+            {
+                M.Flash($"“{item.Name}” bukan teks UTF-8 (biner atau encoding lain). Agar isinya tidak rusak, buka dengan aplikasi lain.");
+                return;
+            }
+            var baseline = (item.Modified, item.Size);
+            var overwriteConfirmed = false;
             var usesCrlf = origText.Contains("\r\n");
             // Normalisasi ke CRLF untuk tampilan TextBox WinUI 3, dan pastikan AcceptsReturn=true diset SEBELUM Text
             // (jika Text diset saat AcceptsReturn masih false, WinUI 3 memotong semua baris setelah baris pertama!).
@@ -450,11 +516,22 @@ internal sealed class SftpPage : PageBase
             {
                 try
                 {
+                    // Berkas berubah di server sejak dibuka (orang lain / proses lain)? Minta tekan Simpan sekali lagi.
+                    var cur = await S.StatRemoteAsync(item.Path);
+                    if (!overwriteConfirmed && cur != null && (cur.Modified != baseline.Modified || cur.Size != baseline.Size))
+                    {
+                        overwriteConfirmed = true;
+                        status.Text = $"Berkas di server berubah sejak dibuka ({cur.Modified?.ToLocalTime():HH:mm:ss}). Tekan Simpan sekali lagi untuk menimpanya.";
+                        M.Flash($"“{item.Name}” berubah di server — tekan Simpan lagi untuk menimpa");
+                        return false;
+                    }
                     var text = editor.Text.Replace("\r\n", "\n").Replace("\r", "\n");
                     var lines = text.Length == 0 ? 1 : text.Split('\n').Length;
                     if (usesCrlf) text = text.Replace("\n", "\r\n");
-                    await System.IO.File.WriteAllTextAsync(localFile, text, new System.Text.UTF8Encoding(false));
+                    await System.IO.File.WriteAllTextAsync(localFile, text, new System.Text.UTF8Encoding(hasBom));
                     await S.UploadEditedFileAsync(localFile, remoteDir);
+                    if (await S.StatRemoteAsync(item.Path) is { } saved) baseline = (saved.Modified, saved.Size);
+                    overwriteConfirmed = false;
                     status.Text = $"Tersimpan ke server ({DateTime.Now:HH:mm:ss}) · {lines:N0} baris · {text.Length:N0} karakter";
                     M.Flash($"“{item.Name}” disimpan ke server");
                     return true;
