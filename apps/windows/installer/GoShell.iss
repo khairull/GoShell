@@ -73,6 +73,7 @@ SetupWindowTitle=Instal %1
 UninstallAppTitle=Hapus GoShell
 UninstallAppFullTitle=Hapus %1
 SetupAlreadyRunning=Installer GoShell sedang berjalan.
+OnlyOnTheseArchitectures=Installer ini khusus Windows {#Arch} dan tidak cocok dengan prosesor komputer ini.%n%nArsitektur yang didukung installer ini:%n%1%n%nUnduh installer GoShell yang sesuai: x64 untuk PC Intel/AMD, ARM64 untuk PC ARM (mis. Snapdragon).
 ExitSetupTitle=Batalkan instalasi
 ExitSetupMessage=Instalasi belum selesai. Bila dibatalkan sekarang, GoShell tidak akan terpasang.%n%nAnda bisa menjalankan installer ini lagi kapan saja.%n%nBatalkan instalasi?
 ButtonBack=< &Kembali

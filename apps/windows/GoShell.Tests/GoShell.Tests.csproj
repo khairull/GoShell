@@ -14,5 +14,8 @@
     <Compile Include="..\GoShell\Core\DocxWriter.cs" Link="DocxWriter.cs" />
     <Compile Include="..\GoShell\Core\CopyGroups.cs" Link="CopyGroups.cs" />
     <Compile Include="..\GoShell\Core\SqlText.cs" Link="SqlText.cs" />
+    <Compile Include="..\GoShell\Core\LogRedact.cs" Link="LogRedact.cs" />
+    <Compile Include="..\GoShell\Core\ForwardCheck.cs" Link="ForwardCheck.cs" />
+    <Compile Include="..\GoShell\Core\CommandSafety.cs" Link="CommandSafety.cs" />
   </ItemGroup>
 </Project>
