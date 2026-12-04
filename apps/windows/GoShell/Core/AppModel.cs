@@ -1252,6 +1252,7 @@ internal sealed partial class AppModel
         foreach (var w in DbWorkspaces.Where(x => x.Conn.Id == c.Id).ToList())
             CloseDatabase(w);
         try { _vault?.DeleteDatabase(c.Id); } catch { }
+        DbMetaStore.ForgetConnection(c.Id);
         DataChanged();
     }
 

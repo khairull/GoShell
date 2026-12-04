@@ -50,11 +50,15 @@ internal sealed class DbMetaData
     public int Version { get; set; } = 1;
     /// <summary>Kunci "&lt;id koneksi&gt;|&lt;database&gt;".</summary>
     public Dictionary<string, DbDiagramMeta> Diagrams { get; set; } = [];
+    /// <summary>Kueri favorit: nama → SQL (berlaku untuk semua koneksi).</summary>
+    public Dictionary<string, string> SavedQueries { get; set; } = [];
+    /// <summary>Riwayat kueri per koneksi (kunci: id koneksi), terbaru di depan.</summary>
+    public Dictionary<string, List<string>> QueryHistory { get; set; } = [];
 }
 
 /// <summary>
-/// Penyimpanan metadata diagram di vault terenkripsi (ikut sync GoCloud/Nextcloud &amp; Google Drive).
-/// Tidak berisi data tabel maupun kredensial.
+/// Penyimpanan metadata diagram, kueri favorit, dan riwayat kueri di vault terenkripsi (ikut sync GoCloud/Nextcloud &amp;
+/// Google Drive). Tidak berisi data tabel maupun kredensial.
 /// </summary>
 internal static class DbMetaStore
 {
@@ -77,6 +81,8 @@ internal static class DbMetaStore
                 if (!string.IsNullOrWhiteSpace(raw) && JsonSerializer.Deserialize<DbMetaData>(raw) is { } d)
                 {
                     d.Diagrams ??= [];
+                    d.SavedQueries ??= [];
+                    d.QueryHistory ??= [];
                     foreach (var m in d.Diagrams.Values) m.Normalize();
                     return _cache = d;
                 }
@@ -108,6 +114,80 @@ internal static class DbMetaStore
         var cts = _saveCts = new CancellationTokenSource();
         var dq = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
         _ = Task.Delay(1500, cts.Token).ContinueWith(t => { if (!t.IsCanceled) dq?.TryEnqueue(Flush); });
+    }
+
+    public const int HistoryLimit = 30;
+    /// <summary>Kueri yang lebih panjang (mis. skrip .sql impor) tidak dicatat di riwayat agar vault tetap ramping.</summary>
+    public const int HistoryMaxChars = 20_000;
+    private static bool _migrated;
+
+    /// <summary>
+    /// Kueri favorit. Versi lama menyimpannya di saved-queries.json (teks biasa, tidak tersinkron):
+    /// dipindahkan sekali ke vault lalu berkas lama dihapus.
+    /// </summary>
+    public static Dictionary<string, string> SavedQueries()
+    {
+        if (!_migrated)
+        {
+            _migrated = true;
+            var legacy = System.IO.Path.Combine(Config.DataDir, "saved-queries.json");
+            try
+            {
+                if (System.IO.File.Exists(legacy))
+                {
+                    var old = JsonSerializer.Deserialize<Dictionary<string, string>>(System.IO.File.ReadAllText(legacy)) ?? [];
+                    foreach (var (k, v) in old) Data.SavedQueries.TryAdd(k, v);
+                    Flush();
+                    System.IO.File.Delete(legacy);
+                }
+            }
+            catch { }
+        }
+        return Data.SavedQueries;
+    }
+
+    public static void SaveQuery(string name, string sql)
+    {
+        SavedQueries()[name.Trim()] = sql;
+        Flush();
+    }
+
+    public static void DeleteQuery(string name)
+    {
+        if (SavedQueries().Remove(name)) Flush();
+    }
+
+    public static IReadOnlyList<string> History(string connId) =>
+        Data.QueryHistory.TryGetValue(connId, out var h) ? h : [];
+
+    /// <summary>Catat kueri di riwayat koneksi (duplikat dipindah ke depan), disimpan ke vault sedikit tertunda.</summary>
+    public static void AddHistory(string connId, string sql)
+    {
+        sql = sql.Trim();
+        if (sql.Length == 0 || sql.Length > HistoryMaxChars) return;
+        if (!Data.QueryHistory.TryGetValue(connId, out var h)) Data.QueryHistory[connId] = h = [];
+        if (h.Count > 0 && h[0] == sql) return;
+        h.Remove(sql);
+        h.Insert(0, sql);
+        if (h.Count > HistoryLimit) h.RemoveRange(HistoryLimit, h.Count - HistoryLimit);
+        ScheduleFlush();
+    }
+
+    public static void ClearHistory(string connId)
+    {
+        if (Data.QueryHistory.Remove(connId)) Flush();
+    }
+
+    /// <summary>Hapus riwayat koneksi yang sudah dihapus.</summary>
+    public static void ForgetConnection(string connId) => ClearHistory(connId);
+
+    private static void ScheduleFlush()
+    {
+        _saveCts?.Cancel();
+        var cts = _saveCts = new CancellationTokenSource();
+        var dq = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
+        if (dq == null) { Flush(); return; }
+        _ = Task.Delay(1500, cts.Token).ContinueWith(t => { if (!t.IsCanceled) dq.TryEnqueue(Flush); });
     }
 
     private static void Flush()

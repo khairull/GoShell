@@ -208,7 +208,8 @@ internal sealed class DbWorkspace : IDisposable
     public QueryResult? Result { get => ActiveSubTab.Result; private set => ActiveSubTab.Result = value; }
     public QueryResult? ExplainResult { get => ActiveSubTab.ExplainResult; private set => ActiveSubTab.ExplainResult = value; }
     public bool ShowingExplain { get => ActiveSubTab.ShowingExplain; set => ActiveSubTab.ShowingExplain = value; }
-    public List<string> History { get; } = [];
+    /// <summary>Riwayat kueri koneksi ini (tersimpan terenkripsi di vault, ikut sync).</summary>
+    public IReadOnlyList<string> History => DbMetaStore.History(Conn.Id);
 
     // State khusus Redis Workspace (ala DBX)
     public string RedisPattern { get; set; } = "*";
@@ -375,7 +376,7 @@ internal sealed class DbWorkspace : IDisposable
     {
         if (_session == null) throw new InvalidOperationException("Belum tersambung");
         var r = await _session.Run(sql);
-        if (!History.Contains(sql)) { History.Insert(0, sql); if (History.Count > 30) History.RemoveAt(History.Count - 1); }
+        DbMetaStore.AddHistory(Conn.Id, sql);
         return r;
     }
 
@@ -929,32 +930,9 @@ internal sealed class DbWorkspace : IDisposable
         return report;
     }
 
-    private static string SavedQueriesPath => Path.Combine(Config.DataDir, "saved-queries.json");
-
-    public static Dictionary<string, string> LoadSavedQueries()
-    {
-        try
-        {
-            if (File.Exists(SavedQueriesPath))
-                return System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(SavedQueriesPath)) ?? [];
-        }
-        catch { }
-        return [];
-    }
-
-    public static void SaveNamedQuery(string name, string sql)
-    {
-        var map = LoadSavedQueries();
-        map[name.Trim()] = sql;
-        try { File.WriteAllText(SavedQueriesPath, System.Text.Json.JsonSerializer.Serialize(map, new System.Text.Json.JsonSerializerOptions { WriteIndented = true })); } catch { }
-    }
-
-    public static void DeleteNamedQuery(string name)
-    {
-        var map = LoadSavedQueries();
-        if (map.Remove(name))
-            try { File.WriteAllText(SavedQueriesPath, System.Text.Json.JsonSerializer.Serialize(map, new System.Text.Json.JsonSerializerOptions { WriteIndented = true })); } catch { }
-    }
+    public static Dictionary<string, string> LoadSavedQueries() => DbMetaStore.SavedQueries();
+    public static void SaveNamedQuery(string name, string sql) => DbMetaStore.SaveQuery(name, sql);
+    public static void DeleteNamedQuery(string name) => DbMetaStore.DeleteQuery(name);
 
     public async Task LoadStructure(DbTable t)
     {
@@ -1093,7 +1071,7 @@ internal sealed class DbWorkspace : IDisposable
         try
         {
             Result = await _session.Run(text);
-            if (History.FirstOrDefault() != text) { History.Insert(0, text); if (History.Count > 30) History.RemoveRange(30, History.Count - 30); }
+            DbMetaStore.AddHistory(Conn.Id, text);
             var m = Regex.Match(text, @"^\s*use\s+[`\[]?([^`\]\s;]+)", RegexOptions.IgnoreCase);
             if (m.Success) { ActiveDatabase = m.Groups[1].Value; SelectedDb = m.Groups[1].Value; }
             if (Regex.IsMatch(text, @"^\s*(create|drop|alter|rename|truncate)", RegexOptions.IgnoreCase))

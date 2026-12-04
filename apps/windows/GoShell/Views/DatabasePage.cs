@@ -807,6 +807,13 @@ internal sealed class DatabasePage : PageBase
             i.Click += (_, _) => { ws.Query = h; box.Text = h; };
             hf.Items.Add(i);
         }
+        if (ws.History.Count > 0)
+        {
+            hf.Items.Add(new MenuFlyoutSeparator());
+            var clr = new MenuFlyoutItem { Text = "Hapus riwayat koneksi ini", Icon = new FontIcon { Glyph = G.Delete } };
+            clr.Click += (_, _) => { DbMetaStore.ClearHistory(ws.Conn.Id); RenderWorkspace(); };
+            hf.Items.Add(clr);
+        }
         hist.Flyout = hf;
         var fmtBtn = Ui.Secondary("Format", G.Sparkle, () => { var f = FormatSql(box.Text); ws.Query = f; box.Text = f; });
 
