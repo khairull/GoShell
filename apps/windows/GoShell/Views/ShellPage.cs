@@ -422,14 +422,14 @@ internal sealed class ShellPage : Grid
                 foreach (var s in specific)
                 {
                     var item = new MenuFlyoutItem { Text = $"★ {s.Label}", Icon = new FontIcon { Glyph = G.Server } };
-                    item.Click += (_, _) => M.RunInActiveSession(s);
+                    item.Click += (_, _) => _ = SnippetsPage.RunInActiveAsync(s);
                     f.Items.Add(item);
                 }
                 if (specific.Count > 0 && global.Count > 0) f.Items.Add(new MenuFlyoutSeparator());
                 foreach (var s in global)
                 {
                     var item = new MenuFlyoutItem { Text = s.Label };
-                    item.Click += (_, _) => M.RunInActiveSession(s);
+                    item.Click += (_, _) => _ = SnippetsPage.RunInActiveAsync(s);
                     f.Items.Add(item);
                 }
                 sn.Flyout = f;

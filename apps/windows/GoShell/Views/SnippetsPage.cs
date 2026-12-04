@@ -147,7 +147,7 @@ internal sealed class SnippetsPage : PageBase
         var inTab = Ui.Secondary("Tab aktif", G.Terminal, async () =>
         {
             if (active == null) return;
-            var resolved = await ResolveParamsAsync(s);
+            var resolved = await PrepareAsync(s, active.Title);
             if (resolved == null) return;
             active.Send(resolved + "\r");
             M.FocusTab(M.Sessions.IndexOf(active) + 1);
@@ -165,6 +165,25 @@ internal sealed class SnippetsPage : PageBase
                     M.DeleteCopies(copies, x => x.TeamId, x => { SnippetScopes.Remove(x.Id); M.Delete(x); });
             }, Theme.Brush("#E5484D")));
         return Ui.HoverCard(Ui.Columns("Auto,*,Auto", 14, icon, info, actions), 14);
+    }
+
+    /// <summary>Jalankan snippet di tab terminal aktif (menu Snippet di terminal): isi parameter & konfirmasi perintah berisiko.</summary>
+    internal static async Task RunInActiveAsync(Snippet s)
+    {
+        if (App.Model.ActiveSession is not { } active) return;
+        var cmd = await PrepareAsync(s, active.Title);
+        if (cmd != null) active.Send(cmd + "\r");
+    }
+
+    /// <summary>Isi parameter, lalu minta konfirmasi bila perintah terdeteksi berisiko. null = batal.</summary>
+    private static async Task<string?> PrepareAsync(Snippet s, string target)
+    {
+        var resolved = await ResolveParamsAsync(s);
+        if (resolved == null) return null;
+        if (CommandSafety.DangerReason(resolved) is { } why &&
+            !await Ui.Confirm("Jalankan perintah berisiko?", $"{why}\n\n{resolved}\n\nTarget: {target}", "Tetap jalankan"))
+            return null;
+        return resolved;
     }
 
     /// <summary>Jika perintah memuat placeholder `{{nama}}` atau `{{nama=bawaan}}`, minta pengguna mengisinya lebih dulu.</summary>
@@ -331,7 +350,7 @@ internal sealed class SnippetsPage : PageBase
         _ = runButton;
         if (await d.ShowAsync() == ContentDialogResult.Primary && picked.Count > 0)
         {
-            var resolved = await ResolveParamsAsync(s);
+            var resolved = await PrepareAsync(s, $"{picked.Count} host");
             if (resolved != null)
                 M.Connect(M.Hosts.Where(h => picked.Contains(h.Id)).Select(h => h.Id).ToList(), resolved);
         }

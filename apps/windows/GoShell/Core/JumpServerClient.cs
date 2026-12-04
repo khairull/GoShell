@@ -49,9 +49,16 @@ internal static class JumpServerClient
             return tokEl.GetString()!;
 
         // Cek apakah server meminta tantangan MFA (JumpServer v3/v4 mengembalikan mfa_types / error mfa)
-        bool needsMfa = el.TryGetProperty("mfa_types", out _)
-            || (el.TryGetProperty("error", out var errEl) && (errEl.GetString() ?? "").Contains("mfa", StringComparison.OrdinalIgnoreCase))
-            || body.Contains("mfa", StringComparison.OrdinalIgnoreCase);
+        // Hanya field respons yang spesifik — bukan sembarang teks "mfa" di body (mis. pesan error lain) yang memicu dialog OTP
+        static bool Str(JsonElement e, string name, out string v)
+        {
+            v = e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var p) && p.ValueKind == JsonValueKind.String ? p.GetString() ?? "" : "";
+            return v.Length > 0;
+        }
+        bool needsMfa = el.ValueKind == JsonValueKind.Object && (
+            el.TryGetProperty("mfa_types", out _)
+            || (Str(el, "error", out var errCode) && errCode.StartsWith("mfa", StringComparison.OrdinalIgnoreCase))
+            || (el.TryGetProperty("data", out var dataEl) && dataEl.ValueKind == JsonValueKind.Object && dataEl.TryGetProperty("choices", out _)));
 
         if (needsMfa)
         {

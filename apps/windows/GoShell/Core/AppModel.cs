@@ -1278,7 +1278,11 @@ internal sealed partial class AppModel
     public void ToggleTunnel(PortForward f)
     {
         if (Tunnels.IsRunning(f.Id)) Tunnels.Stop(f.Id);
-        else if (HostById(f.HostId) is { } h) Tunnels.Start(f, h, KeyById(h.KeyId), HostById(h.JumpHostId));
+        else if (HostById(f.HostId) is { } h)
+        {
+            if (f.Kind != ForwardKind.Remote && ForwardCheck.LocalPortBusy(f.BindAddress, f.BindPort) is { } busy) { Flash(busy); return; }
+            Tunnels.Start(f, h, KeyById(h.KeyId), HostById(h.JumpHostId));
+        }
         else Flash("Host untuk aturan ini sudah tidak ada");
     }
 

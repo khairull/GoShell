@@ -102,6 +102,14 @@ internal sealed class ForwardingPage : PageBase
         var destRow = Ui.Columns("*,Auto", 8, destHost, destPort);
         var bindTitle = Ui.Text("", 12, FontWeights.SemiBold);
         var destTitle = Ui.Text("", 12, FontWeights.SemiBold);
+        var exposure = Ui.Text("", 12, fg: Theme.Brush("#F97316"), wrap: true);
+        void RenderExposure()
+        {
+            var w = ForwardCheck.ExposureWarning(bindAddr.Text, f.Kind == ForwardKind.Remote);
+            exposure.Text = w == null ? "" : "⚠ " + w;
+            exposure.Visibility = w == null ? Visibility.Collapsed : Visibility.Visible;
+        }
+        bindAddr.TextChanged += (_, _) => RenderExposure();
         void RenderKind()
         {
             kindBox.Child = Ui.Segmented(["Local (-L)", "Remote (-R)", "SOCKS (-D)"], (int)f.Kind, i => { f = f with { Kind = (ForwardKind)i }; RenderKind(); });
@@ -109,13 +117,14 @@ internal sealed class ForwardingPage : PageBase
             bindTitle.Text = f.Kind == ForwardKind.Remote ? "Port di server" : "Port di PC ini";
             destTitle.Text = f.Kind == ForwardKind.Remote ? "Tujuan di sisi PC ini" : "Tujuan (dilihat dari server)";
             destRow.Visibility = destTitle.Visibility = f.Kind == ForwardKind.Dynamic ? Visibility.Collapsed : Visibility.Visible;
+            RenderExposure();
         }
         RenderKind();
         ContentDialog? d = null;
         var groupCopies = string.IsNullOrEmpty(original.Id) ? (IReadOnlyList<PortForward>)[] : M.CopiesOf(original);
         var (teamCard, isRo, teamSel) = TeamUi.ScopePickerMulti(TeamRecordKind.PortForward, f.Id, f.TeamId, f.ProposedTeamId, false, false,
             _ => d?.Hide(), M.WritableTeamIds(groupCopies, x => x.TeamId));
-        var content = Ui.Col(10, teamCard, label, host, kindBox, explain, bindTitle, Ui.Columns("*,Auto", 8, bindAddr, bindPort), destTitle, destRow);
+        var content = Ui.Col(10, teamCard, label, host, kindBox, explain, bindTitle, Ui.Columns("*,Auto", 8, bindAddr, bindPort), exposure, destTitle, destRow);
         content.Width = 460;
         d = Ui.Dialog(string.IsNullOrEmpty(original.Id) ? "Aturan baru" : "Edit aturan", new ScrollViewer { Content = content, MaxHeight = 540 }, isRo ? null : "Simpan");
         if (await d.ShowAsync() != ContentDialogResult.Primary || isRo) return;
