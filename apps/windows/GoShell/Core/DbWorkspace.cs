@@ -734,6 +734,9 @@ internal sealed class DbWorkspace : IDisposable
         Raise();
     }
 
+    /// <summary>Hasil BuildStagedSqlAsync terakhir mengubah/menghapus baris pada tabel tanpa primary key.</summary>
+    public bool StagedWithoutPk { get; private set; }
+
     public async Task<List<string>> BuildStagedSqlAsync()
     {
         var statements = new List<string>();
@@ -767,7 +770,7 @@ internal sealed class DbWorkspace : IDisposable
         }
 
         var tbl = QualTable(t.Schema, t.Name);
-        var limitOne = pkCols.Count == 0 && Conn.Engine is DbEngine.Mysql or DbEngine.Mariadb ? " LIMIT 1" : "";
+        StagedWithoutPk = pkCols.Count == 0 && (StagedCells.Count > 0 || StagedDeletes.Count > 0);
 
         // 0. INSERT untuk baris baru inline (hijau ala DBX / TablePlus)
         foreach (var ins in StagedInserts)
@@ -789,14 +792,14 @@ internal sealed class DbWorkspace : IDisposable
             if (StagedDeletes.Contains(grp.Key) || grp.Key >= Page.Rows.Length) continue;
             var sets = grp.OrderBy(kv => kv.Key.Col)
                 .Select(kv => $"{QuoteIdent(Page.Columns[kv.Key.Col])} = {SqlLiteral(kv.Value)}");
-            statements.Add($"UPDATE {tbl} SET {string.Join(", ", sets)} WHERE {BuildWhere(Page.Rows[grp.Key])}{limitOne};");
+            statements.Add(SqlText.UpdateOne(tbl, string.Join(", ", sets), BuildWhere(Page.Rows[grp.Key]), Dialect, pkCols.Count > 0));
         }
 
         // 2. DELETE per baris yang ditandai hapus
         foreach (var rowIdx in StagedDeletes.OrderBy(x => x))
         {
             if (rowIdx < 0 || rowIdx >= Page.Rows.Length) continue;
-            statements.Add($"DELETE FROM {tbl} WHERE {BuildWhere(Page.Rows[rowIdx])}{limitOne};");
+            statements.Add(SqlText.DeleteOne(tbl, BuildWhere(Page.Rows[rowIdx]), Dialect, pkCols.Count > 0));
         }
 
         return statements;

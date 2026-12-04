@@ -1587,8 +1587,9 @@ internal sealed class ApiClientPage : PageBase
 
     private void ReportError(Exception e)
     {
-        try { File.AppendAllText(Path.Combine(Config.LocalDir, "error.log"), $"{DateTime.Now:O} [API Client] {e}\n\n"); } catch { }
-        M.Flash("API Client: " + e.Message);
+        // Rahasia (token di URL, header Authorization, user:pass@) disamarkan sebelum masuk error.log
+        try { File.AppendAllText(Path.Combine(Config.LocalDir, "error.log"), $"{DateTime.Now:O} [API Client] {LogRedact.Apply(e.ToString())}\n\n"); } catch { }
+        M.Flash("API Client: " + LogRedact.Apply(e.Message));
     }
 
     private async Task RunCollectionDialog(string colName, List<ApiRequestItem> reqs)

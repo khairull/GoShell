@@ -61,6 +61,38 @@ internal static class SqlText
         return $"SELECT * FROM {qualifiedTable}{ord} LIMIT {limit} OFFSET {offset};";
     }
 
+    /// <summary>
+    /// UPDATE satu baris. Dengan primary key, WHERE sudah unik. Tanpa primary key, baris kembar bisa ikut terubah,
+    /// jadi dibatasi satu baris per dialek: MySQL <c>LIMIT 1</c>, SQL Server <c>TOP (1)</c>, PostgreSQL lewat <c>ctid</c>,
+    /// SQLite lewat <c>rowid</c>.
+    /// </summary>
+    public static string UpdateOne(string table, string sets, string where, SqlDialect d, bool hasPk)
+    {
+        if (hasPk) return $"UPDATE {table} SET {sets} WHERE {where};";
+        return d switch
+        {
+            SqlDialect.MySql => $"UPDATE {table} SET {sets} WHERE {where} LIMIT 1;",
+            SqlDialect.SqlServer => $"UPDATE TOP (1) {table} SET {sets} WHERE {where};",
+            SqlDialect.Postgres => $"UPDATE {table} SET {sets} WHERE ctid = (SELECT ctid FROM {table} WHERE {where} LIMIT 1);",
+            SqlDialect.Sqlite => $"UPDATE {table} SET {sets} WHERE rowid = (SELECT rowid FROM {table} WHERE {where} LIMIT 1);",
+            _ => $"UPDATE {table} SET {sets} WHERE {where};",
+        };
+    }
+
+    /// <summary>DELETE satu baris; aturan pembatasan sama dengan <see cref="UpdateOne"/>.</summary>
+    public static string DeleteOne(string table, string where, SqlDialect d, bool hasPk)
+    {
+        if (hasPk) return $"DELETE FROM {table} WHERE {where};";
+        return d switch
+        {
+            SqlDialect.MySql => $"DELETE FROM {table} WHERE {where} LIMIT 1;",
+            SqlDialect.SqlServer => $"DELETE TOP (1) FROM {table} WHERE {where};",
+            SqlDialect.Postgres => $"DELETE FROM {table} WHERE ctid = (SELECT ctid FROM {table} WHERE {where} LIMIT 1);",
+            SqlDialect.Sqlite => $"DELETE FROM {table} WHERE rowid = (SELECT rowid FROM {table} WHERE {where} LIMIT 1);",
+            _ => $"DELETE FROM {table} WHERE {where};",
+        };
+    }
+
     /// <summary>Pembuka berkas dump sesuai dialek (MySQL: matikan cek foreign key agar urutan tabel tidak masalah).</summary>
     public static string DumpPrologue(SqlDialect d) => d switch
     {

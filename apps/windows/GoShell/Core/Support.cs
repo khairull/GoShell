@@ -157,6 +157,8 @@ internal static class Settings
     public const string History = "terminal.history";                    // simpan riwayat perintah (default aktif)
     public const string LocalShell = "terminal.localShell";              // shell bawaan tab terminal lokal
     public const string AutoLockMinutes = "security.autoLockMinutes";    // kunci vault otomatis saat idle N menit (0 = mati)
+    /// <summary>Bawaan kunci otomatis: 15 menit (sebelumnya mati). Pengguna tetap bisa memilih "Tidak pernah".</summary>
+    public const int AutoLockDefault = 15;
     public const string LockOnSessionLock = "security.lockOnSessionLock";// kunci vault saat layar Windows dikunci (Win+L)
     public const string HideFromCapture = "security.hideFromCapture";    // sembunyikan jendela dari tangkapan layar / screen-share
     public const string TunnelAutoReconnect = "tunnels.autoReconnect";   // sambung ulang otomatis port forwarding bila putus

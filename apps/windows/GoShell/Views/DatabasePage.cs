@@ -678,7 +678,17 @@ internal sealed class DatabasePage : PageBase
         var sqls = await ws.BuildStagedSqlAsync();
         var tb = new TextBox { IsReadOnly = true, AcceptsReturn = true, FontFamily = Theme.MonoFont, FontSize = 12, Height = 260, Width = 580 };
         tb.Text = string.Join("\r\n", sqls);
-        var dlg = Ui.Dialog($"Pratinjau SQL ({sqls.Count} pernyataan)", tb, "Eksekusi Sekarang", "Tutup");
+        UIElement body = tb;
+        if (ws.StagedWithoutPk)
+        {
+            var warn = Ui.Text(ws.Dialect is SqlDialect.Other or SqlDialect.ClickHouse
+                    ? "⚠ Tabel ini tidak punya primary key. Baris lain yang isinya sama persis bisa ikut terubah/terhapus."
+                    : "⚠ Tabel ini tidak punya primary key. Tiap perubahan dibatasi satu baris, tetapi bila ada baris kembar, baris yang terkena bisa bukan yang Anda lihat.",
+                12, fg: Theme.Brush("#F97316"), wrap: true);
+            warn.MaxWidth = 580;
+            body = Ui.Col(8, warn, tb);
+        }
+        var dlg = Ui.Dialog($"Pratinjau SQL ({sqls.Count} pernyataan)", body, "Eksekusi Sekarang", "Tutup");
         if (await dlg.ShowAsync() == ContentDialogResult.Primary) await CommitStaged(ws);
     }
 

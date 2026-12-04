@@ -180,7 +180,7 @@ public sealed partial class MainWindow : Window
         _idleTimer.Tick += (_, _) =>
         {
             if (App.Model.Phase != Phase.Main) return;
-            var mins = Settings.Int(Settings.AutoLockMinutes, 0);
+            var mins = Settings.Int(Settings.AutoLockMinutes, Settings.AutoLockDefault);
             if (mins <= 0) return;
             var lii = new LASTINPUTINFO { cbSize = (uint)Marshal.SizeOf<LASTINPUTINFO>() };
             if (!GetLastInputInfo(ref lii)) return;

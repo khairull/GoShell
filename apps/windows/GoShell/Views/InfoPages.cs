@@ -395,7 +395,7 @@ internal sealed class AccountPage : PageBase
         var lockBtn = Ui.Secondary("Kunci vault sekarang  (Ctrl+Shift+L)", G.Lock, M.Lock);
         var buttons = Ui.Row(8, lockBtn, clearHistory);
 
-        var autoLockChoice = Choice(Settings.AutoLockMinutes, 0,
+        var autoLockChoice = Choice(Settings.AutoLockMinutes, Settings.AutoLockDefault,
             [(0, "Tidak pernah"), (5, "5 menit"), (10, "10 menit"), (15, "15 menit"), (30, "30 menit"), (60, "1 jam")]);
         var autoLockRow = Row(G.Clock, "Kunci otomatis saat tidak aktif (idle)",
             "Kunci vault & tutup sesi otomatis bila mouse/keyboard PC tidak disentuh selama waktu ini.", autoLockChoice);
