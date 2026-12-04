@@ -303,6 +303,7 @@ export interface Preferences {
   highlightMode: HighlightMode;
   autoSudo: boolean;
   idleLockMinutes: number;
+  revealDurationSeconds: number;
 }
 
 export const defaultPreferences: Preferences = {
@@ -316,7 +317,17 @@ export const defaultPreferences: Preferences = {
   highlightMode: 'full',
   autoSudo: true,
   idleLockMinutes: 0,
+  revealDurationSeconds: 60,
 };
+
+export function getRevealDurationMs(): number {
+  try {
+    const saved = JSON.parse(localStorage.getItem('goshell-linux-preferences') ?? 'null');
+    const sec = Number(saved?.revealDurationSeconds);
+    if ([15, 30, 60, 300, 900].includes(sec)) return sec * 1000;
+  } catch {}
+  return 60_000;
+}
 
 export function errorText(error: unknown): string {
   if (typeof error === 'string') return error;

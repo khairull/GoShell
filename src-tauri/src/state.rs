@@ -282,6 +282,7 @@ pub struct Runtime {
     pub data_dir: PathBuf,
     pub workspace: Mutex<Option<Arc<Workspace>>>,
     pub lifecycle: tokio::sync::Mutex<()>,
+    pub reveal_guard: Mutex<(u32, Option<Instant>)>,
 }
 impl Runtime {
     pub fn new(data_dir: PathBuf) -> Self {
@@ -296,6 +297,7 @@ impl Runtime {
             google_login: Mutex::new(None),
             workspace: Mutex::new(None),
             lifecycle: tokio::sync::Mutex::new(()),
+            reveal_guard: Mutex::new((0, None)),
         }
     }
     pub fn work(&self) -> ApiResult<Arc<Workspace>> {

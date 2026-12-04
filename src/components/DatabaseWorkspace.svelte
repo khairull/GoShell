@@ -37,7 +37,7 @@
   } from '@lucide/svelte';
   import Modal from './Modal.svelte';
   import SqliteReader from './SqliteReader.svelte';
-  import { errorText } from '../lib/types';
+  import { errorText, getRevealDurationMs } from '../lib/types';
   import type { Host, ApiError, TeamSummary } from '../lib/types';
   import { toJsonRows, toMarkdownTable, toSqlInsert, toTsv } from '../lib/dbExport';
   import { dedupeDbConnsByIdentity } from '../lib/multiTeam';
@@ -971,7 +971,7 @@
       editRevealTimer = setTimeout(() => {
         editShowPass = false;
         if (editing) editing = { ...editing, password: undefined };
-      }, 60_000);
+      }, getRevealDurationMs());
     } catch (e) {
       editRevealError = errorText(e);
     } finally {

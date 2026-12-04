@@ -13,11 +13,13 @@
   } from '@lucide/svelte';
   import CliDictionary from './CliDictionary.svelte';
   import type { Snippet } from '../lib/types';
+  import { snippetMatchesHost } from '../lib/snippets';
 
   export type SidePanelTab = 'cli' | 'snippets' | 'history';
 
   let {
     activeTab,
+    activeHostId,
     snippets,
     history,
     hasActiveTerminal,
@@ -33,6 +35,7 @@
     confirm,
   }: {
     activeTab: SidePanelTab;
+    activeHostId?: string;
     snippets: Snippet[];
     history: string[];
     hasActiveTerminal: boolean;
@@ -50,9 +53,11 @@
 
   let snippetQuery = $state('');
   let historyQuery = $state('');
+  let showAllHostSnippets = $state(false);
 
   const filteredSnippets = $derived(
     snippets.filter(s => {
+      if (!showAllHostSnippets && !snippetMatchesHost(s.id, activeHostId)) return false;
       if (!snippetQuery.trim()) return true;
       const q = snippetQuery.toLowerCase();
       return s.label.toLowerCase().includes(q) || s.command.toLowerCase().includes(q);

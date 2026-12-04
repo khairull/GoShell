@@ -280,7 +280,39 @@
     context = null;
   }
 
+  // Auto-Reconnect SSH (3x cepat: 3s, 6s, 10s + 3x tiap 60s)
+  const RECONNECT_SCHEDULE = [3, 6, 10, 60, 60, 60];
+  let reconnectAttempt = $state(0);
+  let reconnectCountdown = $state(0);
+  let reconnectTimer: ReturnType<typeof setInterval> | undefined;
+
+  function stopAutoReconnect() {
+    clearInterval(reconnectTimer);
+    reconnectTimer = undefined;
+    reconnectCountdown = 0;
+  }
+
+  function scheduleAutoReconnect() {
+    if (destroyed || tab.kind !== 'ssh' || reconnectAttempt >= RECONNECT_SCHEDULE.length) return;
+    stopAutoReconnect();
+    const delaySec = RECONNECT_SCHEDULE[reconnectAttempt];
+    reconnectAttempt += 1;
+    reconnectCountdown = delaySec;
+    reconnectTimer = setInterval(() => {
+      if (destroyed) {
+        stopAutoReconnect();
+        return;
+      }
+      reconnectCountdown -= 1;
+      if (reconnectCountdown <= 0) {
+        stopAutoReconnect();
+        void connect();
+      }
+    }, 1000);
+  }
+
   async function connect() {
+    stopAutoReconnect();
     if (opening || destroyed || !term) return;
     opening = true;
     connectionMessage = 'Menghubungkan sesi…';
@@ -333,6 +365,9 @@
           ? 'Sesi berakhir: ' + event.error.replace(/[\x00-\x1f\x7f]/g, '')
           : 'Sesi ditutup' + (event.exit_code !== null ? ` · exit ${event.exit_code}` : '');
         sessionId = '';
+        if (event.error && tab.kind === 'ssh') {
+          scheduleAutoReconnect();
+        }
       }
     };
     try {
@@ -353,6 +388,8 @@
         return;
       }
       sessionId = id;
+      reconnectAttempt = 0;
+      stopAutoReconnect();
       if (lastAck) void invoke('terminal_ack', { sessionId, seq: lastAck }).catch(() => {});
       connectionMessage = '';
       onstate('connected');
@@ -367,6 +404,9 @@
       if (!destroyed) {
         onstate('error');
         connectionMessage = errorText(e).replace(/[\x00-\x1f\x7f]/g, '');
+        if (tab.kind === 'ssh' && error.code !== 'auth' && error.code !== 'unknown_host') {
+          scheduleAutoReconnect();
+        }
       }
     } finally {
       opening = false;
@@ -567,6 +607,7 @@
 
   onDestroy(() => {
     destroyed = true;
+    stopAutoReconnect();
     clearTimeout(copyTimer);
     clearTimeout(sudoNoticeTimer);
     if (sessionId || pendingId) void invoke('terminal_close', { sessionId: sessionId || pendingId }).catch(() => {});
@@ -689,6 +730,14 @@
 
   {#if sudoNotice}
     <div class="terminal-notice" role="status">{sudoNotice}</div>
+  {:else if reconnectCountdown > 0}
+    <div class="terminal-notice error" style="display:flex;align-items:center;gap:10px;justify-content:space-between" role="status">
+      <span>{connectionMessage} · Menyambung ulang ({reconnectAttempt}/{RECONNECT_SCHEDULE.length}) dalam {reconnectCountdown} dtk…</span>
+      <span class="row-actions">
+        <button class="button primary small" onclick={() => { stopAutoReconnect(); void connect(); }}>Sambung Sekarang</button>
+        <button class="button secondary small" onclick={stopAutoReconnect}>Hentikan</button>
+      </span>
+    </div>
   {:else if connectionMessage}
     <div class="terminal-notice" class:error={tab.state === 'error'} role="status">{connectionMessage}</div>
   {/if}

@@ -65,7 +65,12 @@
   import HelpModal from './components/HelpModal.svelte';
   import TerminalSidePanel from './components/TerminalSidePanel.svelte';
   import type { SidePanelTab } from './components/TerminalSidePanel.svelte';
-  import { extractSnippetParams, renderSnippetCommand } from './lib/snippets';
+  import {
+    extractSnippetParams,
+    getSnippetHostScope,
+    renderSnippetCommand,
+    setSnippetHostScope,
+  } from './lib/snippets';
   import type { SnippetParam } from './lib/snippets';
   import Modal from './components/Modal.svelte';
   import TerminalPane from './components/TerminalPane.svelte';
@@ -195,6 +200,7 @@
   let snippetId = $state('');
   let snippetLabel = $state('');
   let snippetCommand = $state('');
+  let snippetHostId = $state('');
   let snippetBusy = $state(false);
   let oldPassword = $state('');
   let newPassword = $state('');
@@ -687,6 +693,7 @@
     snippetId = snippet?.id ?? '';
     snippetLabel = snippet?.label ?? '';
     snippetCommand = snippet?.command ?? '';
+    snippetHostId = snippet?.id ? getSnippetHostScope(snippet.id) : '';
     dialog = 'snippet';
   }
 
@@ -694,7 +701,8 @@
     e.preventDefault();
     snippetBusy = true;
     try {
-      await invoke('snippet_save', { id: snippetId, label: snippetLabel, command: snippetCommand });
+      const saved = await invoke<Snippet>('snippet_save', { id: snippetId, label: snippetLabel, command: snippetCommand });
+      if (saved?.id) setSnippetHostScope(saved.id, snippetHostId);
       await refresh();
       dialog = null;
     } catch (e) {
@@ -930,6 +938,9 @@
           idleLockMinutes: [0, 5, 15, 30, 60].includes(Number(saved.idleLockMinutes))
             ? Number(saved.idleLockMinutes)
             : 0,
+          revealDurationSeconds: [15, 30, 60, 300, 900].includes(Number(saved.revealDurationSeconds))
+            ? Number(saved.revealDurationSeconds)
+            : 60,
           autoSyncMinutes: [0, 1, 5, 15, 30].includes(Number(saved.autoSyncMinutes))
             ? Number(saved.autoSyncMinutes)
             : 0,
@@ -1415,6 +1426,7 @@
               {#if sidePanel && page === 'terminal'}
                 <TerminalSidePanel
                   activeTab={sidePanel}
+                  activeHostId={activeConnectedTab?.hostId}
                   {snippets}
                   history={tabHistory[activeTab] ?? []}
                   hasActiveTerminal={!!activeConnectedTab}
@@ -1427,6 +1439,7 @@
                     snippetId = '';
                     snippetLabel = cmd.slice(0, 48);
                     snippetCommand = cmd;
+                    snippetHostId = activeConnectedTab?.hostId ?? '';
                     dialog = 'snippet';
                   }}
                   onclearhistory={() => {
@@ -1872,6 +1885,16 @@
                 </select>
               </div>
               <div class="setting-row">
+                <div><strong>Lama kata sandi terlihat</strong><p>Otomatis disembunyikan setelah verifikasi Master Password (5× salah = jeda 30 dtk).</p></div>
+                <select aria-label="Durasi tampil kata sandi" bind:value={preferences.revealDurationSeconds}>
+                  <option value={15}>15 detik</option>
+                  <option value={30}>30 detik</option>
+                  <option value={60}>1 menit</option>
+                  <option value={300}>5 menit</option>
+                  <option value={900}>15 menit</option>
+                </select>
+              </div>
+              <div class="setting-row">
                 <div><strong>Kunci ruang kerja</strong><p>Menutup terminal, SFTP, dan database yang terbuka.</p></div>
                 <button class="button small secondary" onclick={lock}><LockKeyhole size={15} />Kunci vault</button>
               </div>
@@ -2027,6 +2050,13 @@
     <form onsubmit={saveSnippet}>
       <div class="form-body">
         <label>Nama snippet<input bind:value={snippetLabel} required maxlength="128" placeholder="Contoh: Periksa layanan" data-initial-focus /></label>
+        <label>
+          Cakupan server
+          <select bind:value={snippetHostId}>
+            <option value="">Global (Semua server)</option>
+            {#each hosts as h}<option value={h.id}>{h.label || h.hostname} ({h.username}@{h.hostname})</option>{/each}
+          </select>
+        </label>
         <label>
           Perintah
           <textarea bind:value={snippetCommand} required rows="7" class="code-input" spellcheck="false" placeholder="systemctl status nginx"></textarea>

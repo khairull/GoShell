@@ -4,7 +4,7 @@
   import { invoke } from '@tauri-apps/api/core';
   import { untrack, onDestroy } from 'svelte';
   import type { Auth, Host, HostDraft, Key } from '../lib/types';
-  import { errorText } from '../lib/types';
+  import { errorText, getRevealDurationMs } from '../lib/types';
 
   let { host, hosts, keys, onsave, onclose, onconnect }: { host: Host | null; hosts: Host[]; keys: Key[]; onsave: (draft: HostDraft) => Promise<Host>; onclose: () => void; onconnect:(host:Host)=>void } = $props();
 
@@ -65,7 +65,7 @@
       revealTimer = setTimeout(() => {
         showPassword = false;
         if (!passwordChanged) password = '';
-      }, 60_000);
+      }, getRevealDurationMs());
     } catch (e) {
       revealError = errorText(e);
     } finally {

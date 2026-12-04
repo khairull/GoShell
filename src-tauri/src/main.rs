@@ -66,6 +66,8 @@ fn main() {
                 use std::os::unix::fs::PermissionsExt;
                 let _ = std::fs::set_permissions(&data_dir, std::fs::Permissions::from_mode(0o700));
             }
+            // Bersihkan sisa berkas sementara relay SFTP antar server dari sesi sebelumnya
+            let _ = std::fs::remove_dir_all(data_dir.join("sftp-relay"));
             app.manage(state::Runtime::new(data_dir));
             Ok(())
         })
@@ -211,6 +213,7 @@ fn main() {
             api::sftp_mkdir,
             api::sftp_upload,
             api::sftp_download,
+            api::sftp_relay_transfer,
             api::sftp_close,
             api::transfer_cancel,
             api::database_open,

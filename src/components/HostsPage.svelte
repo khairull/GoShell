@@ -27,7 +27,7 @@
   } from '@lucide/svelte';
   import Modal from './Modal.svelte';
   import type { ApiError, Host, ServerUpdateInfo, Tab, TeamSummary } from '../lib/types';
-  import { errorText } from '../lib/types';
+  import { errorText, getRevealDurationMs } from '../lib/types';
   import { dedupeHostsByIdentity } from '../lib/multiTeam';
 
   let {
@@ -103,7 +103,7 @@
       clearTimeout(revealTimer);
       revealTimer = setTimeout(() => {
         revealSecret = '';
-      }, 60_000);
+      }, getRevealDurationMs());
     } catch (err) {
       revealError = errorText(err);
     } finally {

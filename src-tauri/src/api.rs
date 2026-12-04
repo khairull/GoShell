@@ -780,6 +780,114 @@ pub async fn sftp_download(
 }
 
 #[tauri::command]
+pub async fn sftp_relay_transfer(
+    state: State<'_, Runtime>,
+    source_session_id: String,
+    source_path: String,
+    target_session_id: String,
+    target_dir: String,
+    folder: Option<bool>,
+    transfer_id: String,
+    output: Channel<TransferEvent>,
+) -> ApiResult<bool> {
+    let work = state.work()?;
+    if source_session_id == target_session_id {
+        return Err(ApiError::new(
+            "invalid",
+            "Sesi server sumber dan tujuan tidak boleh sama",
+        ));
+    }
+    let src_client = sftp(&work, &source_session_id)?;
+    let dst_client = sftp(&work, &target_session_id)?;
+    let is_folder = folder.unwrap_or(false);
+
+    let name = source_path
+        .rsplit('/')
+        .next()
+        .filter(|n| !n.is_empty() && *n != "." && *n != "..")
+        .ok_or_else(|| ApiError::new("invalid", "Nama berkas/folder sumber tidak valid"))?
+        .to_string();
+
+    let relay_root = state.data_dir.join("sftp-relay").join(uuid::Uuid::new_v4().to_string());
+    fs::create_dir_all(&relay_root)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&relay_root, fs::Permissions::from_mode(0o700));
+    }
+
+    let local_stage = relay_root.join(&name);
+    let cancel = work.cancel.child_token();
+    work.transfers
+        .lock()
+        .unwrap()
+        .insert(transfer_id.clone(), cancel.clone());
+
+    let p_down = Arc::new(Progress {
+        id: transfer_id.clone(),
+        cancel: cancel.clone(),
+        output: output.clone(),
+        last: AtomicU64::new(0),
+    });
+
+    let dl_res = if is_folder {
+        src_client
+            .download_tree(
+                source_path.clone(),
+                local_stage.to_string_lossy().into(),
+                p_down,
+            )
+            .await
+    } else {
+        src_client
+            .download_file(
+                source_path.clone(),
+                local_stage.to_string_lossy().into(),
+                p_down,
+            )
+            .await
+    }
+    .map_err(|e| work.error(e));
+
+    let final_res = match dl_res {
+        Err(e) => Err(e),
+        Ok(_) => {
+            let p_up = Arc::new(Progress {
+                id: transfer_id.clone(),
+                cancel: cancel.clone(),
+                output,
+                last: AtomicU64::new(0),
+            });
+            let remote_dest = if target_dir.ends_with('/') {
+                format!("{target_dir}{name}")
+            } else {
+                format!("{target_dir}/{name}")
+            };
+            if is_folder {
+                dst_client
+                    .upload_tree(local_stage.to_string_lossy().into(), remote_dest, p_up)
+                    .await
+            } else {
+                dst_client
+                    .upload_file(local_stage.to_string_lossy().into(), remote_dest, p_up)
+                    .await
+            }
+            .map_err(|e| work.error(e))
+        }
+    };
+
+    work.transfers.lock().unwrap().remove(&transfer_id);
+    let _ = fs::remove_dir_all(&relay_root);
+    work.vault.audit(
+        "sftp.relay".into(),
+        name,
+        format!("{source_path} -> {target_dir}"),
+        final_res.is_ok(),
+    );
+    final_res.map(|_| true)
+}
+
+#[tauri::command]
 pub async fn sftp_close(state: State<'_, Runtime>, session_id: String) -> ApiResult<()> {
     let work = state.work()?;
     work.sftp_hosts.lock().unwrap().remove(&session_id);
@@ -892,6 +1000,51 @@ pub fn database_close(state: State<'_, Runtime>, database_id: String) -> ApiResu
     Ok(())
 }
 
+async fn verify_reveal_password(
+    state: &Runtime,
+    vault: std::sync::Arc<goshell_core::Vault>,
+    master_password: String,
+    target: String,
+) -> ApiResult<()> {
+    {
+        let mut guard = state.reveal_guard.lock().unwrap();
+        if let Some(until) = guard.1 {
+            let now = std::time::Instant::now();
+            if now < until {
+                let secs = (until - now).as_secs().max(1);
+                return Err(ApiError::new(
+                    "rate_limit",
+                    format!("Terlalu banyak percobaan salah. Coba lagi dalam {secs} detik."),
+                ));
+            }
+            guard.0 = 0;
+            guard.1 = None;
+        }
+    }
+    let pw = Zeroizing::new(master_password);
+    let v_clone = vault.clone();
+    let ok = blocking(move || Ok(v_clone.verify_password(pw.to_string()))).await?;
+    if !ok {
+        let mut guard = state.reveal_guard.lock().unwrap();
+        guard.0 = guard.0.saturating_add(1);
+        let msg = if guard.0 >= 5 {
+            guard.1 = Some(std::time::Instant::now() + Duration::from_secs(30));
+            "Master password salah 5×. Tunggu 30 detik sebelum mencoba lagi."
+        } else {
+            "Master password tidak cocok"
+        };
+        vault.audit("secret.reveal".into(), target, msg.into(), false);
+        return Err(ApiError::new("auth", msg));
+    }
+    {
+        let mut guard = state.reveal_guard.lock().unwrap();
+        guard.0 = 0;
+        guard.1 = None;
+    }
+    vault.audit("secret.reveal".into(), target, "Kata sandi ditampilkan".into(), true);
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn vault_reveal_host_password(
     state: State<'_, Runtime>,
@@ -899,12 +1052,7 @@ pub async fn vault_reveal_host_password(
     master_password: String,
 ) -> ApiResult<String> {
     let w = state.work()?;
-    let vault = w.vault.clone();
-    let pw = Zeroizing::new(master_password);
-    let ok = blocking(move || Ok(vault.verify_password(pw.to_string()))).await?;
-    if !ok {
-        return Err(ApiError::new("auth", "Master password tidak cocok"));
-    }
+    verify_reveal_password(&state, w.vault.clone(), master_password, format!("host:{host_id}")).await?;
     let host = w
         .vault
         .hosts()
@@ -925,12 +1073,7 @@ pub async fn vault_reveal_db_password(
     master_password: String,
 ) -> ApiResult<String> {
     let w = state.work()?;
-    let vault = w.vault.clone();
-    let pw = Zeroizing::new(master_password);
-    let ok = blocking(move || Ok(vault.verify_password(pw.to_string()))).await?;
-    if !ok {
-        return Err(ApiError::new("auth", "Master password tidak cocok"));
-    }
+    verify_reveal_password(&state, w.vault.clone(), master_password, format!("db:{db_id}")).await?;
     let conn = w
         .vault
         .databases()

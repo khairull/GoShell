@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, onDestroy } from 'svelte';
-  import { invoke } from '@tauri-apps/api/core';
+  import { Channel, invoke } from '@tauri-apps/api/core';
   import {
     Play,
     Pause,
@@ -24,7 +24,7 @@
     Save,
   } from '@lucide/svelte';
   import Modal from './Modal.svelte';
-  import type { ApiError, FileEntry, Host, Transfer } from '../lib/types';
+  import type { ApiError, FileEntry, Host, Transfer, TransferEvent } from '../lib/types';
   import { bytes, errorText } from '../lib/types';
 
   let {
@@ -58,6 +58,130 @@
   let localBase = $state('');
   let localFiles = $state<FileEntry[]>([]);
   let localSelected = $state<FileEntry | null>(null);
+
+  // SFTP Antar Server (Panel kiri dapat memilih PC Lokal atau Server SSH kedua)
+  let leftSource = $state('local'); // 'local' atau host.id
+  let leftSessionId = $state('');
+  let leftPath = $state('/');
+  let leftPathInput = $state('/');
+  let leftFiles = $state<FileEntry[]>([]);
+  let leftSelected = $state<FileEntry | null>(null);
+  let leftBusy = $state(false);
+  let relayBusy = $state(false);
+
+  async function disconnectLeft() {
+    if (!leftSessionId) return;
+    const sid = leftSessionId;
+    leftSessionId = '';
+    leftFiles = [];
+    leftSelected = null;
+    await invoke('sftp_close', { sessionId: sid }).catch(() => {});
+  }
+
+  async function connectLeft(targetHostId: string) {
+    await disconnectLeft();
+    if (!targetHostId || targetHostId === 'local') {
+      leftSource = 'local';
+      return;
+    }
+    leftSource = targetHostId;
+    leftBusy = true;
+    try {
+      const opened = await invoke<{ sessionId: string; home: string }>('sftp_open', {
+        hostId: targetHostId,
+      });
+      leftSessionId = opened.sessionId;
+      leftPath = opened.home || '/';
+      leftPathInput = leftPath;
+      await listLeft(leftPath);
+    } catch (e) {
+      if ((e as ApiError).challenge && (await requestTrust(e as ApiError))) {
+        leftBusy = false;
+        return connectLeft(targetHostId);
+      }
+      onerror(errorText(e));
+      leftSource = 'local';
+    } finally {
+      leftBusy = false;
+    }
+  }
+
+  async function listLeft(target = leftPath) {
+    if (!leftSessionId) return;
+    leftBusy = true;
+    try {
+      leftFiles = await invoke<FileEntry[]>('sftp_list', {
+        sessionId: leftSessionId,
+        path: target,
+      });
+      leftPath = target;
+      leftPathInput = target;
+      leftSelected = null;
+    } catch (e) {
+      onerror(errorText(e));
+    } finally {
+      leftBusy = false;
+    }
+  }
+
+  function leftParent() {
+    if (leftPath === '/') return;
+    const next = leftPath.replace(/\/+$/, '').split('/').slice(0, -1).join('/') || '/';
+    void listLeft(next);
+  }
+
+  async function relayTransfer(direction: 'left-to-right' | 'right-to-left') {
+    if (!leftSessionId || !sessionId || relayBusy) return;
+    const item = direction === 'left-to-right' ? leftSelected : selected;
+    if (!item || item.isSymlink) return;
+    const sourceSessionId = direction === 'left-to-right' ? leftSessionId : sessionId;
+    const targetSessionId = direction === 'left-to-right' ? sessionId : leftSessionId;
+    const targetDir = direction === 'left-to-right' ? path : leftPath;
+    const tid = crypto.randomUUID();
+    const label = `${item.name} (${direction === 'left-to-right' ? 'Kiri → Kanan' : 'Kanan → Kiri'})`;
+
+    relayBusy = true;
+    transfers = [
+      {
+        id: tid,
+        file: label,
+        done: 0,
+        total: Math.max(1, item.size || 1),
+        folder: item.isDir,
+        state: 'running',
+      },
+      ...transfers,
+    ];
+
+    const channel = new Channel<TransferEvent>();
+    channel.onmessage = ev => {
+      transfers = transfers.map(t =>
+        t.id === tid ? { ...t, done: ev.done, total: Math.max(1, ev.total || t.total), file: label } : t
+      );
+    };
+
+    try {
+      await invoke('sftp_relay_transfer', {
+        sourceSessionId,
+        sourcePath: item.path,
+        targetSessionId,
+        targetDir,
+        folder: item.isDir,
+        transferId: tid,
+        output: channel,
+      });
+      transfers = transfers.map(t => (t.id === tid ? { ...t, state: 'done', done: t.total } : t));
+      onsuccess(`Transfer antar server selesai: ${item.name}`);
+      if (direction === 'left-to-right') await list(path);
+      else await listLeft(leftPath);
+    } catch (e) {
+      const msg = errorText(e);
+      transfers = transfers.map(t => (t.id === tid ? { ...t, state: 'error', error: msg } : t));
+      onerror(msg);
+    } finally {
+      relayBusy = false;
+    }
+  }
 
   // Built-in SFTP text editor (<= 1 MiB)
   let textEditorPath = $state<string | null>(null);
@@ -413,6 +537,7 @@
     clearInterval(jobsTimer);
     autoDrain = false;
     if (sessionId) void invoke('sftp_close', { sessionId }).catch(() => {});
+    if (leftSessionId) void invoke('sftp_close', { sessionId: leftSessionId }).catch(() => {});
   });
 </script>
 
@@ -449,9 +574,72 @@
 <div class="sftp-panels">
   <section class="file-panel panel local-panel">
     <div class="file-panel-heading">
-      <HardDrive size={17} /><strong>Perangkat ini</strong><span class="badge neutral">Lokal</span>
+      {#if leftSource === 'local'}<HardDrive size={17} />{:else}<Server size={17} />{/if}
+      <select
+        aria-label="Sumber panel kiri SFTP"
+        style="flex:1;min-width:120px;height:28px;font-size:12px;padding:0 8px"
+        value={leftSource}
+        disabled={leftBusy || relayBusy}
+        onchange={e => void connectLeft(e.currentTarget.value)}
+      >
+        <option value="local">Perangkat ini (Lokal)</option>
+        {#each hosts as h}
+          <option value={h.id}>Server: {h.label || h.hostname} ({h.username}@{h.hostname})</option>
+        {/each}
+      </select>
+      <span class="badge" class:success={leftSource !== 'local' && !!leftSessionId} class:neutral={leftSource === 'local' || !leftSessionId}>
+        {leftSource === 'local' ? 'Lokal' : leftSessionId ? 'Server' : 'Menghubungkan…'}
+      </span>
     </div>
-    {#if localRoot}
+    {#if leftSource !== 'local'}
+      <div class="file-toolbar">
+        <button class="icon-button" aria-label="Folder induk server kiri" disabled={!leftSessionId || leftPath === '/'} onclick={leftParent}>
+          <ArrowUp size={17} />
+        </button>
+        <form onsubmit={e => { e.preventDefault(); void listLeft(leftPathInput); }}>
+          <input aria-label="Path server kiri" bind:value={leftPathInput} disabled={!leftSessionId} />
+        </form>
+        <button class="icon-button" aria-label="Muat ulang server kiri" disabled={!leftSessionId || leftBusy} onclick={() => void listLeft()}>
+          <RefreshCw size={16} class={leftBusy ? 'spin' : ''} />
+        </button>
+      </div>
+      {#if leftSessionId}
+        <div class="file-list">
+          <div class="file-table-heading"><span>Nama</span><span>Ukuran</span></div>
+          {#each leftFiles as f}
+            <button
+              class="file-row"
+              class:selected={leftSelected?.path === f.path}
+              onclick={() => (leftSelected = f)}
+              ondblclick={() => (f.isDir && !f.isSymlink ? listLeft(f.path) : undefined)}
+            >
+              <span>
+                {#if f.isSymlink}<Link size={16} />{:else if f.isDir}<Folder size={17} />{:else}<File size={16} />{/if}
+                {f.name}
+              </span>
+              <span>{f.isDir ? '—' : bytes(f.size)}</span>
+            </button>
+          {/each}
+        </div>
+        <div class="file-bottom">
+          <span>{leftFiles.length} item</span>
+          <button
+            class="button primary small"
+            disabled={!sessionId || !leftSelected || leftSelected.isSymlink || relayBusy}
+            title="Transfer berkas/folder langsung ke server kanan via relay lokal sementara"
+            onclick={() => void relayTransfer('left-to-right')}
+          >
+            <Upload size={14} />{relayBusy ? 'Mengirim…' : 'Kirim ke Kanan →'}
+          </button>
+        </div>
+      {:else}
+        <div class="compact-empty sftp-empty">
+          <RefreshCw size={26} class="spin" />
+          <p>Menghubungkan SFTP server kiri…</p>
+        </div>
+      {/if}
+      <div class="local-note">{@render LockMark()} Transfer antar server lewat relay lokal sementara yang langsung dihapus.</div>
+    {:else if localRoot}
       <div class="file-toolbar">
         <button class="icon-button" aria-label="Folder lokal induk" disabled={localPath === localBase} onclick={localParent}>
           <ArrowUp size={17} />
@@ -584,13 +772,25 @@
             <Trash2 size={14} />
           </button>
         </div>
-        <button
-          class="button small secondary"
-          disabled={!selected || selected.isSymlink}
-          onclick={() => selected && transfer('download', selected)}
-        >
-          <Download size={14} />Unduh {selected?.isDir ? 'folder' : 'berkas'}
-        </button>
+        <div class="row-actions">
+          {#if leftSource !== 'local' && leftSessionId}
+            <button
+              class="button small primary"
+              disabled={!selected || selected.isSymlink || relayBusy}
+              title="Transfer berkas/folder ke server kiri via relay lokal sementara"
+              onclick={() => void relayTransfer('right-to-left')}
+            >
+              ← Kirim ke Kiri
+            </button>
+          {/if}
+          <button
+            class="button small secondary"
+            disabled={!selected || selected.isSymlink}
+            onclick={() => selected && transfer('download', selected)}
+          >
+            <Download size={14} />Unduh {selected?.isDir ? 'folder' : 'berkas'}
+          </button>
+        </div>
       </div>
     {:else}
       <div class="compact-empty sftp-empty">

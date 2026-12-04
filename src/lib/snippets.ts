@@ -27,3 +27,36 @@ export function renderSnippetCommand(command: string, values: Record<string, str
     return (def ?? '').trim();
   });
 }
+
+const SCOPE_KEY = 'goshell-linux-snippet-scopes';
+
+export function loadSnippetScopes(): Record<string, string> {
+  try {
+    const raw = localStorage.getItem(SCOPE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+export function getSnippetHostScope(snippetId: string): string {
+  return loadSnippetScopes()[snippetId] ?? '';
+}
+
+export function setSnippetHostScope(snippetId: string, hostId: string) {
+  if (!snippetId) return;
+  try {
+    const map = loadSnippetScopes();
+    if (hostId) map[snippetId] = hostId;
+    else delete map[snippetId];
+    localStorage.setItem(SCOPE_KEY, JSON.stringify(map));
+  } catch {}
+}
+
+export function snippetMatchesHost(snippetId: string, activeHostId?: string): boolean {
+  const scope = getSnippetHostScope(snippetId);
+  if (!scope) return true; // Global (semua server)
+  return !!activeHostId && scope === activeHostId;
+}
