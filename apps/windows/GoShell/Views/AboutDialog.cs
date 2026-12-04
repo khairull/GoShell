@@ -25,29 +25,7 @@ internal static class AboutDialog
             Ui.Text($"{Config.Version} · core {uniffi.goshell_core.GoshellCoreMethods.CoreVersion()}", 12.5, FontWeights.SemiBold, mono: true));
 
         // Pembaruan
-        var updateValue = Ui.Row(6);
-        void FillUpdate()
-        {
-            updateValue.Children.Clear();
-            if (!Config.UpdatesConfigured)
-                updateValue.Children.Add(Ui.Text("Pembaruan otomatis tidak aktif di build ini", 12, fg: Theme.Text3));
-            else if (M.Update is { } u)
-            {
-                updateValue.Children.Add(Ui.Text($"Versi {u.Version} tersedia", 12.5, FontWeights.SemiBold, Theme.Brush(Theme.Orange)));
-                updateValue.Children.Add(Ui.Primary("Unduh", G.Download, () => { d.Hide(); _ = M.DownloadUpdate(u); }));
-            }
-            else
-            {
-                updateValue.Children.Add(Ui.Text("Versi terbaru", 12.5, fg: Theme.Brush(Theme.Green)));
-                updateValue.Children.Add(Ui.Secondary("Periksa", null, async () =>
-                {
-                    await M.CheckForUpdates(true);
-                    FillUpdate();
-                }));
-            }
-        }
-        FillUpdate();
-        var update = Row(G.Sparkle, Theme.Accent, "Pembaruan", updateValue);
+        var update = Row(G.Sparkle, Theme.Accent, "Pembaruan", Ui.Text(Config.UpdateHint, 12, fg: Theme.Text3).With(t => t.TextWrapping = TextWrapping.Wrap));
 
         // Pengembang
         var dev = Ui.Text("eLKhair Dev untuk Godigi", 12.5, FontWeights.SemiBold, Theme.Brush(Theme.Accent3));

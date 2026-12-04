@@ -31,10 +31,6 @@ internal static class Config
             .OfType<System.Reflection.AssemblyMetadataAttribute>()
             .FirstOrDefault(a => a.Key == key)?.Value?.Trim() ?? "";
 
-    /// <summary>Repo rilis resmi ("pemilik/nama") untuk updater. Diisi saat build (-p:UpdateRepo=...).</summary>
-    public static readonly string UpdateRepo = Meta("UpdateRepo");
-    /// <summary>Kunci publik Ed25519 (format OpenSSH) penanda tangan SHA256SUMS.txt. Diisi saat build (-p:UpdatePublicKey=...).</summary>
-    public static readonly string UpdatePublicKey = Meta("UpdatePublicKey");
     /// <summary>Build versi Microsoft Store (MSIX): update hanya lewat Store.</summary>
     public const bool IsStoreBuild =
 #if STORE_BUILD
@@ -42,19 +38,10 @@ internal static class Config
 #else
         false;
 #endif
-    /// <summary>Updater hanya aktif bila repo resmi DAN kunci penanda tangan ditanam di build ini (tidak pernah di versi Store).</summary>
-    public static bool UpdatesConfigured =>
-        !IsStoreBuild &&
-        System.Text.RegularExpressions.Regex.IsMatch(UpdateRepo, @"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$") && UpdatePublicKey.StartsWith("ssh-ed25519 ");
-    /// <summary>Halaman proyek, hanya bila repo resmi diatur saat build (kosong = tautan disembunyikan).
-    /// Tidak ada alamat bawaan agar app tidak mengarahkan pengguna ke repo yang bukan milik GoShell.</summary>
-    public static string RepoUrl => UpdatesConfigured ? $"https://github.com/{UpdateRepo}" : "";
-    public static string Website => RepoUrl;
-    public static string GitHub => RepoUrl;
-    public static string Issues => RepoUrl.Length > 0 ? RepoUrl + "/issues" : "";
-    public static string Releases => RepoUrl.Length > 0 ? RepoUrl + "/releases" : "";
-    public static string Privacy => RepoUrl.Length > 0 ? RepoUrl + "/blob/main/docs/PRIVASI.md" : "";
-    public static string Terms => RepoUrl.Length > 0 ? RepoUrl + "/blob/main/LICENSE" : "";
+    /// <summary>Cara mendapatkan versi baru (tidak ada updater di dalam app).</summary>
+    public static string UpdateHint => IsStoreBuild
+        ? "Diperbarui otomatis lewat Microsoft Store"
+        : "Unduh installer terbaru secara manual, atau pasang lewat Microsoft Store";
 
     /// <summary>Data tersinkron (vault) di %APPDATA%\GoShell.</summary>
     public static string DataDir

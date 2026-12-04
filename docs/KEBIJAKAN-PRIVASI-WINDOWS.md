@@ -45,8 +45,8 @@ GoShell hanya terhubung ke:
 1. **Server yang Anda tambahkan sendiri** (SSH, SFTP, database, API, port forwarding, proxy, jump host).
 2. **GoCloud/Nextcloud milik Anda**, bila Anda mengaktifkan sinkronisasi atau fitur Team.
 3. **Google** (login dan Google Drive), bila Anda mengaktifkan sinkronisasi Google Drive.
-4. Versi installer saja: **GitHub** untuk memeriksa pembaruan, hanya bila fitur pembaruan diaktifkan pada build resmi.
-   Versi Microsoft Store tidak memeriksa pembaruan sendiri; pembaruan diatur oleh Microsoft Store.
+GoShell tidak memeriksa pembaruan sendiri: versi Microsoft Store diperbarui oleh Microsoft Store, dan versi installer
+diperbarui dengan mengunduh installer terbaru secara manual.
 
 Fitur seperti "cek pembaruan paket server" dan "info server" menjalankan perintah di server Anda sendiri; hasilnya
 hanya ditampilkan dan disimpan di perangkat Anda. Status VPN dibaca secara lokal dan tidak dikirim ke mana pun.
@@ -124,8 +124,8 @@ stored in an **encrypted vault** (Argon2id + XChaCha20-Poly1305).
 ### 2. Network connections
 GoShell only connects to: (1) **servers you add** (SSH, SFTP, databases, APIs, port forwarding, proxies, jump hosts);
 (2) **your GoCloud/Nextcloud**, if you enable sync or Team; (3) **Google** (sign-in and Google Drive), if you enable
-Google Drive sync; (4) installer version only: **GitHub** to check for updates, if the official build enables the
-updater. The Microsoft Store version does not check for updates itself; updates are handled by the Microsoft Store.
+Google Drive sync. GoShell does not check for updates itself: the Microsoft Store version is updated by the Microsoft
+Store, and the installer version is updated by downloading the latest installer manually.
 
 ### 3. Optional sync
 - **GoCloud/Nextcloud:** an encrypted copy of the vault is stored as a file in your Nextcloud account. GoShell only

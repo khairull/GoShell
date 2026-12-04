@@ -264,7 +264,7 @@ Microsoft Store: **GoShell SSH Client** (`9NLMVVDMN0VZ`) — v0.7.7 terbit; **v0
 | 6 | Error known_hosts ≠ diterima | ✅ host baru & kunci berubah ditolak (E2E) | ✅ `StrictHostKeyChecking=ask` |
 | 7 | Password ke jump host / OTP | ✅ keyboard-interactive (E2E) | ✅ askpass terarah + password jump host sendiri (diuji 13 kasus & koneksi -J sungguhan) |
 | 8 | OAuth macOS `state` | N/A | — |
-| 9 | Checksum rilis & updater | ✅ `verify_release_signature` (Ed25519/SSHSIG), diuji dengan tanda tangan `ssh-keygen` asli | ✅ updater nonaktif tanpa repo resmi + kunci publik; `SHA256SUMS.txt.sig` wajib; CI menandatangani; Actions di-pin SHA |
+| 9 | Checksum rilis & updater | ✅ `verify_release_signature` (Ed25519/SSHSIG), diuji dengan tanda tangan `ssh-keygen` asli | ✅ updater di dalam app Windows **dihapus** (pembaruan lewat Store atau unduh manual); CI tetap menandatangani `SHA256SUMS.txt`; Actions di-pin SHA |
 | 10 | Rahasia di riwayat perintah | — | 🟡 filter C# & JS (regex teruji di .NET dan Node) |
 | 11 | Windows Hello hanya dialog (kunci vault mentah di Credential Manager) | — | ✅ kunci vault dibungkus AES-GCM dengan kunci dari tanda tangan KeyCredential (TPM); format lama dihapus otomatis; dialog Hello dipaksa tampil di depan. Diuji: aktifkan → blob `GSH2` 96 B → buka vault dengan Hello |
 | 12 | Askpass: prompt server bisa menyebut host lain | — | ✅ prompt dicocokkan utuh; diuji 12 kasus termasuk 6 serangan (jump host menyisipkan host tujuan, host mirip, passphrase lewat KI) |

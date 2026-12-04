@@ -117,8 +117,6 @@ internal sealed partial class AppModel
     public SyncKind Sync { get; private set; } = SyncKind.Off;
     public DateTimeOffset? LastSynced { get; private set; }
     public string? SyncError { get; private set; }
-    public AvailableUpdate? Update { get; private set; }
-    public bool UpdateDismissed { get; set; }
 
     public TunnelManager Tunnels { get; } = new();
     public SftpModel Sftp { get; }
@@ -533,7 +531,6 @@ internal sealed partial class AppModel
         if (AccountEmail != null) SyncNow();
         _ = RefreshNextcloudProfileIfNeededAsync();
         StartAutoSync();
-        _ = CheckForUpdates(false);
     }
 
     private async Task RefreshNextcloudProfileIfNeededAsync()
@@ -567,46 +564,6 @@ internal sealed partial class AppModel
                 SyncNow();
         };
         _autoSyncTimer.Start();
-    }
-
-    public async Task CheckForUpdates(bool manual)
-    {
-        if (!Config.UpdatesConfigured)
-        {
-            if (manual) Flash("Pembaruan otomatis tidak aktif di build ini (repo rilis resmi & kunci tanda tangan belum diatur)");
-            return;
-        }
-        try
-        {
-            var u = await UpdateChecker.Check();
-            Update = u;
-            if (u != null) UpdateDismissed = false;
-            Raise("update");
-            if (manual && u == null) Flash($"GoShell {Config.Version} sudah versi terbaru");
-        }
-        catch
-        {
-            if (manual) Flash("Gagal memeriksa pembaruan");
-        }
-    }
-
-    /// <summary>Unduh pembaruan, verifikasi SHA-256, lalu jalankan installer. Gagal → buka halaman rilis.</summary>
-    public async Task DownloadUpdate(AvailableUpdate u)
-    {
-        if (u.Download == null || u.Checksums == null || u.Signature == null) { Ui.Open(u.Page); return; }
-        Flash($"Mengunduh GoShell {u.Version}…");
-        try
-        {
-            var path = await UpdateChecker.DownloadVerified(u);
-            Audit("update.download", u.Version, path);
-            Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
-        }
-        catch (Exception e)
-        {
-            Audit("update.download", u.Version, e.Message, false);
-            HostKeys.Alert("GoShell — Pembaruan", e.Message + "\n\nHalaman rilis akan dibuka.");
-            Ui.Open(u.Page);
-        }
     }
 
     private void Reload()

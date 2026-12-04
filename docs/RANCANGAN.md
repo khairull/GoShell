@@ -282,9 +282,10 @@ berfungsi penuh secara lokal.
   Prasyarat: Rust, .NET 9 SDK, VS Build Tools (C++ & Clang), Inno Setup 6.
 - CI `release.yml`: build x64 & ARM64, hasilkan `SHA256SUMS.txt`, tandatangani menjadi `SHA256SUMS.txt.sig`,
   unggah ke GitHub Release. Semua `uses:` di-pin ke commit SHA.
-- **Updater** aktif hanya bila build diberi `-p:UpdateRepo=pemilik/nama` **dan** `-p:UpdatePublicKey="ssh-ed25519 AAAA…"`
-  (`build-windows-installer.ps1`: `-UpdateRepo` / `-UpdatePublicKey` atau env `GOSHELL_UPDATE_REPO` / `GOSHELL_UPDATE_PUBKEY`).
-  Tanpa keduanya, pemeriksaan pembaruan dan tautan proyek di app disembunyikan.
+- **Updater di dalam aplikasi Windows sudah dihapus** (Desember 2026): tidak ada lagi pemeriksaan GitHub API, unduhan
+  installer, maupun parameter build `-p:UpdateRepo` / `-p:UpdatePublicKey`. Versi Store diperbarui oleh Microsoft Store;
+  versi installer diperbarui dengan mengunduh installer terbaru secara manual. Fungsi core `verify_release_signature`
+  tetap ada (dipakai bersama platform lain).
 - Menyiapkan kunci rilis (sekali, simpan private key di tempat aman):
   `ssh-keygen -t ed25519 -C goshell-release -f goshell-release` → isi private key ke secret repo
   `GOSHELL_RELEASE_SIGNING_KEY`, isi `.pub` ke variabel repo `GOSHELL_UPDATE_PUBKEY`.

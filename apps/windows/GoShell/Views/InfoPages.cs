@@ -534,7 +534,7 @@ internal sealed class AccountPage : PageBase
 /// <summary>Tentang GoShell.</summary>
 internal sealed class AboutPage : PageBase
 {
-    public AboutPage() : base("update")
+    public AboutPage() : base("data")
     {
         Render();
     }
@@ -549,19 +549,8 @@ internal sealed class AboutPage : PageBase
         badges.HorizontalAlignment = HorizontalAlignment.Center;
         var desc = Ui.Secondary("SSH client native untuk Windows & macOS — gratis, tanpa iklan, tanpa server. Host, SSH key, dan snippet dienkripsi di perangkatmu dan tersinkron lewat GoCloud/Nextcloud dan/atau Google Drive milikmu sendiri.", 13.5, true)
             .With(t => { t.TextAlignment = TextAlignment.Center; t.MaxWidth = 540; t.HorizontalAlignment = HorizontalAlignment.Center; });
-        var links = Ui.Row(10,
-            Ui.Secondary("Website", G.Globe, () => Ui.Open(Config.Website)),
-            Ui.Secondary("GitHub", G.Code, () => Ui.Open(Config.GitHub)),
-            Ui.Secondary("Catatan rilis", G.Sparkle, () => Ui.Open(Config.Releases)),
-            Ui.Secondary("Laporkan bug", G.Bug, () => Ui.Open(Config.Issues)));
-        links.HorizontalAlignment = HorizontalAlignment.Center;
-        if (Config.RepoUrl.Length == 0) links.Visibility = Visibility.Collapsed;
 
-        UIElement update = M.Update is { } u
-            ? Ui.Row(10, Ui.Icon(G.Sparkle, 14, Theme.BrandGradient), Ui.Text($"Versi {u.Version} tersedia", 13, FontWeights.SemiBold), Ui.Primary("Download", G.Download, () => _ = M.DownloadUpdate(u)))
-            : !Config.UpdatesConfigured
-                ? Ui.Row(10, Ui.Icon(G.Lock, 14, Theme.AccentBrush), Ui.Text("Pembaruan otomatis tidak aktif di build ini", 13))
-                : Ui.Row(10, Ui.Icon(G.Check, 14, Theme.AccentBrush), Ui.Text("Kamu memakai versi terbaru yang diketahui", 13), Ui.Secondary("Periksa", null, () => _ = M.CheckForUpdates(true)));
+        UIElement update = Ui.Row(10, Ui.Icon(G.Sparkle, 14, Theme.AccentBrush), Ui.Text(Config.UpdateHint, 13));
         if (update is FrameworkElement fu) fu.HorizontalAlignment = HorizontalAlignment.Center;
 
         var info = Ui.Col(0,
@@ -569,17 +558,12 @@ internal sealed class AboutPage : PageBase
             InfoRow("Inti", "goshell-core · Rust (vault, sync, keychain)"), InfoRow("Enkripsi", "Argon2id + XChaCha20-Poly1305"),
             InfoRow("Terminal", "xterm.js · ConPTY · OpenSSH"), InfoRow("Sync", "GoCloud/Nextcloud (WebDAV) + Google Drive (appDataFolder), zero-knowledge", true));
         var infoCard = Ui.Card(info, 4).With(c => { c.MaxWidth = 560; c.HorizontalAlignment = HorizontalAlignment.Center; });
-        var legal = Ui.Row(14,
-            Ui.Plain(Ui.Text("Kebijakan Privasi", 12, fg: Theme.AccentBrush), () => Ui.Open(Config.Privacy)),
-            Ui.Plain(Ui.Text("Syarat Layanan", 12, fg: Theme.AccentBrush), () => Ui.Open(Config.Terms)));
-        legal.HorizontalAlignment = HorizontalAlignment.Center;
-        if (Config.RepoUrl.Length == 0) legal.Visibility = Visibility.Collapsed;
         var dev = Ui.Text("eLKhair Dev untuk Godigi", 11, FontWeights.SemiBold, Theme.AccentBrush);
         var copy = Ui.Col(4,
             Ui.Row(4, Ui.Text("Dikembangkan oleh", 11, fg: Theme.Text3), dev).With(r => r.HorizontalAlignment = HorizontalAlignment.Center),
             Ui.Text("© 2026 Kontributor GoShell · Lisensi MIT (lihat LICENSE & NOTICE)", 11, fg: Theme.Text3).With(t => t.HorizontalAlignment = HorizontalAlignment.Center));
 
-        var col = Ui.Col(18, logo, title, tagline, badges, desc, links, update, infoCard, legal, copy);
+        var col = Ui.Col(18, logo, title, tagline, badges, desc, update, infoCard, copy);
         col.Padding = new Thickness(0, 24, 0, 24);
         for (int i = 0; i < col.Children.Count; i++) Ui.StaggerIn(col.Children[i], i);
         Children.Add(Ui.Scroll(col));

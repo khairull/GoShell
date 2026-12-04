@@ -47,10 +47,6 @@
     <AssemblyMetadata Include="GoogleClientID" Value="$(GoogleClientID)" />
     <!-- OAuth client secret tipe Desktop (pasangan GoogleClientID): -p:GoogleClientSecret=... -->
     <AssemblyMetadata Include="GoogleClientSecret" Value="$(GoogleClientSecret)" />
-    <!-- Updater (opsional, keduanya wajib): repo rilis resmi "pemilik/nama" + kunci publik Ed25519 penanda tangan
-         SHA256SUMS.txt ("ssh-ed25519 AAAA..."). Kosong = updater nonaktif. Lihat docs/RANCANGAN.md §10. -->
-    <AssemblyMetadata Include="UpdateRepo" Value="$(UpdateRepo)" />
-    <AssemblyMetadata Include="UpdatePublicKey" Value="$(UpdatePublicKey)" />
   </ItemGroup>
 
   <ItemGroup>

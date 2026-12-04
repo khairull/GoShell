@@ -132,7 +132,7 @@ internal sealed class ShellPage : Grid
         {
             case "theme": Retheme(); break;
             case "nav": RenderSidebar(); RenderTabs(); RenderContent(); RenderServerPanel(); RenderDictionaryPanel(); break;
-            case "data": case "sync": case "update": RenderSidebar(); RenderTabs(); break;
+            case "data": case "sync": RenderSidebar(); RenderTabs(); break;
             case "sessions": SyncTerminals(); RenderTabs(); RenderContent(); M.SyncServerStats(); RenderServerPanel(); RenderDictionaryPanel(); break;
             case "pane": LayoutTerminals(); RenderTabs(); M.SyncServerStats(); RenderServerPanel(); break;
             case "serverinfo": RenderTabs(); RenderServerPanel(); break;
@@ -277,7 +277,6 @@ internal sealed class ShellPage : Grid
         var scroll = ClippedScroll(list, new Thickness(10, 0, 10, 0));
 
         var bottom = Ui.Col(0);
-        if (M.Update is { } u && !M.UpdateDismissed) bottom.Children.Add(UpdateCard(u));
         bottom.Children.Add(AccountFooter());
 
         _sidebar.Child = Ui.Rows("Auto,*,Auto", 0, header, scroll, bottom);
@@ -322,19 +321,6 @@ internal sealed class ShellPage : Grid
         }
         b.Flyout = f;
         return b;
-    }
-
-    private UIElement UpdateCard(AvailableUpdate u)
-    {
-        var close = Ui.IconBtn(G.Close, "Tutup", () => { M.UpdateDismissed = true; RenderSidebar(); }, size: 9);
-        var top = Ui.Columns("Auto,*,Auto", 6, Ui.Icon(G.Sparkle, 13, Theme.BrandGradient), Ui.Text($"Versi {u.Version} tersedia", 12, FontWeights.SemiBold), close);
-        var buttons = Ui.Row(6, Ui.Primary("Download", null, () => _ = M.DownloadUpdate(u)), Ui.Secondary("Catatan", null, () => Ui.Open(u.Page)));
-        return new Border
-        {
-            Margin = new Thickness(10, 8, 10, 0), Padding = new Thickness(12), CornerRadius = new CornerRadius(10),
-            Background = Theme.Brush(Theme.Accent, 0.08), BorderBrush = Theme.Brush(Theme.Accent, 0.35), BorderThickness = new Thickness(1),
-            Child = Ui.Col(8, top, Ui.Secondary($"Kamu memakai {Config.Version}.", 11), buttons)
-        };
     }
 
     private UIElement AccountFooter()

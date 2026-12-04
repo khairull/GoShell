@@ -76,8 +76,8 @@ powershell -ExecutionPolicy Bypass -File scripts\build-windows-store.ps1 -Versio
 ```
 
 Hasil `dist\GoShell-<versi>-Store.msixbundle`; versi paket `x.y.z.0` harus selalu naik. Listing, catatan rilis, alasan
-`runFullTrust`, langkah rilis, dan catatan sertifikasi: [docs/STORE-LISTING.md](docs/STORE-LISTING.md). Versi Store mematikan
-updater internal (pembaruan dari Store); pembaruan in-app via `StoreContext` direncanakan untuk rilis Store berikutnya.
+`runFullTrust`, langkah rilis, dan catatan sertifikasi: [docs/STORE-LISTING.md](docs/STORE-LISTING.md). Updater di dalam
+aplikasi sudah dihapus (versi Store diperbarui oleh Store, versi installer diunduh manual); pembaruan in-app via `StoreContext` direncanakan untuk rilis Store berikutnya.
 
 Sync Google Drive butuh OAuth Client ID milik Anda sendiri — lihat [docs/RANCANGAN.md §9](docs/RANCANGAN.md).
 
