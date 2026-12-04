@@ -156,6 +156,10 @@ internal sealed class TerminalSession
             case "copy":
                 Ui.CopyText(m.GetProperty("s").GetString() ?? "");
                 break;
+            case "link":
+                // Ctrl+klik tautan di output terminal; Ui.Open hanya membuka http/https
+                Ui.Open(m.GetProperty("u").GetString() ?? "");
+                break;
             case "paste":
                 _ = PasteAsync();
                 break;
@@ -252,7 +256,9 @@ internal sealed class TerminalSession
         all.Click += (_, _) => Post(new { t = "selectAll" });
         var clear = new MenuFlyoutItem { Text = "Bersihkan layar" };
         clear.Click += (_, _) => Send("\u000C");
-        f.Items.Add(copy); f.Items.Add(paste); f.Items.Add(all);
+        var find = new MenuFlyoutItem { Text = "Cari…  (Ctrl+Shift+F)", Icon = new FontIcon { Glyph = G.Search } };
+        find.Click += (_, _) => Post(new { t = "find" });
+        f.Items.Add(copy); f.Items.Add(paste); f.Items.Add(all); f.Items.Add(find);
         f.Items.Add(new MenuFlyoutSeparator()); f.Items.Add(clear);
         var rec = new MenuFlyoutItem { Text = Recording ? "Hentikan rekam sesi" : "Rekam sesi ke file…", Icon = new FontIcon { Glyph = Recording ? G.Stop : G.Save } };
         rec.Click += (_, _) => { if (Recording) StopRecording(); else StartRecording(); };

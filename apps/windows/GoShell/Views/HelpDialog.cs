@@ -209,6 +209,8 @@ internal static class HelpDialog
                     "Ctrl + Shift + W  —  Tutup tab terminal aktif",
                     "Ctrl + Shift + I  —  Buka / tutup panel Info Server live",
                     "Ctrl + Shift + K  —  Buka / tutup panel cepat Kamus CLI & Shortcut",
+                    "Ctrl + Shift + F  —  Cari teks di layar terminal (Enter / Shift+Enter untuk berikutnya / sebelumnya)",
+                    "Ctrl + klik tautan  —  Buka URL dari output terminal di browser",
                     "Ctrl + Enter  —  Jalankan kueri SQL (atau blok teks terpilih) di halaman Database",
                     "Ctrl + S  —  Simpan berkas di Editor SFTP / simpan perubahan inline staging di Database",
                     "Ctrl + Alt + S  —  Sembunyikan / tampilkan pohon tabel di halaman Database",

@@ -16,6 +16,12 @@
   const hl = window.GoShellHighlight ? window.GoShellHighlight.create() : { process: (d) => d, setLevel() {}, reset() {} };
   const fit = new FitAddon.FitAddon();
   term.loadAddon(fit);
+  // Tautan di output: Ctrl+klik membuka di browser (C# hanya mengizinkan http/https)
+  if (window.WebLinksAddon) {
+    term.loadAddon(new WebLinksAddon.WebLinksAddon((e, uri) => { if (e.ctrlKey) post({ t: 'link', u: uri }); }));
+  }
+  const search = window.SearchAddon ? new SearchAddon.SearchAddon() : null;
+  if (search) term.loadAddon(search);
   term.open(el);
 
   let lastSize = '';
@@ -197,6 +203,56 @@
     post({ t: 'copy', s });
   }
 
+  // ---- Cari di terminal (Ctrl+Shift+F) ----
+  const find = {
+    box: document.getElementById('find'), q: document.getElementById('find-q'), count: document.getElementById('find-count'),
+    caseBtn: document.getElementById('find-case'), reBtn: document.getElementById('find-re'),
+    caseSensitive: false, regex: false,
+  };
+  const findOpts = () => ({
+    caseSensitive: find.caseSensitive, regex: find.regex, incremental: false,
+    decorations: { matchBackground: '#7c5cff55', matchOverviewRuler: '#7c5cff', activeMatchBackground: '#ff9f1c', activeMatchColorOverviewRuler: '#ff9f1c' },
+  });
+  function doFind(back) {
+    if (!search) return;
+    const q = find.q.value;
+    if (!q) { search.clearDecorations(); find.count.textContent = ''; return; }
+    let ok = false;
+    try { ok = back ? search.findPrevious(q, findOpts()) : search.findNext(q, findOpts()); } catch (_) { ok = false; }
+    if (!ok) find.count.textContent = 'Tidak ada';
+  }
+  if (search && search.onDidChangeResults) {
+    search.onDidChangeResults((r) => {
+      if (!find.q.value) { find.count.textContent = ''; return; }
+      find.count.textContent = r.resultCount === 0 ? 'Tidak ada' : (r.resultIndex >= 0 ? (r.resultIndex + 1) + ' / ' : '') + r.resultCount + (r.resultCount >= 1000 ? '+' : '');
+    });
+  }
+  function openFind() {
+    if (!search) return;
+    find.box.classList.add('show');
+    const sel = term.hasSelection() ? term.getSelection() : '';
+    if (sel && !sel.includes('\n')) find.q.value = sel;
+    find.q.focus(); find.q.select();
+    if (find.q.value) doFind(false);
+  }
+  function closeFind() {
+    find.box.classList.remove('show');
+    if (search) search.clearDecorations();
+    term.clearSelection();
+    term.focus();
+  }
+  find.q.addEventListener('input', () => { term.clearSelection(); doFind(false); });
+  find.q.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); doFind(e.shiftKey); }
+    else if (e.key === 'Escape') { e.preventDefault(); closeFind(); }
+    else if (e.key === 'F3') { e.preventDefault(); doFind(e.shiftKey); }
+  });
+  find.caseBtn.addEventListener('click', () => { find.caseSensitive = !find.caseSensitive; find.caseBtn.classList.toggle('on', find.caseSensitive); doFind(false); });
+  find.reBtn.addEventListener('click', () => { find.regex = !find.regex; find.reBtn.classList.toggle('on', find.regex); doFind(false); });
+  document.getElementById('find-prev').addEventListener('click', () => doFind(true));
+  document.getElementById('find-next').addEventListener('click', () => doFind(false));
+  document.getElementById('find-close').addEventListener('click', closeFind);
+
   // ---- Keyboard ----
   term.attachCustomKeyEventHandler((e) => {
     if (e.type !== 'keydown') return true;
@@ -225,6 +281,7 @@
     if (e.ctrlKey && e.shiftKey && (e.key === 'L' || e.key === 'l')) { e.preventDefault(); post({ t: 'key', k: 'lock' }); return false; }
     if (e.ctrlKey && e.shiftKey && (e.key === 'B' || e.key === 'b')) { e.preventDefault(); post({ t: 'key', k: 'sidebar' }); return false; }
     if (e.ctrlKey && e.shiftKey && (e.key === 'K' || e.key === 'k')) { e.preventDefault(); post({ t: 'key', k: 'dictionary' }); return false; }
+    if (e.ctrlKey && e.shiftKey && (e.key === 'F' || e.key === 'f')) { e.preventDefault(); openFind(); return false; }
     if (e.ctrlKey && (e.key === '=' || e.key === '+')) { e.preventDefault(); zoom(1); return false; }
     if (e.ctrlKey && e.key === '-') { e.preventDefault(); zoom(-1); return false; }
     if (e.ctrlKey && e.key === '0') { e.preventDefault(); zoom(0); return false; }
@@ -362,6 +419,7 @@
       case 'input': term.input(m.d, true); break;
       case 'paste': if (m.d) term.paste(m.d); term.focus(); break;
       case 'selectAll': term.selectAll(); break;
+      case 'find': openFind(); break;
       case 'copySel': if (term.hasSelection()) copySelection(true); break;
       case 'reset': term.reset(); hl.reset(); reset(); break;
       case 'focus': term.focus(); refit(); break;

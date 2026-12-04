@@ -34,6 +34,19 @@
                      background: repeating-linear-gradient(to bottom, rgba(0,0,0,0) 0, rgba(0,0,0,0) 2px, rgba(0,0,0,.16) 3px);
                      mix-blend-mode: multiply; }
   body.glow #wm .brand { color: #39FF6A; }
+  /* Bilah cari (Ctrl+Shift+F) */
+  #find { position: absolute; top: 10px; right: 18px; z-index: 11; display: none; align-items: center; gap: 6px; padding: 6px 8px;
+          border-radius: 10px; border: 1px solid var(--stroke); background: var(--panel); color: var(--fg);
+          box-shadow: 0 12px 30px rgba(0,0,0,.35); backdrop-filter: blur(18px); font: 12px "Segoe UI Variable Text", "Segoe UI", sans-serif; }
+  #find.show { display: flex; }
+  #find input { width: 220px; font: 12.5px "Cascadia Mono", Consolas, monospace; color: inherit; background: transparent;
+                border: 1px solid var(--stroke); border-radius: 6px; padding: 4px 7px; outline: none; }
+  #find input:focus { border-color: var(--accent); }
+  #find button { font: 13px "Segoe Fluent Icons", "Segoe MDL2 Assets"; width: 26px; height: 24px; border: 0; border-radius: 6px;
+                 color: inherit; background: transparent; cursor: default; }
+  #find button:hover, #find button.on { background: var(--sel); }
+  #find button.txt { font: 600 11px "Segoe UI", sans-serif; }
+  #find .count { min-width: 64px; opacity: .7; font-size: 11px; text-align: center; }
 </style>
 </head>
 <body>
@@ -43,8 +56,19 @@
 </div>
 <div id="term"></div>
 <div id="ac"></div>
+<div id="find" role="search">
+  <input id="find-q" type="text" placeholder="Cari di terminal…" spellcheck="false" autocomplete="off">
+  <span class="count" id="find-count"></span>
+  <button id="find-case" class="txt" title="Huruf besar/kecil dibedakan">Aa</button>
+  <button id="find-re" class="txt" title="Ekspresi reguler">.*</button>
+  <button id="find-prev" title="Sebelumnya (Shift+Enter)">&#xE70E;</button>
+  <button id="find-next" title="Berikutnya (Enter)">&#xE70D;</button>
+  <button id="find-close" title="Tutup (Esc)">&#xE711;</button>
+</div>
 <script src="xterm.js"></script>
 <script src="addon-fit.js"></script>
+<script src="addon-search.js"></script>
+<script src="addon-web-links.js"></script>
 <script src="highlight.js"></script>
 <script src="term.js"></script>
 </body>
