@@ -155,7 +155,7 @@ internal static class HelpDialog
             "Kelola pasangan kunci SSH Ed25519/RSA terenkripsi dan terowongan port forwarding dengan auto-reconnect.",
             [
                 new("Keychain (SSH Keys)", [
-                    "Buat kunci SSH Ed25519 baru langsung di GoShell atau impor kunci OpenSSH (`.pem`, `id_rsa`, `id_ed25519`) beserta passphrase-nya.",
+                    "Buat kunci SSH Ed25519 baru langsung di GoShell atau impor kunci OpenSSH (`id_rsa`, `id_ed25519`), PEM (RSA PKCS#1 / PKCS#8 / EC), atau PuTTY `.ppk` (v2/v3) beserta passphrase-nya.",
                     "Salin kunci publik satu klik untuk ditempel ke `~/.ssh/authorized_keys` di server tujuan; kunci privat selalu tersimpan terenkripsi di Vault.",
                 ]),
                 new("Port Forwarding (Local, Remote & Dynamic SOCKS5)", [

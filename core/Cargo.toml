@@ -55,6 +55,13 @@ mongodb = "3"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-manual-roots-no-provider"] }
 futures-util = "0.3"
 
+# Argon2 (vault & .ppk v3) sangat lambat tanpa optimasi: percepat build dev/test saja
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3
+
 [profile.release]
 lto = true
 opt-level = 3
@@ -66,3 +73,5 @@ tokio = { version = "1", features = ["signal"] }
 # Uji TLS lokal (sertifikat self-signed) tanpa Docker
 rcgen = "0.13"
 tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs"] }
+# Uji impor kunci RSA PEM (PKCS#1/PKCS#8); versi sudah ada di Cargo.lock
+rsa = "0.9"

@@ -1086,6 +1086,7 @@ dependencies = [
  "const-oid 0.9.6",
  "der_derive",
  "flagset",
+ "pem-rfc7468 0.7.0",
  "zeroize",
 ]
 
@@ -1735,6 +1736,7 @@ dependencies = [
  "rcgen",
  "redis",
  "reqwest",
+ "rsa 0.9.10",
  "rusqlite",
  "russh",
  "russh-sftp",
