@@ -42,17 +42,24 @@
   import { toJsonRows, toMarkdownTable, toSqlInsert, toTsv } from '../lib/dbExport';
   import { dedupeDbConnsByIdentity } from '../lib/multiTeam';
   import {
+    buildAddColumnSql,
+    buildCreateIndexSql,
     buildCreateTableDdl,
     buildDeleteSql,
     buildFilterSelectSql,
     buildInsertSql,
+    buildSqlDump,
+    buildTableDbml,
     buildUpdateSql,
+    detectFullTableScan,
     findPrimaryKeyColumns,
     formatSql,
+    parseCsvOrJsonImport,
     tryPrettyJson,
     type ColumnMeta,
     type FilterOp,
   } from '../lib/dbStudio';
+  import { parseExternalDbConnections, type ImportedDbConn } from '../lib/dbImporters';
 
   let {
     hosts,
@@ -130,6 +137,8 @@
     pendingDeletes: number[];
     queryHistory: { sql: string; ms: number; rows: number; at: string }[];
     showHistory: boolean;
+    showSaved: boolean;
+    explainWarning: boolean;
     busy: boolean;
   }
 
@@ -285,6 +294,8 @@
       pendingDeletes: [],
       queryHistory: [],
       showHistory: false,
+      showSaved: false,
+      explainWarning: false,
       busy: false,
     };
     workspaces = [...workspaces, ws];
@@ -404,6 +415,264 @@
     columns: ColumnMeta[];
     values: Record<string, string>;
   } | null>(null);
+
+  // Saved Queries (persisted in localStorage)
+  const SAVED_Q_KEY = 'goshell-linux-saved-queries';
+  interface SavedQuery {
+    id: string;
+    name: string;
+    sql: string;
+    engine: string;
+  }
+  let savedQueries = $state<SavedQuery[]>([]);
+  let saveQueryModal = $state<{ wsId: string; name: string; sql: string; engine: string } | null>(null);
+
+  function loadSavedQueries() {
+    try {
+      const raw = localStorage.getItem(SAVED_Q_KEY);
+      if (raw) savedQueries = JSON.parse(raw);
+    } catch {
+      savedQueries = [];
+    }
+  }
+
+  function persistSavedQueries(next: SavedQuery[]) {
+    savedQueries = next;
+    try {
+      localStorage.setItem(SAVED_Q_KEY, JSON.stringify(next));
+    } catch {}
+  }
+
+  function submitSaveQuery(e: SubmitEvent) {
+    e.preventDefault();
+    if (!saveQueryModal || !saveQueryModal.name.trim() || !saveQueryModal.sql.trim()) return;
+    const item: SavedQuery = {
+      id: crypto.randomUUID(),
+      name: saveQueryModal.name.trim(),
+      sql: saveQueryModal.sql.trim(),
+      engine: saveQueryModal.engine,
+    };
+    persistSavedQueries([item, ...savedQueries]);
+    saveQueryModal = null;
+  }
+
+  function deleteSavedQuery(id: string) {
+    persistSavedQueries(savedQueries.filter(q => q.id !== id));
+  }
+
+  // Impor Koneksi Klien DB (DBeaver / DBX / TablePlus / Navicat)
+  let extImportModal = $state(false);
+  let extImportText = $state('');
+  const extImportParsed = $derived<ImportedDbConn[]>(parseExternalDbConnections(extImportText));
+
+  async function submitExtImport(e: SubmitEvent) {
+    e.preventDefault();
+    if (!extImportParsed.length || saving) return;
+    saving = true;
+    try {
+      for (const item of extImportParsed) {
+        const presetInfo = engines.find(en => en.id === item.engine) ?? engines[0];
+        await invoke('db_save', {
+          connection: {
+            id: '',
+            label: item.label,
+            engine: item.engine,
+            host: item.host,
+            port: item.port,
+            username: item.username,
+            password: item.password || null,
+            database: item.database,
+            file_path: item.file_path,
+            tls: item.tls,
+            tls_verify: true,
+            tls_ca_pem: null,
+            ssh_host_id: null,
+            color: presetInfo.color,
+            updated_at: 0,
+            deleted: false,
+          },
+        });
+      }
+      extImportModal = false;
+      extImportText = '';
+      await refresh();
+    } catch (err) {
+      onerror(errorText(err));
+    } finally {
+      saving = false;
+    }
+  }
+
+  // Impor Data CSV / JSON ke Tabel
+  let importDataModal = $state<{ wsId: string; db: string; table: Table; raw: string; busy: boolean } | null>(null);
+
+  async function submitImportData(e: SubmitEvent) {
+    e.preventDefault();
+    if (!importDataModal || importDataModal.busy) return;
+    const ws = workspaces.find(x => x.id === importDataModal!.wsId);
+    if (!ws || !ws.sessionId) return;
+    let parsed: { columns: string[]; rows: (string | null)[][] };
+    try {
+      parsed = parseCsvOrJsonImport(importDataModal.raw);
+    } catch (err) {
+      onerror(`Format CSV/JSON tidak valid: ${errorText(err)}`);
+      return;
+    }
+    if (!parsed.columns.length || !parsed.rows.length) {
+      onerror('Tidak ada baris data yang ditemukan. Pastikan baris pertama CSV adalah nama kolom atau gunakan array JSON.');
+      return;
+    }
+    if (
+      !(await confirm(
+        `Impor ${parsed.rows.length} baris ke "${importDataModal.table.name}"?`,
+        `Kolom: ${parsed.columns.join(', ')}`
+      ))
+    )
+      return;
+    importDataModal = { ...importDataModal, busy: true };
+    try {
+      await invoke('db_use_database', { sessionId: ws.sessionId, database: importDataModal.db }).catch(() => {});
+      const schema = importDataModal.table.schema || importDataModal.db;
+      for (const r of parsed.rows) {
+        const vals: Record<string, string | null> = {};
+        parsed.columns.forEach((c, i) => {
+          vals[c] = r[i] === null ? 'NULL' : r[i];
+        });
+        const sql = buildInsertSql(ws.conn.engine, schema, importDataModal.table.name, vals);
+        if (sql) await invoke<Result>('db_run', { sessionId: ws.sessionId, sql });
+      }
+      const targetDb = importDataModal.db;
+      const targetTable = importDataModal.table;
+      importDataModal = null;
+      await openTable(ws.id, targetDb, targetTable, 'browse', 0, false);
+    } catch (err) {
+      onerror(errorText(err));
+      if (importDataModal) importDataModal = { ...importDataModal, busy: false };
+    }
+  }
+
+  // Visual Table Designer: + Kolom & + Index
+  let addColModal = $state<{
+    wsId: string;
+    db: string;
+    table: Table;
+    name: string;
+    type: string;
+    nullable: boolean;
+    defaultVal: string;
+    busy: boolean;
+  } | null>(null);
+  let addIdxModal = $state<{
+    wsId: string;
+    db: string;
+    table: Table;
+    name: string;
+    columns: string;
+    unique: boolean;
+    busy: boolean;
+  } | null>(null);
+
+  async function submitAddColumn(e: SubmitEvent) {
+    e.preventDefault();
+    if (!addColModal || addColModal.busy) return;
+    const ws = workspaces.find(x => x.id === addColModal!.wsId);
+    if (!ws || !ws.sessionId) return;
+    const sql = buildAddColumnSql(
+      ws.conn.engine,
+      addColModal.table.schema || addColModal.db,
+      addColModal.table.name,
+      addColModal.name,
+      addColModal.type,
+      addColModal.nullable,
+      addColModal.defaultVal
+    );
+    if (!(await confirm('Tambahkan kolom baru?', sql))) return;
+    addColModal = { ...addColModal, busy: true };
+    try {
+      await invoke('db_use_database', { sessionId: ws.sessionId, database: addColModal.db }).catch(() => {});
+      await invoke<Result>('db_run', { sessionId: ws.sessionId, sql });
+      const targetDb = addColModal.db;
+      const targetTable = addColModal.table;
+      addColModal = null;
+      await openTable(ws.id, targetDb, targetTable, 'structure');
+    } catch (err) {
+      onerror(errorText(err));
+      if (addColModal) addColModal = { ...addColModal, busy: false };
+    }
+  }
+
+  async function submitAddIndex(e: SubmitEvent) {
+    e.preventDefault();
+    if (!addIdxModal || addIdxModal.busy) return;
+    const ws = workspaces.find(x => x.id === addIdxModal!.wsId);
+    if (!ws || !ws.sessionId) return;
+    const cols = addIdxModal.columns
+      .split(',')
+      .map(s => s.trim())
+      .filter(Boolean);
+    if (!cols.length) {
+      onerror('Masukkan minimal satu nama kolom.');
+      return;
+    }
+    const sql = buildCreateIndexSql(
+      ws.conn.engine,
+      addIdxModal.table.schema || addIdxModal.db,
+      addIdxModal.table.name,
+      addIdxModal.name,
+      cols,
+      addIdxModal.unique
+    );
+    if (!(await confirm('Buat index baru?', sql))) return;
+    addIdxModal = { ...addIdxModal, busy: true };
+    try {
+      await invoke('db_use_database', { sessionId: ws.sessionId, database: addIdxModal.db }).catch(() => {});
+      await invoke<Result>('db_run', { sessionId: ws.sessionId, sql });
+      addIdxModal = null;
+    } catch (err) {
+      onerror(errorText(err));
+      if (addIdxModal) addIdxModal = { ...addIdxModal, busy: false };
+    }
+  }
+
+  async function runExplainSql(wsId: string) {
+    const ws = workspaces.find(x => x.id === wsId);
+    if (!ws || !ws.sessionId || ws.busy) return;
+    const raw = ws.sql.trim().replace(/;+\s*$/, '');
+    if (!raw) return;
+    const explainSql = /^\s*EXPLAIN\b/i.test(raw) ? raw : `EXPLAIN ${raw};`;
+    patchWs(wsId, w => (w.busy = true));
+    try {
+      if (ws.selectedDb) {
+        await invoke('db_use_database', { sessionId: ws.sessionId, database: ws.selectedDb }).catch(() => {});
+      }
+      const res = await invoke<Result>('db_run', { sessionId: ws.sessionId, sql: explainSql });
+      const warn = detectFullTableScan(res.columns, res.rows);
+      patchWs(wsId, w => {
+        w.result = res;
+        w.explainWarning = warn;
+        w.sortCol = -1;
+        w.resultFilter = '';
+      });
+    } catch (err) {
+      onerror(errorText(err));
+    } finally {
+      patchWs(wsId, w => (w.busy = false));
+    }
+  }
+
+  async function copySqlDump(ws: WorkspaceTab) {
+    if (!ws.result || !ws.selectedTable) return;
+    const meta = parseStructureMeta(ws.structure);
+    const dump = buildSqlDump(
+      ws.conn.engine,
+      ws.selectedTable.schema || ws.selectedDb,
+      ws.selectedTable.name,
+      meta,
+      ws.result.columns,
+      filteredSortedRows(ws)
+    );
+    await copyCellValue(dump);
+  }
 
   function parseStructureMeta(st: Result | null): ColumnMeta[] {
     if (!st || !st.rows.length) return [];
@@ -889,6 +1158,7 @@
       const at = new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
       patchWs(wsId, w => {
         w.result = res;
+        w.explainWarning = false;
         w.sortCol = -1;
         w.resultFilter = '';
         w.pendingEdits = {};
@@ -1024,6 +1294,7 @@
   }
 
   onMount(() => {
+    loadSavedQueries();
     void refresh();
     void invoke<TeamSummary[]>('teams_list')
       .then(list => (teams = list))
@@ -1079,6 +1350,9 @@
         <p>PostgreSQL, MySQL/MariaDB, SQL Server, SQLite, Redis, MongoDB, ClickHouse — multi-tab, langsung atau lewat tunnel SSH.</p>
       </div>
       <div class="row-actions">
+        <button class="button secondary" title="Impor dari DBeaver, DBX, TablePlus, atau Navicat (.ncx)" onclick={() => (extImportModal = true)}>
+          <Upload size={15} />Impor Klien DB
+        </button>
         <button class="button secondary" onclick={() => (uriModal = true)}><Upload size={15} />Impor URI</button>
         <button class="button secondary" onclick={() => (readonly = true)}>Buka SQLite</button>
         <button class="button primary" onclick={add}><Plus size={16} />Koneksi Baru</button>
@@ -1360,18 +1634,54 @@
           {:else if ws.viewMode === 'structure'}
             {@const structMeta = parseStructureMeta(ws.structure)}
             {@const ddlText = ws.selectedTable && structMeta.length ? buildCreateTableDdl(ws.conn.engine, ws.selectedTable.schema || ws.selectedDb, ws.selectedTable.name, structMeta) : ''}
+            {@const dbmlText = ws.selectedTable && structMeta.length ? buildTableDbml(ws.selectedTable.name, structMeta) : ''}
             <section class="panel results-panel">
-              <div class="section-heading">
+              <div class="section-heading" style="flex-wrap:wrap;gap:8px">
                 <h3>
                   <Columns3 size={16} />Struktur: {ws.selectedTable?.name}
                   {#if ws.structure}<span class="muted">{ws.structure.rows.length} kolom</span>{/if}
                 </h3>
-                {#if ddlText}
-                  <div class="row-actions">
+                <div class="row-actions" style="flex-wrap:wrap">
+                  {#if ws.selectedTable && ws.selectedDb && !ws.selectedTable.is_view && !['redis', 'mongodb'].includes(ws.conn.engine.toLowerCase())}
+                    <button
+                      class="button primary small"
+                      onclick={() =>
+                        (addColModal = {
+                          wsId: ws.id,
+                          db: ws.selectedDb!,
+                          table: ws.selectedTable!,
+                          name: '',
+                          type: 'VARCHAR(255)',
+                          nullable: true,
+                          defaultVal: '',
+                          busy: false,
+                        })}
+                    >
+                      <Plus size={13} />Kolom
+                    </button>
                     <button
                       class="button secondary small"
-                      onclick={() => void copyCellValue(ddlText)}
+                      onclick={() =>
+                        (addIdxModal = {
+                          wsId: ws.id,
+                          db: ws.selectedDb!,
+                          table: ws.selectedTable!,
+                          name: `idx_${ws.selectedTable!.name}_`,
+                          columns: '',
+                          unique: false,
+                          busy: false,
+                        })}
                     >
+                      <Plus size={13} />Index
+                    </button>
+                  {/if}
+                  {#if dbmlText}
+                    <button class="button secondary small" title="Salin skema tabel dalam format DBML (dbdiagram.io)" onclick={() => void copyCellValue(dbmlText)}>
+                      <Copy size={13} />DBML
+                    </button>
+                  {/if}
+                  {#if ddlText}
+                    <button class="button secondary small" onclick={() => void copyCellValue(ddlText)}>
                       <Copy size={13} />Salin DDL
                     </button>
                     <button
@@ -1384,8 +1694,8 @@
                     >
                       <FileCode2 size={13} />Buka di SQL
                     </button>
-                  </div>
-                {/if}
+                  {/if}
+                </div>
               </div>
               {#if ws.busy}
                 <div class="compact-empty"><LoaderCircle size={20} class="spin" /><p>Memuat struktur tabel…</p></div>
@@ -1439,13 +1749,63 @@
                     <button
                       class="button secondary small"
                       class:active={ws.showHistory}
-                      onclick={() => patchWs(ws.id, w => (w.showHistory = !w.showHistory))}
+                      onclick={() => patchWs(ws.id, w => { w.showHistory = !w.showHistory; w.showSaved = false; })}
                     >
                       <History size={13} />Riwayat ({ws.queryHistory.length})
+                    </button>
+                    <button
+                      class="button secondary small"
+                      class:active={ws.showSaved}
+                      onclick={() => patchWs(ws.id, w => { w.showSaved = !w.showSaved; w.showHistory = false; })}
+                    >
+                      <Save size={13} />Tersimpan ({savedQueries.length})
+                    </button>
+                    <button
+                      class="button secondary small"
+                      disabled={!ws.sql.trim()}
+                      onclick={() =>
+                        (saveQueryModal = { wsId: ws.id, name: '', sql: ws.sql, engine: ws.conn.engine })}
+                    >
+                      <Plus size={13} />Simpan Query
+                    </button>
+                    <button
+                      class="button secondary small"
+                      disabled={ws.busy || !ws.sql.trim()}
+                      title="Jalankan EXPLAIN untuk analisis rencana eksekusi & deteksi Full Table Scan"
+                      onclick={() => void runExplainSql(ws.id)}
+                    >
+                      EXPLAIN
                     </button>
                   </div>
                   <span class="muted">Database aktif: <code>{ws.selectedDb || 'default'}</code></span>
                 </div>
+                {#if ws.showSaved}
+                  <div class="db-history-drawer">
+                    {#if !savedQueries.length}
+                      <span class="muted" style="font-size:11px">Belum ada query tersimpan. Klik "+ Simpan Query" untuk menyimpan query favorit.</span>
+                    {:else}
+                      {#each savedQueries as sq (sq.id)}
+                        <div class="db-history-item" style="cursor:default">
+                          <button
+                            class="text-button"
+                            style="flex:1;justify-content:flex-start;min-width:0;overflow:hidden"
+                            onclick={() =>
+                              patchWs(ws.id, w => {
+                                w.sql = sq.sql;
+                                w.showSaved = false;
+                              })}
+                          >
+                            <strong>{sq.name}</strong>
+                            <code style="margin-left:8px;opacity:0.75">{sq.sql.slice(0, 90)}</code>
+                          </button>
+                          <button class="icon-button danger-text" aria-label="Hapus query tersimpan" onclick={() => deleteSavedQuery(sq.id)}>
+                            <Trash2 size={12} />
+                          </button>
+                        </div>
+                      {/each}
+                    {/if}
+                  </div>
+                {/if}
                 {#if ws.showHistory}
                   <div class="db-history-drawer">
                     {#if !ws.queryHistory.length}
@@ -1569,6 +1929,14 @@
                       <button class="button small primary" title="Tambah baris baru (INSERT)" onclick={() => openInsertRow(ws)}>
                         <Plus size={13} />Baris
                       </button>
+                      <button
+                        class="button small secondary"
+                        title="Impor baris dari data CSV atau JSON"
+                        onclick={() =>
+                          (importDataModal = { wsId: ws.id, db: ws.selectedDb!, table: ws.selectedTable!, raw: '', busy: false })}
+                      >
+                        <Upload size={13} />Impor
+                      </button>
                       {#if ws.selectedRowIdx >= 0}
                         <button
                           class="button small secondary danger-text"
@@ -1578,6 +1946,11 @@
                           <Trash2 size={13} />{ws.pendingDeletes.includes(ws.selectedRowIdx) ? 'Batal Hapus' : 'Hapus'}
                         </button>
                       {/if}
+                    {/if}
+                    {#if ws.selectedTable}
+                      <button class="button small secondary" title="Salin SQL Dump lengkap (CREATE TABLE + INSERT)" onclick={() => void copySqlDump(ws)}>
+                        <Copy size={13} />Dump
+                      </button>
                     {/if}
                     <button
                       class="button small secondary"
@@ -1611,6 +1984,14 @@
                   </div>
                 </div>
 
+                {#if ws.explainWarning}
+                  <div class="notice warning" style="margin:8px 14px 0">
+                    <div>
+                      <strong>Peringatan EXPLAIN: Full Table Scan Terdeteksi</strong>
+                      <span>Query memindai seluruh tabel (<code>ALL</code> / <code>Seq Scan</code>). Pertimbangkan menambahkan Index pada kolom <code>WHERE</code> atau <code>JOIN</code>.</span>
+                    </div>
+                  </div>
+                {/if}
                 <div class="db-data-split" class:with-inspector={ws.inspectorOpen}>
                   <div class="result-scroll">
                     <table>
@@ -2097,6 +2478,123 @@
       <div class="modal-footer">
         <button type="button" class="button secondary" onclick={() => (insertRowModal = null)}>Batal</button>
         <button type="submit" class="button primary"><Plus size={14} />Tambahkan Baris</button>
+      </div>
+    </form>
+  </Modal>
+{/if}
+
+{#if extImportModal}
+  <Modal
+    title="Impor Koneksi Database (DBeaver / DBX / TablePlus / Navicat)"
+    subtitle="Tempel isi berkas data-sources.json (DBeaver), JSON (DBX), .ncx (Navicat), atau .plist (TablePlus)."
+    onclose={() => (extImportModal = false)}
+  >
+    <form onsubmit={submitExtImport}>
+      <div class="form-body">
+        <label>
+          Isi berkas konfigurasi koneksi
+          <textarea
+            rows="8"
+            class="code-input"
+            bind:value={extImportText}
+            placeholder="Tempel isi data-sources.json / .ncx / .plist / DBX JSON di sini…"
+            data-initial-focus
+          ></textarea>
+        </label>
+        {#if extImportText.trim()}
+          {#if extImportParsed.length}
+            <div class="notice">
+              <div>
+                <strong>{extImportParsed.length} koneksi terdeteksi ({extImportParsed[0].source})</strong>
+                <span>{extImportParsed.slice(0, 5).map(c => `${c.label} (${c.engine})`).join(', ')}{extImportParsed.length > 5 ? '…' : ''}</span>
+              </div>
+            </div>
+          {:else}
+            <div class="inline-error">Format belum dikenali. Pastikan isi berkas valid (JSON DBeaver/DBX, XML .ncx Navicat, atau XML .plist TablePlus).</div>
+          {/if}
+        {/if}
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="button secondary" onclick={() => (extImportModal = false)}>Batal</button>
+        <button type="submit" class="button primary" disabled={saving || !extImportParsed.length}>
+          <Upload size={14} />Impor ({extImportParsed.length})
+        </button>
+      </div>
+    </form>
+  </Modal>
+{/if}
+
+{#if saveQueryModal}
+  <Modal title="Simpan Query Favorit" subtitle="Tersimpan di perangkat ini untuk akses cepat di editor SQL." onclose={() => (saveQueryModal = null)}>
+    <form onsubmit={submitSaveQuery}>
+      <div class="form-body">
+        <label>Nama query<input bind:value={saveQueryModal.name} required maxlength="96" placeholder="Contoh: Laporan transaksi harian" data-initial-focus /></label>
+        <label>SQL<textarea rows="5" class="code-input" bind:value={saveQueryModal.sql} required></textarea></label>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="button secondary" onclick={() => (saveQueryModal = null)}>Batal</button>
+        <button type="submit" class="button primary"><Save size={14} />Simpan</button>
+      </div>
+    </form>
+  </Modal>
+{/if}
+
+{#if importDataModal}
+  <Modal
+    title={`Impor CSV / JSON ke "${importDataModal.table.name}"`}
+    subtitle={'Baris pertama CSV harus nama kolom, atau tempel array JSON ([{...}]).'}
+    onclose={() => (importDataModal = null)}
+  >
+    <form onsubmit={submitImportData}>
+      <div class="form-body">
+        <textarea
+          rows="9"
+          class="code-input"
+          bind:value={importDataModal.raw}
+          placeholder={'kolom1,kolom2\nnilai1,nilai2\n\natau JSON:\n[{"kolom1":"nilai1","kolom2":"nilai2"}]'}
+          data-initial-focus
+        ></textarea>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="button secondary" onclick={() => (importDataModal = null)}>Batal</button>
+        <button type="submit" class="button primary" disabled={importDataModal.busy || !importDataModal.raw.trim()}>
+          <Upload size={14} />{importDataModal.busy ? 'Mengimpor…' : 'Impor ke Tabel'}
+        </button>
+      </div>
+    </form>
+  </Modal>
+{/if}
+
+{#if addColModal}
+  <Modal title={`Tambah Kolom — ${addColModal.table.name}`} subtitle="Menjalankan ALTER TABLE ADD COLUMN." onclose={() => (addColModal = null)}>
+    <form onsubmit={submitAddColumn}>
+      <div class="form-body">
+        <div class="form-row">
+          <label>Nama kolom<input bind:value={addColModal.name} required placeholder="contoh: status" data-initial-focus /></label>
+          <label>Tipe data<input bind:value={addColModal.type} required placeholder="VARCHAR(64) / INT / TEXT" /></label>
+        </div>
+        <label>Nilai default <span class="optional">opsional</span><input bind:value={addColModal.defaultVal} placeholder="Contoh: 'active' atau 0" /></label>
+        <label class="check-label"><input type="checkbox" bind:checked={addColModal.nullable} />Boleh NULL</label>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="button secondary" onclick={() => (addColModal = null)}>Batal</button>
+        <button type="submit" class="button primary" disabled={addColModal.busy}><Plus size={14} />Tambahkan Kolom</button>
+      </div>
+    </form>
+  </Modal>
+{/if}
+
+{#if addIdxModal}
+  <Modal title={`Buat Index — ${addIdxModal.table.name}`} subtitle="Menjalankan CREATE [UNIQUE] INDEX." onclose={() => (addIdxModal = null)}>
+    <form onsubmit={submitAddIndex}>
+      <div class="form-body">
+        <label>Nama index<input bind:value={addIdxModal.name} required data-initial-focus /></label>
+        <label>Kolom <span class="optional">pisahkan koma untuk composite index</span><input bind:value={addIdxModal.columns} required placeholder="email atau tenant_id, created_at" /></label>
+        <label class="check-label"><input type="checkbox" bind:checked={addIdxModal.unique} />UNIQUE Index</label>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="button secondary" onclick={() => (addIdxModal = null)}>Batal</button>
+        <button type="submit" class="button primary" disabled={addIdxModal.busy}><Plus size={14} />Buat Index</button>
       </div>
     </form>
   </Modal>

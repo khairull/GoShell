@@ -208,3 +208,148 @@ export function buildCreateTableDdl(
   }
   return `CREATE TABLE ${tbl} (\n${lines.join(',\n')}\n);`;
 }
+
+export function buildSqlDump(
+  engine: string,
+  schema: string | null | undefined,
+  table: string,
+  structure: ColumnMeta[],
+  columns: string[],
+  rows: (string | null)[][]
+): string {
+  const parts: string[] = [
+    `-- GoShell SQL Dump · Table: ${table} · Engine: ${engine}`,
+    `-- Generated: ${new Date().toISOString()}`,
+    '',
+  ];
+  if (structure.length) {
+    parts.push(buildCreateTableDdl(engine, schema, table, structure));
+    parts.push('');
+  }
+  const tbl = qualifyTable(engine, schema, table);
+  const colList = columns.map(c => quoteIdent(engine, c)).join(', ');
+  for (const r of rows) {
+    parts.push(`INSERT INTO ${tbl} (${colList}) VALUES (${r.map(sqlLiteral).join(', ')});`);
+  }
+  return parts.join('\n');
+}
+
+export function buildTableDbml(table: string, structure: ColumnMeta[]): string {
+  const lines = structure.map(c => {
+    const attrs: string[] = [];
+    if (/\b(pri|pk|primary)\b/i.test(c.key || '')) attrs.push('pk');
+    if (!c.nullable) attrs.push('not null');
+    if (c.default_val !== null && c.default_val !== '') attrs.push(`default: '${c.default_val.replace(/'/g, "''")}'`);
+    if (/auto_increment|serial|identity/i.test(c.extra || '')) attrs.push('increment');
+    const suffix = attrs.length ? ` [${attrs.join(', ')}]` : '';
+    return `  ${c.name} ${c.data_type || 'text'}${suffix}`;
+  });
+  return `Table ${table} {\n${lines.join('\n')}\n}`;
+}
+
+export function buildAddColumnSql(
+  engine: string,
+  schema: string | null | undefined,
+  table: string,
+  colName: string,
+  colType: string,
+  nullable: boolean,
+  defaultVal: string
+): string {
+  const tbl = qualifyTable(engine, schema, table);
+  const col = quoteIdent(engine, colName.trim());
+  const parts = [`ALTER TABLE ${tbl} ADD COLUMN ${col} ${colType.trim()}`];
+  if (!nullable) parts.push('NOT NULL');
+  if (defaultVal.trim()) parts.push(`DEFAULT ${defaultVal.trim()}`);
+  return `${parts.join(' ')};`;
+}
+
+export function buildCreateIndexSql(
+  engine: string,
+  schema: string | null | undefined,
+  table: string,
+  indexName: string,
+  columns: string[],
+  unique: boolean
+): string {
+  const tbl = qualifyTable(engine, schema, table);
+  const idx = quoteIdent(engine, indexName.trim());
+  const cols = columns.map(c => quoteIdent(engine, c.trim())).join(', ');
+  return `CREATE ${unique ? 'UNIQUE ' : ''}INDEX ${idx} ON ${tbl} (${cols});`;
+}
+
+export function parseCsvOrJsonImport(text: string): { columns: string[]; rows: (string | null)[][] } {
+  const trimmed = text.trim();
+  if (!trimmed) return { columns: [], rows: [] };
+  if (trimmed.startsWith('[')) {
+    const arr = JSON.parse(trimmed);
+    if (!Array.isArray(arr) || !arr.length) return { columns: [], rows: [] };
+    const colSet = new Set<string>();
+    for (const item of arr) {
+      if (item && typeof item === 'object') {
+        for (const k of Object.keys(item)) colSet.add(k);
+      }
+    }
+    const columns = Array.from(colSet);
+    const rows = arr.map((item: any) =>
+      columns.map(c => {
+        const v = item?.[c];
+        return v === null || v === undefined ? null : typeof v === 'object' ? JSON.stringify(v) : String(v);
+      })
+    );
+    return { columns, rows };
+  }
+  // Simple RFC-4180 CSV parser
+  const parsedRows: string[][] = [];
+  let row: string[] = [];
+  let cell = '';
+  let inQuotes = false;
+  for (let i = 0; i < trimmed.length; i++) {
+    const ch = trimmed[i];
+    if (inQuotes) {
+      if (ch === '"' && trimmed[i + 1] === '"') {
+        cell += '"';
+        i++;
+      } else if (ch === '"') {
+        inQuotes = false;
+      } else {
+        cell += ch;
+      }
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ',') {
+      row.push(cell);
+      cell = '';
+    } else if (ch === '\n' || ch === '\r') {
+      if (ch === '\r' && trimmed[i + 1] === '\n') i++;
+      row.push(cell);
+      if (row.some(c => c !== '')) parsedRows.push(row);
+      row = [];
+      cell = '';
+    } else {
+      cell += ch;
+    }
+  }
+  row.push(cell);
+  if (row.some(c => c !== '')) parsedRows.push(row);
+  if (parsedRows.length < 2) return { columns: [], rows: [] };
+  const columns = parsedRows[0].map(c => c.trim());
+  const rows = parsedRows.slice(1).map(r =>
+    columns.map((_, i) => {
+      const v = r[i];
+      return v === undefined || v === '' || v.toUpperCase() === 'NULL' ? null : v;
+    })
+  );
+  return { columns, rows };
+}
+
+export function detectFullTableScan(columns: string[], rows: (string | null)[][]): boolean {
+  const typeIdx = columns.findIndex(c => c.toLowerCase() === 'type');
+  for (const r of rows) {
+    if (typeIdx >= 0 && (r[typeIdx] ?? '').toUpperCase() === 'ALL') return true;
+    for (const cell of r) {
+      if (cell && /\b(Seq Scan|SCAN TABLE|FULL TABLE SCAN)\b/i.test(cell)) return true;
+    }
+  }
+  return false;
+}
