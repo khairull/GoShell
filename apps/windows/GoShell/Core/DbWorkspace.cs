@@ -217,6 +217,9 @@ internal sealed class DbWorkspace : IDisposable
     public RedisKeyInfo? SelectedRedisKey { get; private set; }
 
     public bool Running { get; private set; }
+    /// <summary>Kueri yang berjalan bisa dihentikan di server (PostgreSQL, MySQL/MariaDB, SQLite).</summary>
+    public bool CanCancel => _session?.CanCancel() == true;
+    private bool _cancelling;
     public string? Error { get; set; }
 
     public event Action? Changed;
@@ -1044,6 +1047,20 @@ internal sealed class DbWorkspace : IDisposable
         catch (Exception e) { Error = Errors.Text(e); }
         Running = false;
         Raise();
+    }
+
+    /// <summary>Minta server menghentikan kueri yang sedang berjalan. Kueri itu lalu selesai dengan pesan dibatalkan.</summary>
+    public async Task CancelAsync()
+    {
+        if (_session == null || !Running || _cancelling) return;
+        _cancelling = true;
+        try
+        {
+            if (await _session.Cancel()) App.Model.Flash("Permintaan pembatalan dikirim ke server");
+            else App.Model.Flash("Pembatalan tidak didukung untuk koneksi ini");
+        }
+        catch (Exception e) { App.Model.Flash("Gagal membatalkan: " + Errors.Text(e)); }
+        finally { _cancelling = false; }
     }
 
     public static bool HasFullTableScan(QueryResult? r)

@@ -533,6 +533,7 @@ internal sealed class DatabasePage : PageBase
             ? Ui.Secondary("DDL", G.Code, () => _ = ShowDdl(ws)) : null;
         var actions = Ui.Row(6,
             ws.Running ? new ProgressRing { Width = 16, Height = 16, IsActive = true } : null,
+            ws.Running && ws.CanCancel ? Ui.IconBtn(G.Close, "Batalkan kueri yang sedang berjalan", () => _ = ws.CancelAsync()) : null,
             Ui.IconBtn(G.Refresh, "Muat ulang", () => _ = ws.Refresh()),
             ddlBtn,
             exportBtn);
@@ -887,6 +888,10 @@ internal sealed class DatabasePage : PageBase
         var runBtn = Ui.Primary("Jalankan", G.Play, () => _ = RunSqlWithGuardAsync(ws, GetTargetSql()));
         ToolTipService.SetToolTip(runBtn, "Ctrl+Enter · blok sebagian teks untuk menjalankan kueri terpilih saja");
         runBtn.IsEnabled = !ws.Running;
+        // Saat kueri berjalan, tombol Jalankan diganti Batal (bila engine mendukung pembatalan)
+        UIElement runOrCancel = ws.Running && ws.CanCancel
+            ? Ui.Secondary("Batal", G.Close, () => _ = ws.CancelAsync()).With(b => ToolTipService.SetToolTip(b, "Hentikan kueri di server"))
+            : runBtn;
         var activeRes = ws.ShowingExplain ? ws.ExplainResult : ws.Result;
         UIElement status = activeRes is { } r
             ? Ui.Row(6,
@@ -894,7 +899,7 @@ internal sealed class DatabasePage : PageBase
                 Ui.Text(r.Columns.Length == 0 ? (r.Affected is { } a ? $"{a} baris terpengaruh" : "Selesai") : $"{r.Rows.Length:N0} baris" + (r.Truncated ? " (dipotong)" : ""), 12.5, FontWeights.Medium),
                 Ui.Text($"· {r.ElapsedMs} ms", 12, fg: Theme.Text2))
             : Ui.Text("Tulis query lalu tekan Jalankan (blok sebagian teks untuk Run Selected)", 12, fg: Theme.Text2);
-        var bar = Ui.Columns("*,Auto,Auto,Auto,Auto,Auto,Auto,Auto", 6, status, tblMenuBtn, savedBtn, importSqlBtn, fmtBtn, hist, explainBtn, runBtn);
+        var bar = Ui.Columns("*,Auto,Auto,Auto,Auto,Auto,Auto,Auto", 6, status, tblMenuBtn, savedBtn, importSqlBtn, fmtBtn, hist, explainBtn, runOrCancel);
         UIElement? explainWarn = ws.ShowingExplain && DbWorkspace.HasFullTableScan(ws.ExplainResult)
             ? new InfoBar
             {

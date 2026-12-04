@@ -127,6 +127,18 @@ pub struct DbSession {
     _tunnel: Option<Tunnel>,
     /// Ringkasan koneksi untuk audit log.
     who: String,
+    /// Konfigurasi & alamat yang dipakai `connect_engine`, agar koneksi kedua (untuk membatalkan
+    /// kueri) bisa dibuka lewat tunnel yang sama (listener tunnel menerima banyak koneksi).
+    cfg: DbConnection,
+    host: String,
+    port: u16,
+    tunneled: bool,
+    /// PID backend PostgreSQL / id koneksi MySQL-MariaDB untuk `pg_cancel_backend` / `KILL QUERY`.
+    backend_id: Option<u64>,
+    /// Pemutus kueri SQLite yang sedang berjalan (tidak perlu mengunci koneksi).
+    lite_interrupt: Option<rusqlite::InterruptHandle>,
+    /// Diset oleh `cancel()`; kueri yang gagal setelahnya dilaporkan sebagai "Kueri dibatalkan".
+    cancel_requested: std::sync::atomic::AtomicBool,
 }
 
 #[uniffi::export(async_runtime = "tokio")]
@@ -143,7 +155,7 @@ impl DbSession {
             None => (conn.host.clone(), conn.port),
         };
         let who = describe(&conn);
-        let fut = connect_engine(&conn, host, port, tunnel.is_some());
+        let fut = connect_engine(&conn, host.clone(), port, tunnel.is_some());
         let res = tokio::time::timeout(Duration::from_secs(25), fut)
             .await
             .map_err(|_| db_err("waktu koneksi habis (25 detik)"))
@@ -154,13 +166,110 @@ impl DbSession {
             Ok(_) => crate::audit::record("db.connect", &who, &format!("{tls}{via}"), true),
             Err(e) => crate::audit::record("db.connect", &who, &format!("{tls}{via} — {e}"), false),
         }
-        Ok(Arc::new(Self { engine: conn.engine, conn: Mutex::new(res?), _tunnel: tunnel, who }))
+        let c = res?;
+        let (backend_id, lite_interrupt) = match &c {
+            Conn::Pg(pg) => {
+                let pid = pg.query_one("SELECT pg_backend_pid()", &[]).await.ok().and_then(|r| r.try_get::<_, i32>(0).ok());
+                (pid.and_then(|p| u64::try_from(p).ok()), None)
+            }
+            Conn::My(my) => (Some(u64::from(my.id())), None),
+            Conn::Lite(l) => (None, Some(l.lock().unwrap().get_interrupt_handle())),
+            _ => (None, None),
+        };
+        let tunneled = tunnel.is_some();
+        Ok(Arc::new(Self {
+            engine: conn.engine,
+            conn: Mutex::new(c),
+            _tunnel: tunnel,
+            who,
+            cfg: conn,
+            host,
+            port,
+            tunneled,
+            backend_id,
+            lite_interrupt,
+            cancel_requested: std::sync::atomic::AtomicBool::new(false),
+        }))
+    }
+
+    /// `true` bila kueri yang sedang berjalan bisa dihentikan lewat `cancel()`
+    /// (PostgreSQL, MySQL/MariaDB, SQLite).
+    pub fn can_cancel(&self) -> bool {
+        match self.engine {
+            DbEngine::Postgres | DbEngine::Mysql | DbEngine::Mariadb => self.backend_id.is_some(),
+            DbEngine::Sqlite => self.lite_interrupt.is_some(),
+            _ => false,
+        }
+    }
+
+    /// Minta server menghentikan kueri yang sedang berjalan di sesi ini. Tidak mengunci koneksi utama
+    /// (mutex-nya sedang dipegang kueri tersebut): PostgreSQL/MySQL memakai koneksi kedua yang langsung
+    /// ditutup lagi, SQLite memakai interrupt handle. Koneksi utama tetap bisa dipakai sesudahnya.
+    /// `Ok(false)` = engine tidak mendukung pembatalan.
+    pub async fn cancel(&self) -> Result<bool, CoreError> {
+        use std::sync::atomic::Ordering;
+        if !self.can_cancel() {
+            return Ok(false);
+        }
+        self.cancel_requested.store(true, Ordering::SeqCst);
+        let res: Result<String, CoreError> = match (self.engine, self.backend_id, &self.lite_interrupt) {
+            (DbEngine::Sqlite, _, Some(h)) => {
+                h.interrupt();
+                Ok("interrupt SQLite".into())
+            }
+            (DbEngine::Postgres | DbEngine::Mysql | DbEngine::Mariadb, Some(id), _) => {
+                let work = async {
+                    let c = connect_engine(&self.cfg, self.host.clone(), self.port, self.tunneled).await?;
+                    match c {
+                        Conn::Pg(pg) => {
+                            let sql = format!("SELECT pg_cancel_backend({id})");
+                            let rows = pg.simple_query(&sql).await.map_err(db_err)?;
+                            let accepted = rows.iter().any(|m| match m {
+                                tokio_postgres::SimpleQueryMessage::Row(r) => r.get(0) == Some("t"),
+                                _ => false,
+                            });
+                            if !accepted {
+                                return Err(db_err("server menolak pembatalan (proses tidak ditemukan atau tidak ada izin)"));
+                            }
+                            Ok(sql)
+                        }
+                        Conn::My(mut my) => {
+                            use mysql_async::prelude::Queryable;
+                            let sql = format!("KILL QUERY {id}");
+                            let r = my.query_drop(&sql).await.map_err(db_err);
+                            let _ = my.disconnect().await;
+                            r.map(|_| sql)
+                        }
+                        _ => Err(db_err("engine tidak mendukung pembatalan")),
+                    }
+                };
+                tokio::time::timeout(Duration::from_secs(15), work)
+                    .await
+                    .map_err(|_| db_err("waktu koneksi pembatalan habis (15 detik)"))
+                    .and_then(|r| r)
+            }
+            _ => Err(db_err("engine tidak mendukung pembatalan")),
+        };
+        match &res {
+            Ok(d) => crate::audit::record("db.cancel", &self.who, d, true),
+            Err(e) => {
+                // Pembatalan gagal: kueri tetap berjalan, jangan labeli kegagalan lain sebagai "dibatalkan"
+                self.cancel_requested.store(false, Ordering::SeqCst);
+                crate::audit::record("db.cancel", &self.who, &e.to_string(), false);
+            }
+        }
+        res.map(|_| true)
     }
 
     /// Jalankan SQL dari pengguna (dicatat di audit log); mengembalikan hasil dari statement
     /// terakhir yang mengembalikan baris.
     pub async fn run(&self, sql: String) -> Result<QueryResult, CoreError> {
-        let r = self.run_inner(sql.clone()).await;
+        use std::sync::atomic::Ordering;
+        self.cancel_requested.store(false, Ordering::SeqCst);
+        let mut r = self.run_inner(sql.clone()).await;
+        if r.is_err() && self.cancel_requested.swap(false, Ordering::SeqCst) {
+            r = Err(CoreError::Db { msg: "Kueri dibatalkan".into() });
+        }
         let detail = match &r {
             Ok(q) => format!("{sql} — {} baris", q.affected.unwrap_or(q.rows.len() as u64)),
             Err(e) => format!("{sql} — {e}"),
@@ -1087,12 +1196,22 @@ async fn run_my(c: &mut mysql_async::Conn, sql: &str) -> Result<QueryResult, Cor
     loop {
         let cols: Vec<String> = result.columns_ref().iter().map(|c| c.name_str().into_owned()).collect();
         let affected = result.affected_rows();
-        let rows: Vec<mysql_async::Row> = result.collect().await.map_err(db_err)?;
+        // Baris dibaca satu per satu: maksimal MAX_ROWS disimpan, sisanya tetap dibaca (agar protokol
+        // koneksi tetap sinkron) tetapi langsung dibuang supaya RAM tidak membengkak.
+        let mut rows: Vec<Vec<Option<String>>> = Vec::new();
+        let mut truncated = false;
+        while let Some(row) = result.next().await.map_err(db_err)? {
+            if rows.len() < MAX_ROWS {
+                rows.push(row.unwrap().into_iter().map(my_value).collect());
+            } else {
+                truncated = true;
+            }
+        }
         if !cols.is_empty() {
             out = empty();
             out.columns = cols;
-            out.truncated = rows.len() > MAX_ROWS;
-            out.rows = rows.into_iter().take(MAX_ROWS).map(|r| r.unwrap().into_iter().map(my_value).collect()).collect();
+            out.truncated = truncated;
+            out.rows = rows;
         } else if out.columns.is_empty() {
             out.affected = Some(affected);
         }
@@ -1185,4 +1304,47 @@ fn run_lite(c: &rusqlite::Connection, sql: &str) -> Result<QueryResult, CoreErro
         out.rows.push(vals);
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sqlite_conn(path: &std::path::Path) -> DbConnection {
+        DbConnection {
+            id: String::new(), label: String::new(), engine: DbEngine::Sqlite, host: String::new(), port: 0,
+            username: String::new(), password: None, database: String::new(), file_path: path.to_string_lossy().into(),
+            tls: false, tls_verify: true, tls_ca_pem: None, ssh_host_id: None, color: "#000000".into(), team_id: None,
+            proposed_team_id: None, origin: None, strip_secrets: false, updated_at: 0, deleted: false,
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn sqlite_cancel_running_query() {
+        let dir = std::env::temp_dir().join(format!("goshell-cancel-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let s = DbSession::connect(sqlite_conn(&dir.join("c.sqlite")), None).await.unwrap();
+        assert!(s.can_cancel());
+
+        // Kueri rekursif yang sangat lama (miliaran langkah) di task lain
+        let s2 = s.clone();
+        let job = tokio::spawn(async move {
+            s2.run("WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 5000000000) SELECT count(*) FROM c".into())
+                .await
+        });
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(!job.is_finished(), "kueri seharusnya masih berjalan");
+        assert!(s.cancel().await.unwrap());
+        let r = tokio::time::timeout(Duration::from_secs(10), job).await.expect("kueri tidak berhenti").unwrap();
+        match r {
+            Err(CoreError::Db { msg }) => assert_eq!(msg, "Kueri dibatalkan"),
+            other => panic!("hasil tak terduga: {other:?}"),
+        }
+
+        // Koneksi tetap bisa dipakai sesudahnya
+        let ok = s.run("SELECT 1".into()).await.unwrap();
+        assert_eq!(ok.rows, vec![vec![Some("1".to_string())]]);
+        drop(s);
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }
