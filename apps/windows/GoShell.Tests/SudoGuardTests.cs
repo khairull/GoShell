@@ -214,6 +214,7 @@ foreach (var t in SchemaTests.All()) tests.Add(t);
 foreach (var t in CopyTests.All()) tests.Add(t);
 foreach (var t in SqlTextTests.All()) tests.Add(t);
 foreach (var t in SafetyTests.All()) tests.Add(t);
+foreach (var t in ApiStoreTests.All()) tests.Add(t);
 
 int failed = 0;
 foreach (var (name, run) in tests)

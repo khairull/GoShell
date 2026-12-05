@@ -1,8 +1,23 @@
 # Status Implementasi — GoShell v0.8.4
 
-Diperbarui: 2026-12-04. Legenda: ✅ selesai & teruji · 🟡 terkompilasi, **belum diuji end-to-end** · ⬜ belum dikerjakan
+Diperbarui: 2026-12-05. Legenda: ✅ selesai & teruji · 🟡 terkompilasi, **belum diuji end-to-end** · ⬜ belum dikerjakan
 
 Microsoft Store: **GoShell SSH Client** (`9NLMVVDMN0VZ`) — v0.7.7 terbit; **v0.8.2 dikirim ke sertifikasi 2026-12-01**.
+
+### Belum dirilis (API Client: format data lintas platform di core Rust)
+| Item | Status | Catatan |
+|---|---|---|
+| **Normalisasi `api_store_json` di core** (`core/src/api_store.rs`, `vault.rs` `api_store`/`set_api_store`) | ✅ selesai | Satu sumber kebenaran: setiap baca & simpan, core mengubah isi ke format kanonik (PascalCase, format `ApiStoreData`), memigrasi format lama GoShell Linux ≤ 0.8.2 (`collections[].requests[]`), memvalidasi struktur (JSON rusak → `CoreError::Invalid`), memangkas riwayat ke 50, dan **mempertahankan properti tak dikenal**. Signature UniFFI tidak berubah |
+| Masalah yang diperbaiki | ✅ | Linux dulu menulis format sendiri ke field yang sama (sync last-writer-wins utuh) → Windows/Android melihat API Client kosong lalu menimpa data Linux, dan sebaliknya |
+| Properti tak dikenal di C# (`Core/ApiStoreModel.cs`) | ✅ selesai | Kelas data API Client dipindah ke berkas sendiri + `[JsonExtensionData] Extra`, jadi field dari platform/versi lain tidak hilang saat Windows menyimpan. `StripSecrets` membuang `Extra` (bisa berisi rahasia yang tidak dikenali) |
+| Berkas core identik di Linux | ✅ | `goshell-linux/crates/goshell-core/src/api_store.rs` wajib sama persis dengan `core/src/api_store.rs` selama kedua core belum disatukan (lihat `goshell-linux/CHANGELOG.md` & `docs/ARSITEKTUR-LINUX.md` §5) |
+| Android | ⬜ tidak perlu diubah | Hanya membaca field ini; mendapat normalisasi otomatis begitu core Android dibangun ulang dari core ini. Fitur API client tidak direncanakan untuk Android |
+| Tes | ✅ | Rust: 6 tes `api_store::tests` + `vault::tests::api_store_selalu_format_kanonik` (`cargo test --lib` 61/61). C#: 2 tes `GoShell.Tests/ApiStoreTests.cs` (55/55) |
+| Uji sinkron end-to-end Windows ↔ Linux | 🟡 | Belum dilakukan |
+| Build uji installer | ✅ | 2026-12-06: `dist\GoShell-0.8.5-Windows-x64-Setup.exe` (Release x64, SHA-256 `6a34d537ab95d5d5fad72a973191df947c57d368a652964f63133589da5ba600`). Versi 0.8.5 hanya diberikan lewat `-Version` saat build agar installer 0.8.4 yang sudah dirilis tidak tertimpa; `GoShell.csproj` masih `0.8.4`. DLL core x64 & ARM64 dibangun ulang (`build-core-windows.ps1`), binding tidak berubah |
+| Pasangan Linux | ✅ | GoShell Linux **0.8.3** (`goshell-linux/dist-deb/GoShell_0.8.3_amd64.deb`) memuat core dengan `api_store.rs` yang sama |
+
+---
 
 ### Belum dirilis (Redesign Halaman Team)
 | Item | Status | Catatan |

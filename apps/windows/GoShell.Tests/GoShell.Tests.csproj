@@ -17,5 +17,6 @@
     <Compile Include="..\GoShell\Core\LogRedact.cs" Link="LogRedact.cs" />
     <Compile Include="..\GoShell\Core\ForwardCheck.cs" Link="ForwardCheck.cs" />
     <Compile Include="..\GoShell\Core\CommandSafety.cs" Link="CommandSafety.cs" />
+    <Compile Include="..\GoShell\Core\ApiStoreModel.cs" Link="ApiStoreModel.cs" />
   </ItemGroup>
 </Project>

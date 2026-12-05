@@ -14,96 +14,6 @@ using System.Threading.Tasks;
 
 namespace GoShell;
 
-internal sealed class ApiKv
-{
-    public string Key { get; set; } = "";
-    public string Value { get; set; } = "";
-    public bool Enabled { get; set; } = true;
-    public bool IsSecret { get; set; }
-    /// <summary>Catatan bebas per baris (kolom Keterangan di tabel Params/Headers).</summary>
-    public string Description { get; set; } = "";
-}
-
-internal sealed class ApiMultipartField
-{
-    public string Key { get; set; } = "";
-    public string Kind { get; set; } = "text"; // text | file
-    public string Value { get; set; } = "";     // nilai teks atau path file lokal
-    public bool Enabled { get; set; } = true;
-}
-
-internal sealed class ApiExtractor
-{
-    public string JsonPath { get; set; } = ""; // mis. data.token atau access_token atau items[0].id
-    public string VarName { get; set; } = "";  // nama variabel environment tujuan
-    public bool Enabled { get; set; } = true;
-}
-
-internal sealed class ApiAssertion
-{
-    public string Kind { get; set; } = "status"; // status | contains | json_eq | json_exists
-    public string Target { get; set; } = "";     // path JSON untuk json_eq / json_exists
-    public string Expected { get; set; } = "200";
-    public bool Enabled { get; set; } = true;
-}
-
-internal sealed class ApiRequestItem
-{
-    public string Id { get; set; } = Guid.NewGuid().ToString();
-    public string Name { get; set; } = "Request baru";
-    public string Collection { get; set; } = "Umum";
-    public string Method { get; set; } = "GET";
-    public string Url { get; set; } = "https://";
-    public List<ApiKv> Params { get; set; } = [];
-    public List<ApiKv> Headers { get; set; } = [];
-    public string AuthKind { get; set; } = "none"; // none | bearer | basic | apikey | oauth2
-    public string AuthToken { get; set; } = "";
-    public string AuthUser { get; set; } = "";
-    public string AuthPass { get; set; } = "";
-    public string ApiKeyName { get; set; } = "X-API-Key";
-    public string ApiKeyIn { get; set; } = "header"; // header | query
-    public string OAuthTokenUrl { get; set; } = "";
-    public string OAuthClientId { get; set; } = "";
-    public string OAuthClientSecret { get; set; } = "";
-    public string OAuthScope { get; set; } = "";
-    public string BodyKind { get; set; } = "none"; // none | json | raw | form | multipart | graphql
-    public string BodyText { get; set; } = "";
-    public string GraphqlVars { get; set; } = "{\n  \n}";
-    public List<ApiKv> FormFields { get; set; } = [];
-    public List<ApiMultipartField> MultipartFields { get; set; } = [];
-    public List<ApiExtractor> Extractors { get; set; } = [];
-    public List<ApiAssertion> Assertions { get; set; } = [];
-    public bool AllowInsecureSsl { get; set; }
-    public int TimeoutSecs { get; set; } = 60;
-    public string ProxyUrl { get; set; } = ""; // mis. socks5://127.0.0.1:1080 atau http://127.0.0.1:8080
-}
-
-internal sealed class ApiEnvironment
-{
-    public string Id { get; set; } = Guid.NewGuid().ToString();
-    public string Name { get; set; } = "Default";
-    public List<ApiKv> Variables { get; set; } = [];
-}
-
-internal sealed class ApiHistoryEntry
-{
-    public string Id { get; set; } = Guid.NewGuid().ToString();
-    public long TimestampMs { get; set; }
-    public string Method { get; set; } = "GET";
-    public string Url { get; set; } = "";
-    public int StatusCode { get; set; }
-    public long ElapsedMs { get; set; }
-    public ApiRequestItem Snapshot { get; set; } = new();
-}
-
-internal sealed class ApiStoreData
-{
-    public List<ApiRequestItem> Requests { get; set; } = [];
-    public List<ApiEnvironment> Environments { get; set; } = [];
-    public string? ActiveEnvId { get; set; }
-    public List<ApiHistoryEntry> History { get; set; } = [];
-}
-
 internal sealed record ApiAssertionResult(string Label, bool Passed, string Detail);
 
 internal sealed record ApiResponseResult(
@@ -138,6 +48,8 @@ internal static class ApiClientEngine
     {
         try
         {
+            // Core Rust (`api_store.rs`) selalu mengembalikan format kanonik lintas platform; format lama GoShell Linux
+            // ≤ 0.8.2 sudah dimigrasi di sana.
             var raw = model.GetApiStore();
             if (!string.IsNullOrWhiteSpace(raw) && JsonSerializer.Deserialize<ApiStoreData>(raw) is { } d)
                 return d;
@@ -180,6 +92,7 @@ internal static class ApiClientEngine
         copy.AuthToken = "";
         copy.AuthPass = "";
         copy.OAuthClientSecret = "";
+        copy.Extra = null; // field dari versi/platform lain bisa saja berisi rahasia yang tidak dikenali di sini
         foreach (var h in copy.Headers)
         {
             if (h.Key.Equals("Authorization", StringComparison.OrdinalIgnoreCase)

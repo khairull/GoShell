@@ -9,6 +9,7 @@
 //!
 //! Rancangan lengkap: docs/RANCANGAN.md
 
+mod api_store;
 mod audit;
 mod crypto;
 mod db;
