@@ -2411,7 +2411,7 @@ dependencies = [
 
 [[package]]
 name = "goshell"
-version = "0.8.2"
+version = "0.8.3"
 dependencies = [
  "aes-gcm 0.10.3",
  "base64 0.22.1",
@@ -2443,7 +2443,7 @@ dependencies = [
 
 [[package]]
 name = "goshell-core"
-version = "0.8.2"
+version = "0.8.3"
 dependencies = [
  "argon2",
  "base64 0.22.1",

@@ -494,11 +494,18 @@ impl Vault {
         })
     }
 
+    /// Data API Client, selalu dalam format kanonik lintas platform (lihat `api_store.rs`). Isi yang ditulis
+    /// versi/platform lain — termasuk format lama GoShell Linux ≤ 0.8.2 — dinormalkan di sini; isi yang tidak bisa
+    /// dinormalkan dikembalikan apa adanya.
     pub fn api_store(&self) -> Option<String> {
-        self.data.lock().unwrap().api_store_json.clone()
+        let raw = self.data.lock().unwrap().api_store_json.clone()?;
+        Some(crate::api_store::normalize(&raw).unwrap_or(raw))
     }
 
+    /// Simpan data API Client setelah dinormalkan ke format kanonik (format lama dimigrasi, properti tak dikenal
+    /// dipertahankan); JSON yang tidak valid ditolak dengan `Invalid`.
     pub fn set_api_store(&self, json: String) -> Result<(), CoreError> {
+        let json = crate::api_store::normalize(&json)?;
         self.mutate(|d| {
             d.api_store_json = Some(json);
             d.api_store_updated_at = now_ms();
@@ -1448,6 +1455,31 @@ mod tests {
             updated_at: 0,
             deleted: false,
         }
+    }
+
+    #[test]
+    fn api_store_selalu_format_kanonik() {
+        let path = tmp_path("api");
+        let v = Vault::create(path.clone(), "rahasia123".into()).unwrap();
+        assert_eq!(v.api_store(), None);
+
+        // Format lama Linux ≤ 0.8.2 dimigrasi saat disimpan
+        v.set_api_store(r#"{"collections":[{"name":"K","requests":[{"id":"r1","url":"https://a"}]}],"environments":[],"history":[]}"#.into())
+            .unwrap();
+        let got: serde_json::Value = serde_json::from_str(&v.api_store().unwrap()).unwrap();
+        assert_eq!(got["Requests"][0]["Collection"], "K");
+        assert!(got.get("collections").is_none());
+
+        // JSON rusak ditolak, isi lama tetap
+        assert!(matches!(v.set_api_store("{rusak".into()), Err(CoreError::Invalid { .. })));
+        let v2 = Vault::unlock(path.clone(), "rahasia123".into()).unwrap();
+        assert_eq!(v2.api_store(), v.api_store());
+
+        // Isi format lama yang sudah tersimpan (mis. datang lewat sync dari Linux lama) dinormalkan saat dibaca
+        v2.data.lock().unwrap().api_store_json = Some(r#"{"collections":[],"environments":[{"id":"e","name":"E","vars":[]}]}"#.into());
+        let got: serde_json::Value = serde_json::from_str(&v2.api_store().unwrap()).unwrap();
+        assert_eq!(got["Environments"][0]["Id"], "e");
+        fs::remove_file(path).ok();
     }
 
     #[test]

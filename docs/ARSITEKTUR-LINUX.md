@@ -1,6 +1,6 @@
 # Arsitektur Teknis GoShell untuk Linux
 
-Dokumen ini menjelaskan struktur kode, pemisahan tanggung jawab, desain keamanan, dan alur build **GoShell Linux (`v0.8.2`)**.
+Dokumen ini menjelaskan struktur kode, pemisahan tanggung jawab, desain keamanan, dan alur build **GoShell Linux (`v0.8.3`)**.
 
 ---
 
@@ -75,3 +75,49 @@ goshell-linux/
 - **Target ABI:** Dibangun pada **Ubuntu 22.04 LTS (`glibc 2.35`)** agar biner berjalan mulus di Ubuntu 22.04/24.04/26.04 dan Debian 12/13.
 - **Dependensi Runtime `.deb`:** `Depends: libwebkit2gtk-4.1-0, libgtk-3-0`, `Recommends: xdg-utils, libsecret-tools, xauth, wl-clipboard, xclip`.
 - **Format Paket:** `.deb` (`scripts/wsl-build-deb.sh`) dan `.AppImage` (`scripts/wsl-build-appimage.sh`) dengan checksum `SHA256SUMS-linux.txt`.
+
+---
+
+## 5. Format Data API Client Lintas Platform
+
+Koleksi, environment, dan riwayat API Client disimpan sebagai **satu string JSON** di field vault `api_store_json`
+(`ApiStore` di `crates/goshell-core`). Field ini ikut Cloud Sync dan diselesaikan **last-writer-wins utuh** (yang terbaru menimpa
+seluruh isi), sehingga GoShell Windows, Linux, dan Android **wajib memakai format yang sama**.
+
+**Format kanonik** = format GoShell Windows (`apps/windows/GoShell/Core/ApiStoreModel.cs`), nama properti PascalCase:
+
+```json
+{
+  "Requests": [{
+    "Id": "…", "Name": "Login", "Collection": "Auth", "Method": "POST", "Url": "{{base_url}}/login",
+    "Params":  [{ "Key": "v", "Value": "2", "Enabled": true, "IsSecret": false, "Description": "" }],
+    "Headers": [{ "Key": "Accept", "Value": "application/json", "Enabled": true }],
+    "AuthKind": "none|bearer|basic|apikey|oauth2", "AuthToken": "", "AuthUser": "", "AuthPass": "",
+    "ApiKeyName": "X-API-Key", "ApiKeyIn": "header|query",
+    "BodyKind": "none|json|raw|form|multipart|graphql", "BodyText": "", "GraphqlVars": "",
+    "…": "field khusus Windows (FormFields, MultipartFields, Assertions, Extractors, OAuth*, TimeoutSecs, ProxyUrl, …)"
+  }],
+  "Environments": [{ "Id": "…", "Name": "Lokal", "Variables": [{ "Key": "base_url", "Value": "…", "Enabled": true, "IsSecret": false }] }],
+  "ActiveEnvId": "… atau null",
+  "History": [{ "Id": "…", "TimestampMs": 0, "Method": "GET", "Url": "…", "StatusCode": 200, "ElapsedMs": 12, "Snapshot": { "…": "request" } }]
+}
+```
+
+**Penjaga format = core Rust.** `crates/goshell-core/src/api_store.rs` (`normalize`) dipanggil `Vault::api_store()` dan
+`Vault::set_api_store()`: setiap baca & simpan, isi dinormalkan ke format kanonik, divalidasi (JSON rusak → `CoreError::Invalid`),
+format lama dimigrasi, riwayat dipangkas ke 50, dan properti tak dikenal dipertahankan. Aplikasi (Linux, Windows, Android) karena itu
+selalu menerima format kanonik. Berkas ini **identik** dengan `goshell/core/src/api_store.rs` milik core Windows/Android — selama kedua
+core belum disatukan, ubah keduanya bersamaan dan cek dengan `cmp`.
+
+Aturan:
+- **Koleksi** tidak punya objek sendiri: request dikelompokkan berdasarkan nilai `Collection`.
+- Body *Raw Text* di UI Linux (`text`) disimpan sebagai `BodyKind: "raw"`.
+- **Jangan buang properti yang tidak dikenal.** Linux menyimpan sisa properti di `_raw` (`src/lib/apiStore.ts`) dan menuliskannya kembali;
+  Windows memakai `[JsonExtensionData] Extra`. Ini menjaga data saat salah satu platform lebih baru/lebih lengkap.
+- Tambahan field baru harus opsional (punya nilai bawaan) agar platform lain tetap bisa membaca.
+- Format lama Linux ≤ 0.8.2 (`collections[].requests[]`, `environments[].vars`, `history[].at`) **hanya dimigrasi oleh core** dan tidak
+  boleh ditulis lagi.
+- Android hanya membaca (`ApiClientScreen.kt`, pembaca PascalCase dengan cadangan camelCase) dan tidak menulis field ini.
+
+Uji: `api_store::tests` + `vault::tests::api_store_selalu_format_kanonik` (core Rust, kedua repo), `tests/api-store.test.mjs` (pemetaan UI
+Linux), dan `apps/windows/GoShell.Tests/ApiStoreTests.cs` (model C# Windows).

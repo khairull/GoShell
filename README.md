@@ -1,6 +1,6 @@
 # GoShell untuk Linux (Debian & Ubuntu)
 
-**GoShell** (`id.my.elkhair.goshell` · `v0.8.2-linux`) adalah klien desktop **SSH, SFTP, Database, API Client, dan Kolaborasi Team E2E** untuk distribusi Linux berbasis **Debian** dan **Ubuntu**, dibangun di atas **Rust**, **Tauri 2**, **Svelte 5**, dan **`@xterm/xterm` 6**.
+**GoShell** (`id.my.elkhair.goshell` · `v0.8.3-linux`) adalah klien desktop **SSH, SFTP, Database, API Client, dan Kolaborasi Team E2E** untuk distribusi Linux berbasis **Debian** dan **Ubuntu**, dibangun di atas **Rust**, **Tauri 2**, **Svelte 5**, dan **`@xterm/xterm` 6**.
 
 Paket `.deb` dibangun di atas **Ubuntu 22.04 LTS (`glibc 2.35`)** tanpa ketergantungan OpenSSL sistem (`libssl`), sehingga satu berkas installer kompatibel lintas:
 - **Ubuntu** 22.04 LTS, 24.04 LTS, 26.04 LTS
@@ -49,7 +49,7 @@ Paket `.deb` dibangun di atas **Ubuntu 22.04 LTS (`glibc 2.35`)** tanpa ketergan
 - **Run Selected SQL**, **Destructive SQL Guard** (konfirmasi untuk `DROP`, `TRUNCATE`, serta `DELETE`/`UPDATE` tanpa `WHERE`), pengurutan klik header kolom, filter hasil, klik-ganda salin sel, dan ekspor **CSV / Markdown / TSV (Excel) / JSON / SQL `INSERT`**.
 
 ### 6. API Client Tersinkron Vault v3
-- Klien HTTP bergaya Postman: Collections, Environments (`{{var}}` + variabel dinamis `{{$guid}}`, `{{$timestamp}}`, `{{$isoTimestamp}}`, `{{$randomInt}}`), History, Headers/Auth/Body (JSON/GraphQL/Text), dan **Impor Postman v2.1 JSON** — seluruh data tersimpan & disinkronkan di Vault v3.
+- Klien HTTP bergaya Postman: Collections, Environments (`{{var}}` + variabel dinamis `{{$guid}}`, `{{$timestamp}}`, `{{$isoTimestamp}}`, `{{$randomInt}}`), History, Params, Headers, Auth (Bearer/Basic/API Key), Body (JSON/GraphQL + variabel/Text), dan **Impor Postman v2.1 JSON** — seluruh data tersimpan & disinkronkan di Vault v3 dengan **format yang sama dengan GoShell Windows/Android** (lihat [Arsitektur §5](docs/ARSITEKTUR-LINUX.md#5-format-data-api-client-lintas-platform)).
 
 ### 7. Manajemen Team Terenkripsi E2E (GoCloud / Nextcloud)
 - Enkripsi **X25519 + XChaCha20-Poly1305** & tanda tangan **Ed25519** langsung melalui Nextcloud OCS Share/WebDAV tanpa server perantara.
@@ -82,7 +82,7 @@ Paket `.deb` dibangun di atas **Ubuntu 22.04 LTS (`glibc 2.35`)** tanpa ketergan
 
 ```bash
 sudo apt update
-sudo apt install ./dist-deb/GoShell_0.8.2_amd64.deb
+sudo apt install ./dist-deb/GoShell_0.8.3_amd64.deb
 ```
 
 Jalankan dari menu aplikasi desktop (**GoShell**) atau terminal:
@@ -136,15 +136,15 @@ npx tauri build --bundles deb
 - `scripts/wsl-test-core.sh` — pengujian `goshell-core`
 - `scripts/wsl-test-tauri.sh` — pengujian backend Tauri Linux
 - `scripts/wsl-build-ui.sh` — pemeriksaan tipe Svelte 5, Vite build, dan unit test Node
-- `scripts/wsl-build-deb.sh` — pembuatan paket `dist-deb/GoShell_0.8.2_amd64.deb` beserta `SHA256SUMS-linux.txt` (mendukung injeksi build-time `GOSHELL_GOOGLE_CLIENT_ID` & `GOSHELL_GOOGLE_CLIENT_SECRET` dari luar repositori)
-- `scripts/wsl-build-appimage.sh` — pembuatan paket portabel `dist-deb/GoShell_0.8.2_amd64.AppImage`
+- `scripts/wsl-build-deb.sh` — pembuatan paket `dist-deb/GoShell_0.8.3_amd64.deb` beserta `SHA256SUMS-linux.txt` (mendukung injeksi build-time `GOSHELL_GOOGLE_CLIENT_ID` & `GOSHELL_GOOGLE_CLIENT_SECRET` dari luar repositori)
+- `scripts/wsl-build-appimage.sh` — pembuatan paket portabel `dist-deb/GoShell_0.8.3_amd64.AppImage`
 - `scripts/wsl-test-deb-install.sh` — uji instalasi `apt` dan uji jalan GUI di WSLg
 
 ---
 
 ## Daftar Uji Rilis Bare-Metal Linux (Debian 12 / Ubuntu 24.04)
 
-- [ ] Instalasi bersih `sudo apt install ./GoShell_0.8.2_amd64.deb` tanpa peringatan dependensi.
+- [ ] Instalasi bersih `sudo apt install ./GoShell_0.8.3_amd64.deb` tanpa peringatan dependensi.
 - [ ] Uji sesi Wayland (GNOME/KDE) dan X11: salin/tempel clipboard (`wl-copy`/`xclip`), zoom font (`Ctrl +/-/0`), Split 2–4 panel, dan Broadcast terminal.
 - [ ] Uji Linux Secret Service (`gnome-keyring`/`kwallet`) pada buka cepat vault (`HelloControl`).
 - [ ] Uji OAuth Desktop Google Drive & Login Flow v2 GoCloud/Nextcloud membuka browser bawaan (`xdg-open`).

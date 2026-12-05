@@ -98,7 +98,7 @@
   } from './lib/types';
 
   let status = $state<AppStatus>({
-    version: '0.8.2',
+    version: '0.8.3',
     vaultExists: false,
     unlocked: false,
     dataDir: '',

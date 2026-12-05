@@ -42,13 +42,21 @@ if [ -z "${GOSHELL_GOOGLE_CLIENT_ID:-}" ] && [ -f "$OAUTH_ENV" ]; then
 fi
 
 echo "=== Membangun paket produksi Tauri (.deb) pada Ubuntu 22.04 LTS (glibc 2.35) ==="
-npx tauri build --bundles deb
+# Versi paket: GOSHELL_VERSION (opsional, mis. build uji tanpa mengubah berkas versi) atau "version" di tauri.conf.json.
+VERSION="${GOSHELL_VERSION:-$(node -p "require('./src-tauri/tauri.conf.json').version")}"
+if [ -n "${GOSHELL_VERSION:-}" ]; then
+  npx tauri build --bundles deb --config "{\"version\":\"$VERSION\"}"
+else
+  npx tauri build --bundles deb
+fi
 
 DEB_DIR="$CARGO_TARGET_DIR/release/bundle/deb"
-DEB_FILE="$(ls -1 "$DEB_DIR"/*.deb | head -n 1)"
+# Ambil .deb versi yang baru dibangun. Folder bundle menyimpan .deb dari build sebelumnya,
+# jadi jangan memilih berkas pertama menurut abjad (bisa versi lama).
+DEB_FILE="$(ls -1 "$DEB_DIR"/*_"$VERSION"_*.deb 2>/dev/null | head -n 1 || true)"
 
 if [ -z "$DEB_FILE" ] || [ ! -f "$DEB_FILE" ]; then
-  echo "ERROR: Berkas .deb tidak ditemukan di $DEB_DIR" >&2
+  echo "ERROR: Berkas .deb versi $VERSION tidak ditemukan di $DEB_DIR" >&2
   exit 1
 fi
 

@@ -2,7 +2,9 @@
 set -euo pipefail
 
 SRC_DIR="/mnt/d/claude/shell/goshell-linux"
-DEB_FILE="$(ls -1 "$SRC_DIR/dist-deb"/*.deb | head -n 1)"
+# Berkas .deb bisa diberikan sebagai argumen; tanpa argumen, ambil versi TERTINGGI di dist-deb/
+# (bukan berkas pertama menurut abjad — dist-deb/ bisa berisi beberapa versi).
+DEB_FILE="${1:-$(ls -1 "$SRC_DIR/dist-deb"/*.deb 2>/dev/null | sort -V | tail -n 1 || true)}"
 
 if [ -z "$DEB_FILE" ] || [ ! -f "$DEB_FILE" ]; then
   echo "ERROR: Berkas .deb belum tersedia di $SRC_DIR/dist-deb" >&2

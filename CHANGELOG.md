@@ -4,6 +4,70 @@ Seluruh perubahan penting untuk **GoShell Linux** (`id.my.elkhair.goshell`) dica
 
 ---
 
+## [0.8.3-linux] — 2026-12-06 (belum dirilis)
+
+### Versi
+- Versi dinaikkan **0.8.2 → 0.8.3** di `package.json`, `package-lock.json`, `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json`,
+  `crates/goshell-core/Cargo.toml`, `Cargo.lock`, `src/App.svelte` (label versi di UI), `src/components/HelpModal.svelte`,
+  `README.md`, dan `docs/ARSITEKTUR-LINUX.md`. Versi ini juga yang dibaca updater (`CARGO_PKG_VERSION`) dan dikirim di User-Agent.
+- Paket: `dist-deb/GoShell_0.8.3_amd64.deb`.
+
+### Diperbaiki — API Client: data Windows & Linux saling terhapus saat sinkron (penting)
+- **Masalah:** API Client Linux ≤ 0.8.2 menulis field vault `api_store_json` dengan format sendiri
+  (`collections[].requests[]`, `environments[].vars`, camelCase), sedangkan GoShell Windows (dan Android, yang hanya membaca)
+  memakai format `Requests[]` / `Environments[].Variables` (PascalCase). Field ini disinkron *last-writer-wins* utuh, sehingga:
+  - setelah Linux menyimpan, Windows & Android melihat API Client **kosong**, lalu begitu Windows menyimpan, seluruh data Linux tertimpa;
+  - sebaliknya, setelah Windows menyimpan, Linux melihat daftar kosong dan penyimpanan berikutnya di Linux **menghapus** seluruh koleksi Windows
+    (termasuk field yang tidak dikenal Linux: Assertions, Extractors, Form/Multipart, OAuth, Proxy, Timeout, dll.).
+- **Perbaikan:**
+  - **Format dijaga oleh core Rust** — modul baru `crates/goshell-core/src/api_store.rs` (`normalize`) dipanggil `Vault::api_store()`
+    dan `Vault::set_api_store()`. Setiap baca & simpan, isi diubah ke **format kanonik lintas platform** (format Windows, PascalCase),
+    struktur divalidasi (JSON rusak/struktur salah → `CoreError::Invalid`, isi lama tidak tertimpa), riwayat dipangkas ke 50,
+    dan **properti yang tidak dikenal dipertahankan**. Data format lama yang masuk lewat sync dari perangkat lain juga dinormalkan saat dibaca.
+  - **Migrasi otomatis** format lama Linux di core: koleksi, request (body `text` → `raw`, auth selain bearer/basic → `none`), header,
+    environment (`secret` → `IsSecret`), riwayat (`at` → `TimestampMs`, plus `Snapshot`), dan environment aktif.
+  - Berkas `api_store.rs` **identik** dengan `goshell/core/src/api_store.rs` (core Windows & Android). Selama kedua core belum disatukan,
+    perubahan pada salah satunya wajib disalin ke yang lain (cek dengan `cmp`).
+  - Frontend hanya memetakan format kanonik ↔ model UI di `src/lib/apiStore.ts` (`parseApiStore`, `serializeApiStore`);
+    `ApiClientPage.svelte` hanya memakai fungsi tersebut. Field yang tidak dikenal UI Linux dipertahankan di `_raw` (akar, request,
+    baris header/params, environment, variabel, riwayat) lalu ditulis ulang apa adanya.
+  - Koleksi = nama `Collection` pada tiap request (sama seperti Windows). Ganti nama koleksi di Linux memperbarui semua request di dalamnya.
+    Catatan: koleksi kosong yang baru dibuat hanya ada selama sesi sampai sebuah request disimpan ke dalamnya.
+  - Nilai bawaan `api_store_load` di `src-tauri/src/api_client.rs` diganti ke format kanonik.
+  - Riwayat kini menyimpan `Snapshot` request (body dipangkas > 8 KB seperti Windows), jadi entri riwayat membuka request lengkap
+    (header, auth, body) — juga di GoShell Windows.
+- **Penyesuaian perilaku agar sama dengan Windows:**
+  - Tab baru **Params** (query parameter dengan centang aktif/nonaktif); URL dikirim dengan Params aktif digabung seperti `BuildUrl` Windows.
+  - Auth **API Key** (header atau query). Request **OAuth 2.0** dari Windows dikirim memakai token tersimpannya (Bearer);
+    pengambilan token baru tetap dilakukan di Windows.
+  - Variabel GraphQL (`GraphqlVars`) bisa diisi dan ikut dikirim.
+  - Body *Raw Text* mengirim `Content-Type: text/plain; charset=utf-8` bila belum diatur.
+  - Variabel environment yang dinonaktifkan di Windows tidak lagi dipakai saat substitusi `{{var}}`.
+  - Body `form`/`multipart` dari Windows ditampilkan sebagai info, isinya tetap utuh, tetapi belum bisa diedit/dikirim dari Linux
+    (Linux menolak mengirim alih-alih mengirim tanpa body).
+- **Tes:**
+  - Rust: `cargo test -p goshell-core --lib api_store` — 6 tes normalisasi/migrasi + 1 tes vault (`api_store_selalu_format_kanonik`).
+  - Frontend: `tests/api-store.test.mjs` (6 kasus: tulis ulang data Windows tanpa kehilangan field, ganti nama koleksi, input kosong/rusak,
+    snapshot riwayat, `buildUrl` + API key query, normalisasi hasil impor Postman). `npm test` → 27/27 lolos.
+- **Verifikasi (2026-12-06, WSL `goshell-ubuntu`):** `svelte-check` 0 error/0 peringatan, `vite build` sukses, `npm test` 27/27,
+  build `.deb` `GoShell_0.8.3_amd64.deb`, terpasang & uji jalan di WSL (`scripts/wsl-test-deb-install.sh`).
+- **Belum diverifikasi:** uji sinkron end-to-end Windows ↔ Linux.
+- **Kompatibilitas:** core Windows memakai `api_store.rs` yang sama; aplikasi Windows mempertahankan properti tak dikenal
+  (`Core/ApiStoreModel.cs`, `[JsonExtensionData]`). Android hanya membaca field ini dan tidak perlu diubah. Kontrak format dijelaskan di [docs/ARSITEKTUR-LINUX.md](docs/ARSITEKTUR-LINUX.md#5-format-data-api-client-lintas-platform).
+
+### Diperbaiki — Skrip build `.deb` bisa menyalin paket versi lama
+- **Masalah:** `scripts/wsl-build-deb.sh` memilih `.deb` dengan `ls -1 … | head -n 1`, yaitu berkas **pertama menurut abjad** di folder
+  bundle (`~/.cache/goshell-linux-target/release/bundle/deb/`). Folder itu masih menyimpan `.deb` dari build sebelumnya, sehingga saat
+  membangun 0.8.3 skrip justru menyalin `GoShell_0.8.2_amd64.deb` lama ke `dist-deb/` dan menulis checksum-nya (ditemukan 2026-12-06).
+- **Perbaikan:** skrip menentukan versi yang dibangun (variabel opsional `GOSHELL_VERSION`, atau `version` di `src-tauri/tauri.conf.json`)
+  dan hanya mengambil `*_<versi>_*.deb`; jika berkas versi itu tidak ada, skrip gagal dengan pesan jelas alih-alih menyalin paket lain.
+- Bug yang sama ada di `scripts/wsl-test-deb-install.sh` (memasang `.deb` pertama menurut abjad di `dist-deb/`, sehingga 0.8.2 terpasang
+  ulang meski 0.8.3 tersedia). Kini skrip memasang **versi tertinggi** (`sort -V`), atau berkas yang diberikan sebagai argumen pertama.
+- **Baru:** `GOSHELL_VERSION=x.y.z bash scripts/wsl-build-deb.sh` membangun paket dengan versi tersebut (`tauri build --config`)
+  tanpa mengubah berkas versi proyek — untuk build uji.
+
+---
+
 ## [0.8.2-linux] — 2026-12-02
 
 Rilis perdana **GoShell untuk Linux (Debian & Ubuntu `amd64`)** dengan paritas fitur penuh terhadap **GoShell Windows `v0.8.2`** dan kompatibilitas penuh `VAULT_SCHEMA = 3` (Windows ↔ Linux ↔ Android).

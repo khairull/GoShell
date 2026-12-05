@@ -57,7 +57,8 @@ pub fn api_store_load(state: State<'_, Runtime>) -> ApiResult<String> {
     let w = state.work()?;
     Ok(w.vault
         .api_store()
-        .unwrap_or_else(|| r#"{"collections":[],"environments":[],"history":[]}"#.into()))
+        // Format kanonik lintas platform (sama dengan GoShell Windows/Android); lihat src/lib/apiStore.ts.
+        .unwrap_or_else(|| r#"{"Requests":[],"Environments":[],"ActiveEnvId":null,"History":[]}"#.into()))
 }
 
 #[tauri::command]

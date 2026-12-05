@@ -15,6 +15,22 @@
     Check,
   } from '@lucide/svelte';
   import { bytes, errorText } from '../lib/types';
+  import {
+    type ApiReq,
+    type ApiCollection,
+    type ApiEnv,
+    type HistoryItem,
+    type KvRow,
+    type Raw,
+    blankRequest,
+    buildUrl,
+    collectionFromLegacy,
+    historyEntryFor,
+    parseApiStore,
+    requestFromHistory,
+    serializeApiStore,
+    MAX_HISTORY,
+  } from '../lib/apiStore';
 
   let {
     onerror,
@@ -26,24 +42,6 @@
     confirm: (title: string, message: string) => Promise<boolean>;
   } = $props();
 
-  type HeaderRow = { key: string; value: string; enabled: boolean };
-  type ApiReq = {
-    id: string;
-    name: string;
-    method: string;
-    url: string;
-    headers: HeaderRow[];
-    bodyMode: 'none' | 'json' | 'text' | 'graphql';
-    body: string;
-    authType: 'none' | 'bearer' | 'basic';
-    authToken: string;
-    authUser: string;
-    authPass: string;
-  };
-  type ApiCollection = { id: string; name: string; requests: ApiReq[] };
-  type EnvVar = { key: string; value: string; secret?: boolean };
-  type ApiEnv = { id: string; name: string; vars: EnvVar[] };
-  type HistoryItem = { id: string; method: string; url: string; status: number; elapsedMs: number; at: number };
   type ApiResp = {
     status: number;
     statusText: string;
@@ -58,24 +56,14 @@
   let environments = $state<ApiEnv[]>([]);
   let history = $state<HistoryItem[]>([]);
   let activeEnvId = $state('');
+  // Properti akar data API Client yang tidak dikenal Linux (mis. dari versi Windows lebih baru) — ditulis ulang apa adanya.
+  let rootRaw: Raw = {};
   let sideTab = $state<'collections' | 'env' | 'history'>('collections');
-  let reqTab = $state<'headers' | 'auth' | 'body'>('headers');
+  let reqTab = $state<'params' | 'headers' | 'auth' | 'body'>('headers');
   let respTab = $state<'body' | 'headers'>('body');
 
   let activeColId = $state('');
-  let current = $state<ApiReq>({
-    id: crypto.randomUUID(),
-    name: 'Request Baru',
-    method: 'GET',
-    url: 'https://httpbin.org/get',
-    headers: [{ key: 'Accept', value: 'application/json', enabled: true }],
-    bodyMode: 'none',
-    body: '',
-    authType: 'none',
-    authToken: '',
-    authUser: '',
-    authPass: '',
-  });
+  let current = $state<ApiReq>({ ...blankRequest(), url: 'https://httpbin.org/get' });
   let verifyTls = $state(true);
   let sending = $state(false);
   let response = $state<ApiResp | null>(null);
@@ -105,7 +93,7 @@
       if (k === '$timestamp') return String(Math.floor(Date.now() / 1000));
       if (k === '$isoTimestamp') return new Date().toISOString();
       if (k === '$randomInt') return String(Math.floor(Math.random() * 10000));
-      const found = env?.vars.find(v => v.key === k);
+      const found = env?.vars.find(v => v.enabled !== false && v.key === k);
       return found ? found.value : `{{${k}}}`;
     });
   }
@@ -113,11 +101,15 @@
   async function loadStore() {
     try {
       const raw = await invoke<string>('api_store_load');
-      const parsed = JSON.parse(raw);
-      collections = Array.isArray(parsed.collections) ? parsed.collections : [];
-      environments = Array.isArray(parsed.environments) ? parsed.environments : [];
-      history = Array.isArray(parsed.history) ? parsed.history : [];
-      if (environments.length && !activeEnvId) activeEnvId = environments[0].id;
+      // Core Rust (Vault::api_store) selalu mengembalikan format kanonik; format lama Linux ≤ 0.8.2 sudah dimigrasi di sana.
+      const parsed = parseApiStore(raw);
+      collections = parsed.collections;
+      environments = parsed.environments;
+      history = parsed.history;
+      rootRaw = parsed.rootRaw;
+      activeEnvId = environments.some(e => e.id === parsed.activeEnvId)
+        ? parsed.activeEnvId
+        : (environments[0]?.id ?? '');
     } catch (e) {
       onerror(errorText(e));
     }
@@ -125,11 +117,8 @@
 
   async function persistStore() {
     try {
-      const payload = JSON.stringify({
-        collections,
-        environments,
-        history: history.slice(0, 50),
-      });
+      // Selalu tulis format kanonik lintas platform; menulis format lain akan menghapus data Windows saat sinkron.
+      const payload = serializeApiStore({ collections, environments, history, activeEnvId, rootRaw });
       await invoke('api_store_save', { jsonText: payload });
     } catch (e) {
       onerror(errorText(e));
@@ -151,7 +140,7 @@
     const env: ApiEnv = {
       id: crypto.randomUUID(),
       name: `Env ${environments.length + 1}`,
-      vars: [{ key: 'base_url', value: 'https://api.example.com' }],
+      vars: [{ key: 'base_url', value: 'https://api.example.com', enabled: true }],
     };
     environments = [...environments, env];
     activeEnvId = env.id;
@@ -184,26 +173,23 @@
 
   function newBlankRequest(colId?: string) {
     if (colId) activeColId = colId;
-    current = {
-      id: crypto.randomUUID(),
-      name: 'Request Baru',
-      method: 'GET',
-      url: '',
-      headers: [{ key: 'Accept', value: 'application/json', enabled: true }],
-      bodyMode: 'none',
-      body: '',
-      authType: 'none',
-      authToken: '',
-      authUser: '',
-      authPass: '',
-    };
+    current = blankRequest();
     response = null;
+  }
+
+  function currentCollectionName(): string {
+    return (
+      collections.find(c => c.id === activeColId)?.name ??
+      collections.find(c => c.requests.some(r => r.id === current.id))?.name ??
+      'Umum'
+    );
   }
 
   async function importPostman() {
     try {
-      const col = await invoke<ApiCollection | null>('api_import_postman');
-      if (!col) return;
+      const rawCol = await invoke<unknown>('api_import_postman');
+      if (!rawCol) return;
+      const col = collectionFromLegacy(rawCol);
       collections = [...collections, col];
       activeColId = col.id;
       await persistStore();
@@ -218,16 +204,22 @@
     sending = true;
     response = null;
     try {
-      const url = resolveVars(current.url.trim());
-      const headers: HeaderRow[] = current.headers
+      if (current.bodyMode === 'form' || current.bodyMode === 'multipart') {
+        onerror('Body form/multipart dari GoShell Windows belum didukung di Linux. Kirim request ini dari GoShell Windows.');
+        return;
+      }
+      const url = buildUrl(current, resolveVars);
+      const headers: KvRow[] = current.headers
         .filter(h => h.enabled && h.key.trim())
         .map(h => ({ key: resolveVars(h.key), value: resolveVars(h.value), enabled: true }));
 
-      if (current.authType === 'bearer' && current.authToken.trim()) {
+      if ((current.authType === 'bearer' || current.authType === 'oauth2') && current.authToken.trim()) {
         headers.push({ key: 'Authorization', value: `Bearer ${resolveVars(current.authToken.trim())}`, enabled: true });
       } else if (current.authType === 'basic' && (current.authUser || current.authPass)) {
         const creds = btoa(`${resolveVars(current.authUser)}:${resolveVars(current.authPass)}`);
         headers.push({ key: 'Authorization', value: `Basic ${creds}`, enabled: true });
+      } else if (current.authType === 'apikey' && current.apiKeyIn === 'header' && current.apiKeyName.trim()) {
+        headers.push({ key: resolveVars(current.apiKeyName.trim()), value: resolveVars(current.authToken), enabled: true });
       }
 
       let body: string | null = null;
@@ -237,12 +229,24 @@
           headers.push({ key: 'Content-Type', value: 'application/json', enabled: true });
         }
       } else if (current.bodyMode === 'graphql' && current.body.trim()) {
-        body = JSON.stringify({ query: resolveVars(current.body) });
+        let variables: unknown = undefined;
+        const rawVars = resolveVars(current.graphqlVars.trim());
+        if (rawVars) {
+          try {
+            variables = JSON.parse(rawVars);
+          } catch {
+            variables = undefined;
+          }
+        }
+        body = JSON.stringify({ query: resolveVars(current.body), variables });
         if (!headers.some(h => h.key.toLowerCase() === 'content-type')) {
           headers.push({ key: 'Content-Type', value: 'application/json', enabled: true });
         }
       } else if (current.bodyMode === 'text' && current.body) {
         body = resolveVars(current.body);
+        if (!headers.some(h => h.key.toLowerCase() === 'content-type')) {
+          headers.push({ key: 'Content-Type', value: 'text/plain; charset=utf-8', enabled: true });
+        }
       }
 
       const res = await invoke<ApiResp>('api_send_request', {
@@ -257,16 +261,9 @@
       });
       response = res;
       history = [
-        {
-          id: crypto.randomUUID(),
-          method: current.method,
-          url,
-          status: res.status,
-          elapsedMs: res.elapsedMs,
-          at: Date.now(),
-        },
+        historyEntryFor(current, currentCollectionName(), url, res.status, res.elapsedMs),
         ...history,
-      ].slice(0, 50);
+      ].slice(0, MAX_HISTORY);
       void persistStore();
     } catch (e) {
       onerror(errorText(e));
@@ -427,7 +424,7 @@
             <button
               class="text-button"
               onclick={() => {
-                env.vars = [...env.vars, { key: '', value: '' }];
+                env.vars = [...env.vars, { key: '', value: '', enabled: true }];
               }}
             >
               <Plus size={12} />Tambah variabel
@@ -441,7 +438,13 @@
           <button
             class="api-req-item"
             onclick={() => {
-              current = { ...current, id: crypto.randomUUID(), method: h.method, url: h.url, name: h.url.slice(0, 32) };
+              current = requestFromHistory(h) ?? {
+                ...blankRequest(),
+                method: h.method,
+                url: h.url,
+                name: h.url.slice(0, 32),
+              };
+              response = null;
             }}
           >
             <span class="api-method-tag" style={`color:${methodColor(h.method)}`}>{h.method}</span>
@@ -488,6 +491,9 @@
       </div>
 
       <div class="segmented">
+        <button class:active={reqTab === 'params'} onclick={() => (reqTab = 'params')}>
+          Params ({current.params.filter(p => p.enabled && p.key).length})
+        </button>
         <button class:active={reqTab === 'headers'} onclick={() => (reqTab = 'headers')}>
           Headers ({current.headers.filter(h => h.enabled && h.key).length})
         </button>
@@ -495,7 +501,23 @@
         <button class:active={reqTab === 'body'} onclick={() => (reqTab = 'body')}>Body</button>
       </div>
 
-      {#if reqTab === 'headers'}
+      {#if reqTab === 'params'}
+        <div class="api-kv-list">
+          {#each current.params as p, idx}
+            <div class="row-actions">
+              <input type="checkbox" bind:checked={p.enabled} />
+              <input style="width:35%" placeholder="Parameter" bind:value={p.key} />
+              <input style="flex:1" placeholder={'Nilai (mendukung {{var}})'} bind:value={p.value} />
+              <button class="icon-button danger-text" onclick={() => (current.params = current.params.filter((_, i) => i !== idx))}>
+                <Trash2 size={13} />
+              </button>
+            </div>
+          {/each}
+          <button class="text-button" onclick={() => (current.params = [...current.params, { key: '', value: '', enabled: true }])}>
+            <Plus size={13} />Tambah Parameter
+          </button>
+        </div>
+      {:else if reqTab === 'headers'}
         <div class="api-kv-list">
           {#each current.headers as h, idx}
             <div class="row-actions">
@@ -519,15 +541,31 @@
               <option value="none">Tanpa Auth</option>
               <option value="bearer">Bearer Token</option>
               <option value="basic">Basic Auth</option>
+              <option value="apikey">API Key</option>
+              {#if current.authType === 'oauth2'}
+                <option value="oauth2">OAuth 2.0 (token dari GoShell Windows)</option>
+              {/if}
             </select>
           </label>
-          {#if current.authType === 'bearer'}
+          {#if current.authType === 'bearer' || current.authType === 'oauth2'}
             <label>Token<input type="password" bind:value={current.authToken} placeholder={'{{api_token}} atau token langsung'} /></label>
           {:else if current.authType === 'basic'}
             <div class="form-row">
               <label>Username<input bind:value={current.authUser} /></label>
               <label>Password<input type="password" bind:value={current.authPass} /></label>
             </div>
+          {:else if current.authType === 'apikey'}
+            <div class="form-row">
+              <label>Nama Key<input bind:value={current.apiKeyName} placeholder="X-API-Key" /></label>
+              <label>
+                Kirim lewat
+                <select bind:value={current.apiKeyIn}>
+                  <option value="header">Header</option>
+                  <option value="query">Query Params</option>
+                </select>
+              </label>
+            </div>
+            <label>Nilai<input type="password" bind:value={current.authToken} placeholder={'{{api_key}} atau nilai langsung'} /></label>
           {/if}
         </div>
       {:else}
@@ -538,7 +576,12 @@
             <button class:active={current.bodyMode === 'graphql'} onclick={() => (current.bodyMode = 'graphql')}>GraphQL</button>
             <button class:active={current.bodyMode === 'text'} onclick={() => (current.bodyMode = 'text')}>Raw Text</button>
           </div>
-          {#if current.bodyMode !== 'none'}
+          {#if current.bodyMode === 'form' || current.bodyMode === 'multipart'}
+            <p class="muted">
+              Body <code>{current.bodyMode === 'form' ? 'x-www-form-urlencoded' : 'multipart/form-data'}</code> dibuat di GoShell Windows.
+              Isinya tetap tersimpan utuh, tetapi belum bisa diedit atau dikirim dari Linux.
+            </p>
+          {:else if current.bodyMode !== 'none'}
             <textarea
               class="code-input"
               rows="8"
@@ -546,6 +589,15 @@
               bind:value={current.body}
               placeholder={current.bodyMode === 'graphql' ? 'query { viewer { login } }' : '{"hello": "goshell"}'}
             ></textarea>
+            {#if current.bodyMode === 'graphql'}
+              <textarea
+                class="code-input"
+                rows="4"
+                spellcheck="false"
+                bind:value={current.graphqlVars}
+                placeholder={'Variabel GraphQL (JSON), mis. {"id": 1}'}
+              ></textarea>
+            {/if}
           {/if}
         </div>
       {/if}
