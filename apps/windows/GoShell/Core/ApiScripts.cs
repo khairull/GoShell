@@ -34,7 +34,7 @@ internal static class ApiScripts
     /// <c>pm.variables.set</c> masuk ke <paramref name="locals"/> (berlaku untuk request ini saja).
     /// </summary>
     public static ApiScriptResult RunPreRequest(string script, ApiRequestItem req, ApiEnvironment? env, Func<string, string> resolve,
-        Dictionary<string, string> locals, CancellationToken ct = default)
+        Dictionary<string, string> locals, CancellationToken ct = default, ApiRunContext? run = null)
     {
         var state = new JsonObject
         {
@@ -45,7 +45,7 @@ internal static class ApiScripts
             ["params"] = KvArray(req.Params),
             ["body"] = new JsonObject { ["mode"] = req.BodyKind, ["raw"] = req.BodyText },
         };
-        var r = Run(script, state, null, env, resolve, locals, ct);
+        var r = Run(script, state, null, env, resolve, locals, run, ct);
         if (r.Error == null && r.State is { } s)
         {
             req.Url = s["url"]?.GetValue<string>() ?? req.Url;
@@ -63,7 +63,7 @@ internal static class ApiScripts
 
     /// <summary>Jalankan script tes terhadap respons. Hasil <c>pm.test</c> / <c>tests[...]</c> dikembalikan sebagai hasil assertion.</summary>
     public static ApiScriptResult RunTests(string script, ApiRequestItem req, ApiScriptResponse resp, ApiEnvironment? env, Func<string, string> resolve,
-        Dictionary<string, string> locals, CancellationToken ct = default)
+        Dictionary<string, string> locals, CancellationToken ct = default, ApiRunContext? run = null)
     {
         var state = new JsonObject
         {
@@ -77,7 +77,7 @@ internal static class ApiScripts
             ["headers"] = new JsonArray(resp.Headers.Select(h => (JsonNode)new JsonObject { ["key"] = h.Name, ["value"] = h.Value, ["disabled"] = false }).ToArray()),
             ["body"] = resp.Body,
         };
-        var r = Run(script, state, response, env, resolve, locals, ct);
+        var r = Run(script, state, response, env, resolve, locals, run, ct);
         return new ApiScriptResult(r.Error, r.Tests, r.Logs);
     }
 
@@ -106,8 +106,9 @@ internal static class ApiScripts
     private sealed record RunResult(string? Error, List<ApiAssertionResult> Tests, List<string> Logs, JsonObject? State);
 
     private static RunResult Run(string script, JsonObject request, JsonObject? response, ApiEnvironment? env, Func<string, string> resolve,
-        Dictionary<string, string> locals, CancellationToken ct)
+        Dictionary<string, string> locals, ApiRunContext? run, CancellationToken ct)
     {
+        run ??= ApiRunContext.Single;
         var tests = new List<ApiAssertionResult>();
         var logs = new List<string>();
         JsonObject? outState = null;
@@ -136,6 +137,10 @@ internal static class ApiScripts
         engine.SetValue("__localObject", new Func<string>(() => JsonSerializer.Serialize(locals)));
         engine.SetValue("__localUnset", new Action<string>(k => locals.Remove(k)));
         engine.SetValue("__resolve", new Func<string, string>(s => resolve(s)));
+        engine.SetValue("__iter", run.Iteration);
+        engine.SetValue("__iterCount", run.IterationCount);
+        engine.SetValue("__dataGet", new Func<string, string?>(k => run.Data.TryGetValue(k, out var v) ? v : null));
+        engine.SetValue("__dataObject", new Func<string>(() => JsonSerializer.Serialize(run.Data)));
         engine.SetValue("__log", new Action<string, string>((lvl, msg) =>
         {
             if (logs.Count < 500) logs.Add(lvl == "log" ? msg : $"[{lvl}] {msg}");
@@ -316,11 +321,11 @@ internal static class ApiScripts
             replaceIn: s => __resolve(String(s)),
         };
         const __vars = {
-            get: k => { const l = __localGet(String(k)); if (l !== null) return l; return __env.get(k); },
+            get: k => { const l = __localGet(String(k)); if (l !== null) return l; const d = __dataGet(String(k)); if (d !== null) return d; return __env.get(k); },
             set: (k, v) => __localSet(String(k), __str(v)),
             unset: k => __localUnset(String(k)),
-            has: k => __localGet(String(k)) !== null || __env.has(k),
-            toObject: () => Object.assign(__env.toObject(), JSON.parse(__localObject())),
+            has: k => __localGet(String(k)) !== null || __dataGet(String(k)) !== null || __env.has(k),
+            toObject: () => Object.assign(__env.toObject(), JSON.parse(__dataObject()), JSON.parse(__localObject())),
             replaceIn: s => __resolve(String(s)),
         };
 
@@ -386,7 +391,13 @@ internal static class ApiScripts
             globals: __env,
             request: __request,
             response: __response,
-            info: { get requestName() { return __S.name; }, iteration: 0, iterationCount: 1, eventName: __R ? 'test' : 'prerequest' },
+            info: { get requestName() { return __S.name; }, iteration: __iter, iterationCount: __iterCount, eventName: __R ? 'test' : 'prerequest' },
+            iterationData: {
+                get: k => { const v = __dataGet(String(k)); return v === null ? undefined : v; },
+                has: k => __dataGet(String(k)) !== null,
+                toObject: () => JSON.parse(__dataObject()),
+                toJSON: () => JSON.parse(__dataObject()),
+            },
             expect: expect,
             test: (name, fn) => {
                 try { const r = fn && fn(); __test(String(name), true, 'lolos'); return r; }

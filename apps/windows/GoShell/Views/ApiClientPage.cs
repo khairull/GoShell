@@ -973,8 +973,8 @@ internal sealed class ApiClientPage : PageBase
             "bearer" => "Bearer", "basic" => "Basic", "apikey" => "Key", "oauth2" => "OAuth", "jwt" => "JWT", "cookie" => "Cookie",
             "digest" => "Digest", "ntlm" => "NTLM", _ => null,
         };
-        string? bodyLbl = req.BodyKind switch { "json" => "JSON", "graphql" => "GQL", "raw" => "Raw", "form" => "Form", "multipart" => "File", _ => null };
-        var optOn = req.AllowInsecureSsl || !string.IsNullOrWhiteSpace(req.ProxyUrl) || req.TimeoutSecs != 60;
+        string? bodyLbl = req.BodyKind switch { "json" => "JSON", "graphql" => "GQL", "raw" => "Raw", "form" => "Form", "multipart" => "File", "binary" => "Biner", _ => null };
+        var optOn = req.AllowInsecureSsl || !string.IsNullOrWhiteSpace(req.ProxyUrl) || req.TimeoutSecs != 60 || !string.IsNullOrWhiteSpace(req.ClientCertPath);
         var tabs = UnderlineTabs([
             ("Params", pCount > 0 ? $"{pCount}" : null), ("Auth", authLbl), ("Headers", hCount > 0 ? $"{hCount}" : null),
             ("Body", bodyLbl), ("Script", ScriptCount(req) is > 0 and var sc ? $"{sc}" : null),
@@ -1450,7 +1450,7 @@ internal sealed class ApiClientPage : PageBase
 
     private UIElement BodyEditor(ApiRequestItem req)
     {
-        var kinds = new[] { ("none", "None"), ("json", "JSON"), ("graphql", "GraphQL"), ("raw", "Raw Text"), ("form", "x-www-form"), ("multipart", "multipart/form-data") };
+        var kinds = new[] { ("none", "None"), ("json", "JSON"), ("graphql", "GraphQL"), ("raw", "Raw Text"), ("form", "x-www-form"), ("multipart", "multipart/form-data"), ("binary", "Biner") };
         var idx = Array.FindIndex(kinds, x => x.Item1 == req.BodyKind);
         var seg = Ui.Segmented(kinds.Select(x => x.Item2).ToArray(), Math.Max(0, idx), i => { req.BodyKind = kinds[i].Item1; Persist(); RenderWorkspace(); });
         seg.HorizontalAlignment = HorizontalAlignment.Left;
@@ -1458,6 +1458,7 @@ internal sealed class ApiClientPage : PageBase
         if (req.BodyKind == "none") return Ui.Col(8, seg, Ui.Secondary("Request tanpa body.", 12));
         if (req.BodyKind == "form") return Ui.Col(8, seg, KvEditor(req.FormFields, "Field form URL-encoded"));
         if (req.BodyKind == "multipart") return Ui.Col(8, seg, MultipartEditor(req.MultipartFields));
+        if (req.BodyKind == "binary") return Ui.Col(8, seg, BinaryBodyEditor(req));
         if (req.BodyKind == "graphql")
         {
             var qBox = new TextBox
@@ -1519,6 +1520,37 @@ internal sealed class ApiClientPage : PageBase
         var add = Ui.Secondary("Tambah field", G.Add, () => { fields.Add(new ApiMultipartField()); Persist(); RenderWorkspace(); });
         col.Children.Add(Ui.Columns("Auto,*", 10, add, Ui.Secondary("Unggah file & teks sekaligus (multipart/form-data)", 11.5)));
         return col;
+    }
+
+    private UIElement BinaryBodyEditor(ApiRequestItem req)
+    {
+        var path = Ui.Field("Path berkas lokal (mendukung {{variabel}})…", req.BodyFile, mono: true);
+        path.IsReadOnly = _activeIsReadOnlyTeam;
+        path.TextChanged += (_, _) => { req.BodyFile = path.Text; Persist(); };
+        var pick = Ui.Secondary("Pilih Berkas…", G.Folder, async () =>
+        {
+            if (await PickLocalFile("*") is { } f) { req.BodyFile = f; Persist(); RenderWorkspace(); }
+        });
+        string info;
+        var resolved = ApiClientEngine.ResolveVars(req.BodyFile, ActiveEnv).Trim().Trim('"');
+        if (resolved.Length == 0) info = "Isi berkas dikirim apa adanya sebagai body (mis. gambar, PDF, ZIP, firmware).";
+        else if (!File.Exists(resolved)) info = "Berkas tidak ditemukan.";
+        else
+        {
+            var userCt = req.Headers.LastOrDefault(h => h.Enabled && h.Key.Trim().Equals("Content-Type", StringComparison.OrdinalIgnoreCase))?.Value;
+            info = $"{new FileInfo(resolved).Length:N0} byte · Content-Type: {(string.IsNullOrWhiteSpace(userCt) ? ApiAuth.GuessContentType(resolved) + " (otomatis dari ekstensi; tulis header Content-Type untuk mengganti)" : userCt)}";
+        }
+        return Ui.Col(8, Ui.Columns("*,Auto", 8, path, pick), Ui.Secondary(info, 11.5));
+    }
+
+    /// <summary>Pemilih berkas lokal; mengembalikan path atau null bila dibatalkan.</summary>
+    private static async Task<string?> PickLocalFile(params string[] filters)
+    {
+        var picker = new FileOpenPicker();
+        foreach (var f in filters) picker.FileTypeFilter.Add(f);
+        WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(App.Window!));
+        var file = await picker.PickSingleFileAsync();
+        return file?.Path;
     }
 
     private async Task PickMultipartFile(ApiMultipartField field)
@@ -1625,6 +1657,36 @@ internal sealed class ApiClientPage : PageBase
         col.Children.Add(toRow);
         col.Children.Add(Ui.Caps("PROXY / TUNNEL SSH GOSHELL"));
         col.Children.Add(Ui.Columns("*,Auto", 8, proxyBox, tunnelPick));
+
+        // Sertifikat klien (mTLS)
+        col.Children.Add(Ui.Caps("SERTIFIKAT KLIEN (mTLS)"));
+        var certBox = Ui.Field("Berkas .pfx / .p12, atau sertifikat .pem / .crt (kosong = tanpa mTLS)", req.ClientCertPath, mono: true);
+        certBox.TextChanged += (_, _) => { req.ClientCertPath = certBox.Text; Persist(); };
+        var keyBox = Ui.Field("Private key .pem / .key (kosong bila ada di berkas PFX/sertifikat)", req.ClientKeyPath, mono: true);
+        keyBox.TextChanged += (_, _) => { req.ClientKeyPath = keyBox.Text; Persist(); };
+        var certPick = Ui.Secondary("Pilih…", G.Folder, async () =>
+        {
+            if (await PickLocalFile(".pfx", ".p12", ".pem", ".crt", ".cer") is { } f) { req.ClientCertPath = f; certBox.Text = f; Persist(); }
+        });
+        var keyPick = Ui.Secondary("Pilih…", G.Folder, async () =>
+        {
+            if (await PickLocalFile(".pem", ".key") is { } f) { req.ClientKeyPath = f; keyBox.Text = f; Persist(); }
+        });
+        var certPw = SecretBox("Password PFX / private key (opsional)", req.ClientCertPassword, v => req.ClientCertPassword = v, "password sertifikat klien");
+        var certStatus = Ui.Secondary("Dipakai untuk HTTPS dan WebSocket wss://. Path & password mendukung {{variabel}}.", 11.5);
+        var check = Ui.Secondary("Periksa sertifikat", G.Shield, () =>
+        {
+            try
+            {
+                using var c = ApiClientEngine.LoadClientCert(req, ActiveEnv);
+                certStatus.Text = $"✓ {c.Subject} · berlaku s.d. {c.NotAfter:yyyy-MM-dd} · private key ada";
+            }
+            catch (Exception e) { certStatus.Text = "✗ " + e.Message; }
+        });
+        col.Children.Add(Ui.Columns("*,Auto", 8, certBox, certPick));
+        col.Children.Add(Ui.Columns("*,Auto", 8, keyBox, keyPick));
+        col.Children.Add(Ui.Columns("*,Auto", 8, certPw, check));
+        col.Children.Add(certStatus);
         return col;
     }
 
@@ -2077,41 +2139,168 @@ internal sealed class ApiClientPage : PageBase
 
     private async Task RunCollectionDialog(string colName, List<ApiRequestItem> reqs)
     {
-        var list = Ui.Col(6);
-        var statusTxt = Ui.Secondary($"Menjalankan {reqs.Count} request berurutan…", 12.5);
-        var content = Ui.Col(10, statusTxt, new ScrollViewer { Content = list, MaxHeight = 360 });
-        content.Width = 560;
-        var cts = new CancellationTokenSource();
-        var dlg = Ui.Dialog($"Collection Runner — {colName}", content, null, "Tutup");
-        dlg.Closed += (_, _) => cts.Cancel();
-
-        _ = Task.Run(async () =>
+        // Pengaturan run: berkas data (CSV/JSON) → satu iterasi per baris, jumlah iterasi, jeda, berhenti saat gagal
+        List<Dictionary<string, string>> data = [];
+        string? dataName = null;
+        var iterBox = Ui.Number(1, 1, ApiRunData.MaxIterations, 110);
+        var delayBox = Ui.Number(0, 0, 60000, 110);
+        var stopCb = new CheckBox { Content = "Berhenti di kegagalan pertama", IsChecked = false };
+        var dataInfo = Ui.Secondary("Tanpa berkas data. Kolom berkas CSV/JSON dipakai sebagai {{variabel}} dan pm.iterationData per iterasi.", 11.5);
+        dataInfo.TextWrapping = TextWrapping.Wrap;
+        Button? clearData = null;
+        var pickData = Ui.Secondary("Berkas data…", G.Folder, async () =>
         {
-            int okAll = 0, failAll = 0;
-            foreach (var r in reqs)
+            if (await PickLocalFile(".csv", ".json", ".txt") is not { } f) return;
+            try
             {
-                if (cts.IsCancellationRequested) break;
-                var resp = await ApiClientEngine.SendDetachedAsync(r, ActiveEnv, cts.Token);
-                if (cts.IsCancellationRequested) break;
-                _responses[r.Id] = resp;
-                var testsOk = resp.Error == null && (resp.TestResults.Count == 0 ? resp.StatusCode is >= 200 and < 400 : resp.TestResults.All(t => t.Passed));
-                if (testsOk) okAll++; else failAll++;
-                DispatcherQueue.TryEnqueue(() =>
-                {
-                    var badgeColor = testsOk ? Theme.Green : "#EF4444";
-                    var st = resp.Error != null ? "ERR" : $"{resp.StatusCode}";
-                    var detail = resp.TestResults.Count > 0 ? $"Tests {resp.TestResults.Count(t => t.Passed)}/{resp.TestResults.Count}" : $"{resp.ElapsedMs} ms";
-                    list.Children.Add(Ui.Columns("Auto,Auto,*,Auto", 8,
-                        Ui.Badge(st, badgeColor),
-                        Ui.Text(r.Method, 11, FontWeights.Bold, Theme.Brush(MethodColor(r.Method)), mono: true),
-                        Ui.Text(r.Name, 12.5),
-                        Ui.Secondary(detail, 11.5)));
-                    statusTxt.Text = $"Selesai {okAll + failAll}/{reqs.Count} · Lulus: {okAll} · Gagal: {failAll}";
-                });
+                data = ApiRunData.Parse(await File.ReadAllTextAsync(f), f);
+                dataName = Path.GetFileName(f);
+                iterBox.Value = Math.Max(1, data.Count);
+                var cols = data.SelectMany(r => r.Keys).Distinct().Take(8).ToList();
+                dataInfo.Text = $"{dataName}: {data.Count:N0} baris · kolom: {string.Join(", ", cols)}" + (data.Count > 0 ? $"\nBaris 1: {ApiRunData.Describe(data[0], 90)}" : "");
+                if (clearData != null) clearData.Visibility = Visibility.Visible;
             }
-            DispatcherQueue.TryEnqueue(() => ApiClientEngine.Save(M, _store));
+            catch (Exception e) { dataInfo.Text = "✗ " + e.Message; }
         });
+        clearData = Ui.IconBtn(G.Delete, "Lepas berkas data", () =>
+        {
+            data = []; dataName = null; iterBox.Value = 1;
+            dataInfo.Text = "Tanpa berkas data.";
+            clearData!.Visibility = Visibility.Collapsed;
+        }, Theme.Brush("#E5484D"), size: 11);
+        clearData.Visibility = Visibility.Collapsed;
 
+        var settings = Ui.Col(8,
+            Ui.Row(10, Ui.Text("Iterasi:", 12.5), iterBox, Ui.Text("Jeda antar request (ms):", 12.5), delayBox),
+            Ui.Row(8, pickData, clearData, stopCb),
+            dataInfo);
+
+        var list = Ui.Col(4);
+        var statusTxt = Ui.Secondary($"{reqs.Count} request · environment: {ActiveEnv?.Name ?? "(tanpa environment)"}", 12.5);
+        var progress = new ProgressBar { Minimum = 0, Maximum = 1, Value = 0, Visibility = Visibility.Collapsed };
+        var entries = new List<ApiRunEntry>();
+        var started = DateTimeOffset.Now;
+        long totalMs = 0;
+        int iterations = 1;
+        CancellationTokenSource? cts = null;
+        Button? exportBtn = null;
+
+        var startBtn = Ui.Primary("Mulai", G.Play, () => { });
+        exportBtn = Ui.Secondary("Ekspor hasil (JSON)", G.Save, async () =>
+        {
+            var picker = new FileSavePicker { SuggestedFileName = ApiFolders.Leaf(colName).Replace(' ', '_') + "-run" };
+            picker.FileTypeChoices.Add("Laporan Runner", [".json"]);
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(App.Window!));
+            var file = await picker.PickSaveFileAsync();
+            if (file == null) return;
+            await File.WriteAllTextAsync(file.Path, ApiRunData.ReportJson(colName, started, totalMs, iterations, entries));
+            statusTxt.Text += $" · disimpan ke {file.Name}";
+        });
+        exportBtn.Visibility = Visibility.Collapsed;
+
+        void AddRow(ApiRunEntry e, ApiRequestItem r)
+        {
+            var color = e.Skipped ? "#8B8B8B" : e.Passed ? Theme.Green : "#EF4444";
+            var st = e.Skipped ? "SKIP" : e.Error != null ? "ERR" : $"{e.Status}";
+            var detail = e.Skipped ? "WebSocket dilewati"
+                : e.Tests.Count > 0 ? $"Tes {e.Tests.Count(t => t.Passed)}/{e.Tests.Count} · {e.ElapsedMs} ms" : $"{e.ElapsedMs} ms";
+            var row = Ui.Columns("Auto,Auto,*,Auto", 8,
+                Ui.Badge(st, color),
+                Ui.Text(MethodLabel(r), 11, FontWeights.Bold, Theme.Brush(IsWs(r) ? "#0EA5E9" : MethodColor(r.Method)), mono: true),
+                Ui.Text(r.Name, 12.5),
+                Ui.Secondary(detail, 11.5));
+            list.Children.Add(row);
+            // Tes/galat yang gagal ditampilkan langsung di bawah barisnya
+            if (e.Error != null && !e.Skipped)
+                list.Children.Add(Ui.Secondary("    " + e.Error, 11).With(t => { t.Foreground = Theme.Brush("#EF4444"); t.TextWrapping = TextWrapping.Wrap; }));
+            foreach (var t in e.Tests.Where(t => !t.Passed).Take(5))
+                list.Children.Add(Ui.Secondary($"    ✗ {t.Label}: {t.Detail}", 11).With(x => { x.Foreground = Theme.Brush("#EF4444"); x.TextWrapping = TextWrapping.Wrap; }));
+        }
+
+        async Task RunAsync()
+        {
+            if (cts != null) { cts.Cancel(); return; } // tombol berfungsi sebagai Hentikan saat berjalan
+            var myCts = new CancellationTokenSource();
+            cts = myCts;
+            entries.Clear();
+            list.Children.Clear();
+            iterations = ApiRunData.IterationCount(double.IsNaN(iterBox.Value) ? 0 : (int)iterBox.Value, data.Count);
+            var delay = double.IsNaN(delayBox.Value) ? 0 : (int)Math.Clamp(delayBox.Value, 0, 60000);
+            var stopOnFail = stopCb.IsChecked == true;
+            var env = ActiveEnv;
+            var runData = data;
+            settings.Opacity = 0.5; settings.IsHitTestVisible = false;
+            startBtn.Content = Ui.Row(6, Ui.Icon(G.Stop, 11, Theme.Brush("#FFFFFF")), Ui.Text("Hentikan", 13, FontWeights.SemiBold, Theme.Brush("#FFFFFF")));
+            exportBtn.Visibility = Visibility.Collapsed;
+            progress.Visibility = Visibility.Visible;
+            progress.Maximum = Math.Max(1, iterations * reqs.Count);
+            progress.Value = 0;
+            started = DateTimeOffset.Now;
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            int ok = 0, fail = 0, done = 0;
+            bool stopped = false;
+
+            await Task.Run(async () =>
+            {
+                for (int it = 0; it < iterations && !stopped; it++)
+                {
+                    var row = ApiRunData.RowFor(runData, it);
+                    var ctx = new ApiRunContext(it, iterations, row);
+                    if (iterations > 1 || runData.Count > 0)
+                    {
+                        var head = $"Iterasi {it + 1}/{iterations}" + (row.Count > 0 ? $" · {ApiRunData.Describe(row)}" : "");
+                        DispatcherQueue.TryEnqueue(() => list.Children.Add(Ui.Caps(head).With(c => c.Margin = new Thickness(0, list.Children.Count == 0 ? 0 : 8, 0, 2))));
+                    }
+                    foreach (var r in reqs)
+                    {
+                        if (myCts.IsCancellationRequested) { stopped = true; break; }
+                        ApiRunEntry entry;
+                        if (IsWs(r))
+                            entry = new ApiRunEntry(it, r.Name, "WS", r.Url, 0, 0, true, null, [], Skipped: true);
+                        else
+                        {
+                            var resp = await ApiClientEngine.SendDetachedAsync(r, env, myCts.Token, ctx);
+                            if (myCts.IsCancellationRequested) { stopped = true; break; }
+                            _responses[r.Id] = resp;
+                            var passed = resp.Error == null && (resp.TestResults.Count == 0 ? resp.StatusCode is >= 200 and < 400 : resp.TestResults.All(t => t.Passed));
+                            entry = new ApiRunEntry(it, r.Name, r.Method, r.Url, resp.StatusCode, resp.ElapsedMs, passed, resp.Error, resp.TestResults);
+                            if (passed) ok++; else fail++;
+                        }
+                        done++;
+                        lock (entries) entries.Add(entry);
+                        var d = done; int o = ok, f = fail;
+                        DispatcherQueue.TryEnqueue(() =>
+                        {
+                            AddRow(entry, r);
+                            progress.Value = d;
+                            statusTxt.Text = $"Berjalan {d}/{iterations * reqs.Count} · Lulus: {o} · Gagal: {f}";
+                        });
+                        if (stopOnFail && !entry.Passed && !entry.Skipped) { stopped = true; break; }
+                        if (delay > 0)
+                        {
+                            try { await Task.Delay(delay, myCts.Token); } catch (OperationCanceledException) { stopped = true; break; }
+                        }
+                    }
+                }
+            });
+
+            totalMs = sw.ElapsedMilliseconds;
+            cts = null;
+            settings.Opacity = 1; settings.IsHitTestVisible = true;
+            startBtn.Content = Ui.Row(6, Ui.Icon(G.Play, 11, Theme.Brush("#FFFFFF")), Ui.Text("Jalankan lagi", 13, FontWeights.SemiBold, Theme.Brush("#FFFFFF")));
+            progress.Visibility = Visibility.Collapsed;
+            exportBtn.Visibility = entries.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            var avg = entries.Any(e => !e.Skipped) ? (long)entries.Where(e => !e.Skipped).Average(e => e.ElapsedMs) : 0;
+            statusTxt.Text = (stopped ? "Dihentikan" : "Selesai") + $" · {done} request dalam {totalMs / 1000.0:0.0} dtk · Lulus: {ok} · Gagal: {fail} · rata-rata {avg} ms";
+            ApiClientEngine.Save(M, _store);
+        }
+        startBtn.Click += (_, _) => _ = RunAsync();
+
+        var content = Ui.Col(10, settings, Ui.Divider(), Ui.Columns("*,Auto,Auto", 8, statusTxt, exportBtn, startBtn), progress,
+            new ScrollViewer { Content = list, MaxHeight = 380 });
+        content.Width = 620;
+        var dlg = Ui.Dialog($"Collection Runner — {ApiFolders.Leaf(colName)}", content, null, "Tutup");
+        dlg.Closed += (_, _) => cts?.Cancel();
         await dlg.ShowAsync();
         RenderWorkspace();
     }
@@ -2148,7 +2337,7 @@ internal sealed class ApiClientPage : PageBase
     private async Task ImportCollectionFile()
     {
         var picker = new FileOpenPicker();
-        picker.FileTypeFilter.Add(".json");
+        foreach (var ext in new[] { ".json", ".yaml", ".yml", ".har" }) picker.FileTypeFilter.Add(ext);
         WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(App.Window!));
         var file = await picker.PickSingleFileAsync();
         if (file == null) return;
@@ -2156,7 +2345,7 @@ internal sealed class ApiClientPage : PageBase
         {
             var raw = await File.ReadAllTextAsync(file.Path);
             var (reqs, kind) = ApiClientEngine.ImportCollectionJson(raw);
-            if (reqs.Count == 0) { M.Flash("Tidak ada request ditemukan di berkas JSON tersebut"); return; }
+            if (reqs.Count == 0) { M.Flash("Tidak ada request ditemukan di berkas tersebut"); return; }
             _store.Requests.InsertRange(0, reqs);
             OpenInTab(reqs[0], readOnlyTeam: false);
             ApiClientEngine.Save(M, _store);

@@ -118,6 +118,8 @@ internal sealed class ApiWsSession : IDisposable
                 o.Proxy = new WebProxy(pu);
             }
             if (req.AllowInsecureSsl) o.RemoteCertificateValidationCallback = (_, _, _, _) => true;
+            if (!string.IsNullOrWhiteSpace(req.ClientCertPath))
+                o.ClientCertificates.Add(ApiClientEngine.LoadClientCert(req, env)); // mTLS (handshake memakai sertifikat klien yang sama dengan HTTP)
 
             using var connectCts = CancellationTokenSource.CreateLinkedTokenSource(cts.Token);
             connectCts.CancelAfter(TimeSpan.FromSeconds(Math.Clamp(req.TimeoutSecs <= 0 ? 60 : req.TimeoutSecs, 5, 300)));

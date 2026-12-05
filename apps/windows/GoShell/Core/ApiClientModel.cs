@@ -96,6 +96,9 @@ internal static class ApiClientEngine
         copy.OAuthExpiresAtMs = 0;
         copy.JwtSecret = "";
         copy.CookieValue = "";
+        copy.ClientCertPassword = "";
+        copy.ClientCertPath = "";  // path lokal tidak berguna di komputer lain & bisa membocorkan nama pengguna
+        copy.ClientKeyPath = "";
         copy.Extra = null; // field dari versi/platform lain bisa saja berisi rahasia yang tidak dikenali di sini
         foreach (var h in copy.Headers)
         {
@@ -144,8 +147,9 @@ internal static class ApiClientEngine
     /// Kirim request: refresh token OAuth bila perlu → script pre-request (pada salinan request) → HTTP → assertion &
     /// extractor → script tes. Perubahan environment dari script/extractor ditulis ke <paramref name="env"/>.
     /// </summary>
-    public static async Task<ApiResponseResult> SendAsync(ApiRequestItem original, ApiEnvironment? env, CancellationToken ct)
+    public static async Task<ApiResponseResult> SendAsync(ApiRequestItem original, ApiEnvironment? env, CancellationToken ct, ApiRunContext? run = null)
     {
+        var data = run?.Data ?? ApiRunContext.Single.Data;
         // OAuth 2.0: perbarui access token yang (hampir) kedaluwarsa memakai refresh token sebelum mengirim
         if (original.AuthKind == "oauth2")
         {
@@ -158,24 +162,24 @@ internal static class ApiClientEngine
 
         var logs = new List<string>();
         var locals = new Dictionary<string, string>();
-        string Resolve(string s) => ResolveVars(s, WithLocals(env, locals));
+        string Resolve(string s) => ResolveVars(s, WithLocals(env, locals, data));
         var req = original;
         if (!string.IsNullOrWhiteSpace(original.PreRequestScript))
         {
             req = CloneRequest(original);
             req.Id = original.Id;
-            var pre = ApiScripts.RunPreRequest(original.PreRequestScript, req, env, Resolve, locals, ct);
+            var pre = ApiScripts.RunPreRequest(original.PreRequestScript, req, env, Resolve, locals, ct, run);
             logs.AddRange(pre.Logs);
             if (pre.Error != null)
                 return EmptyError("Script pre-request gagal", 0, "Script pre-request gagal: " + pre.Error) with { TestResults = pre.Tests, ScriptLogs = logs };
         }
 
-        var result = await SendHttpAsync(req, WithLocals(env, locals), env, ct);
+        var result = await SendHttpAsync(req, WithLocals(env, locals, data), env, ct);
 
         if (!string.IsNullOrWhiteSpace(original.TestScript) && result.Error == null)
         {
             var tr = ApiScripts.RunTests(original.TestScript, req,
-                new ApiScriptResponse(result.StatusCode, result.Reason, result.ElapsedMs, result.SizeBytes, result.Headers, result.Body), env, Resolve, locals, ct);
+                new ApiScriptResponse(result.StatusCode, result.Reason, result.ElapsedMs, result.SizeBytes, result.Headers, result.Body), env, Resolve, locals, ct, run);
             logs.AddRange(tr.Logs);
             var tests = result.TestResults.Concat(tr.Tests).ToList();
             if (tr.Error != null) tests.Add(new ApiAssertionResult("Script tes", false, tr.Error));
@@ -184,12 +188,16 @@ internal static class ApiClientEngine
         return logs.Count > 0 ? result with { ScriptLogs = logs } : result;
     }
 
-    /// <summary>Environment sementara: variabel lokal script (<c>pm.variables.set</c>) didahulukan saat substitusi {{var}}.</summary>
-    private static ApiEnvironment? WithLocals(ApiEnvironment? env, Dictionary<string, string> locals)
+    /// <summary>
+    /// Environment sementara untuk substitusi {{var}}, urutan prioritas seperti Postman: variabel lokal script
+    /// (<c>pm.variables.set</c>) → kolom berkas data runner (iterasi) → environment aktif.
+    /// </summary>
+    private static ApiEnvironment? WithLocals(ApiEnvironment? env, Dictionary<string, string> locals, IReadOnlyDictionary<string, string>? data = null)
     {
-        if (locals.Count == 0) return env;
+        if (locals.Count == 0 && (data == null || data.Count == 0)) return env;
         var merged = new ApiEnvironment { Id = env?.Id ?? "", Name = env?.Name ?? "" };
         merged.Variables.AddRange(locals.Select(kv => new ApiKv { Key = kv.Key, Value = kv.Value, Enabled = true }));
+        if (data != null) merged.Variables.AddRange(data.Select(kv => new ApiKv { Key = kv.Key, Value = kv.Value, Enabled = true }));
         if (env != null) merged.Variables.AddRange(env.Variables);
         return merged;
     }
@@ -199,6 +207,7 @@ internal static class ApiClientEngine
     private static async Task<ApiResponseResult> SendHttpAsync(ApiRequestItem req, ApiEnvironment? env, ApiEnvironment? targetEnv, CancellationToken ct)
     {
         var sw = Stopwatch.StartNew();
+        System.Security.Cryptography.X509Certificates.X509Certificate2? clientCert = null;
         try
         {
             var url = BuildUrl(req, env);
@@ -224,11 +233,12 @@ internal static class ApiClientEngine
                 handler.PreAuthenticate = false;
             }
             if (req.AllowInsecureSsl)
+                handler.SslOptions.RemoteCertificateValidationCallback = (_, _, _, _) => true;
+            if (!string.IsNullOrWhiteSpace(req.ClientCertPath))
             {
-                handler.SslOptions = new System.Net.Security.SslClientAuthenticationOptions
-                {
-                    RemoteCertificateValidationCallback = (_, _, _, _) => true,
-                };
+                try { clientCert = LoadClientCert(req, env); }
+                catch (InvalidOperationException e) { return EmptyError("Sertifikat klien", sw.ElapsedMilliseconds, e.Message); }
+                handler.SslOptions.ClientCertificates = new System.Security.Cryptography.X509Certificates.X509CertificateCollection { clientCert };
             }
 
             var proxyRaw = ResolveVars(req.ProxyUrl.Trim(), env);
@@ -318,6 +328,27 @@ internal static class ApiClientEngine
                 }
                 msg.Content = mp;
             }
+            else if (req.BodyKind == "binary")
+            {
+                var path = ResolveVars(req.BodyFile, env).Trim().Trim('"');
+                if (path.Length == 0)
+                    return EmptyError("Body biner kosong", sw.ElapsedMilliseconds, "Pilih berkas untuk body biner di tab Body");
+                if (!File.Exists(path))
+                    return EmptyError("File tidak ditemukan", sw.ElapsedMilliseconds, $"Berkas body biner tidak ditemukan: {path}");
+                var bin = new ByteArrayContent(await File.ReadAllBytesAsync(path, ct));
+                bin.Headers.ContentType = MediaTypeHeaderValue.Parse(ApiAuth.GuessContentType(path));
+                msg.Content = bin;
+            }
+
+            // Header Content-Type tulisan pengguna milik konten (HttpRequestMessage.Headers menolaknya diam-diam):
+            // pasang ke konten agar mis. application/xml pada body Raw benar-benar terkirim
+            if (msg.Content != null && req.BodyKind != "multipart"
+                && req.Headers.LastOrDefault(h => h.Enabled && h.Key.Trim().Equals("Content-Type", StringComparison.OrdinalIgnoreCase)) is { } userCt
+                && ResolveVars(userCt.Value, env).Trim() is { Length: > 0 } ctv)
+            {
+                msg.Content.Headers.Remove("Content-Type");
+                msg.Content.Headers.TryAddWithoutValidation("Content-Type", ctv);
+            }
 
             using var resp = await client.SendAsync(msg, ct);
             var bytes = await resp.Content.ReadAsByteArrayAsync(ct);
@@ -351,7 +382,15 @@ internal static class ApiClientEngine
         {
             return EmptyError("Gagal", sw.ElapsedMilliseconds, e.InnerException?.Message ?? e.Message);
         }
+        finally
+        {
+            clientCert?.Dispose();
+        }
     }
+
+    /// <summary>Sertifikat klien mTLS request (path & password boleh memakai {{variabel}}).</summary>
+    internal static System.Security.Cryptography.X509Certificates.X509Certificate2 LoadClientCert(ApiRequestItem req, ApiEnvironment? env) =>
+        ApiAuth.LoadClientCertificate(ResolveVars(req.ClientCertPath, env), ResolveVars(req.ClientKeyPath, env), ResolveVars(req.ClientCertPassword, env));
 
     /// <summary>Batas waktu cadangan di sisi UI: timeout request + 15 detik (penangkal proses jaringan yang macet sinkron).</summary>
     public static TimeSpan HardLimit(ApiRequestItem req) => TimeSpan.FromSeconds(Math.Clamp(req.TimeoutSecs <= 0 ? 60 : req.TimeoutSecs, 5, 300) + 15);
@@ -360,12 +399,12 @@ internal static class ApiClientEngine
     /// Kirim di thread pool lalu tunggu dengan pembatalan & batas waktu cadangan. Pembatalan langsung memutus penantian
     /// walaupun proses jaringan di belakangnya masih tertahan (mis. deteksi proxy otomatis WPAD yang memblokir sinkron).
     /// </summary>
-    public static async Task<ApiResponseResult> SendDetachedAsync(ApiRequestItem req, ApiEnvironment? env, CancellationToken ct)
+    public static async Task<ApiResponseResult> SendDetachedAsync(ApiRequestItem req, ApiEnvironment? env, CancellationToken ct, ApiRunContext? run = null)
     {
         var sw = Stopwatch.StartNew();
         try
         {
-            return await Task.Run(() => SendAsync(req, env, ct), ct).WaitAsync(HardLimit(req), ct);
+            return await Task.Run(() => SendAsync(req, env, ct, run), ct).WaitAsync(HardLimit(req), ct);
         }
         catch (OperationCanceledException)
         {
@@ -544,6 +583,7 @@ internal static class ApiClientEngine
                 "raw" => new { mode = "raw", raw = r.BodyText },
                 "form" => new { mode = "urlencoded", urlencoded = r.FormFields.Select(f => new { key = f.Key, value = f.Value, disabled = !f.Enabled }).ToList() },
                 "multipart" => new { mode = "formdata", formdata = r.MultipartFields.Select(f => new { key = f.Key, value = f.Kind == "text" ? f.Value : "", src = f.Kind == "file" ? f.Value : "", type = f.Kind, disabled = !f.Enabled }).ToList() },
+                "binary" => new { mode = "file", file = new { src = r.BodyFile } },
                 _ => null,
             };
             object? auth = r.AuthKind switch
@@ -630,8 +670,11 @@ internal static class ApiClientEngine
         return inherited + $"\n\n// ---- {label} ----\n" + own;
     }
 
+    /// <summary>Impor berkas koleksi: Postman v2.1, OpenAPI 3.x / Swagger 2.0 (JSON atau YAML), HAR, bundle Team, atau JSON GoShell.</summary>
     public static (List<ApiRequestItem> Requests, string SourceKind) ImportCollectionJson(string json)
     {
+        var isYaml = !json.TrimStart('\uFEFF', ' ', '\t', '\r', '\n').StartsWith('{') && !json.TrimStart('\uFEFF', ' ', '\t', '\r', '\n').StartsWith('[');
+        json = ApiImporters.NormalizeToJson(json);
         using var doc = JsonDocument.Parse(json);
         var root = doc.RootElement;
         if (root.ValueKind == JsonValueKind.Object && root.TryGetProperty("goshell_team_api", out _) && root.TryGetProperty("collections", out var cols) && cols.ValueKind == JsonValueKind.Array)
@@ -646,16 +689,20 @@ internal static class ApiClientEngine
             }
             return (merged, "Team Bundle");
         }
-        if (root.TryGetProperty("openapi", out _) || root.TryGetProperty("swagger", out _))
-            return (ImportOpenApi(root), "OpenAPI");
-        if (root.TryGetProperty("item", out _))
+        if (root.ValueKind == JsonValueKind.Object && (root.TryGetProperty("openapi", out _) || root.TryGetProperty("swagger", out _)))
+            return (ApiImporters.ImportOpenApi(root), (root.TryGetProperty("swagger", out _) ? "Swagger 2.0" : "OpenAPI") + (isYaml ? " YAML" : ""));
+        if (ApiImporters.IsHar(root))
+            return (ApiImporters.ImportHar(root), "HAR");
+        if (root.ValueKind != JsonValueKind.Object && root.ValueKind != JsonValueKind.Array)
+            throw new InvalidOperationException("Format berkas tidak dikenali.");
+        if (root.ValueKind == JsonValueKind.Object && root.TryGetProperty("item", out _))
             return (ImportPostman(root), "Postman v2.1");
         if (root.ValueKind == JsonValueKind.Array)
         {
             var direct = JsonSerializer.Deserialize<List<ApiRequestItem>>(json);
             if (direct != null) return (direct, "GoShell JSON");
         }
-        throw new InvalidOperationException("Format JSON tidak dikenali (mendukung Postman Collection v2.1 dan OpenAPI 3.0).");
+        throw new InvalidOperationException("Format berkas tidak dikenali (mendukung Postman Collection v2.1, OpenAPI 3.x / Swagger 2.0 JSON/YAML, dan HAR).");
     }
 
     public static string BuildJwt(ApiRequestItem req, ApiEnvironment? env) =>
@@ -948,6 +995,12 @@ internal static class ApiClientEngine
                         req.BodyText = br.GetString() ?? "";
                         req.BodyKind = req.BodyText.TrimStart().StartsWith('{') || req.BodyText.TrimStart().StartsWith('[') ? "json" : "raw";
                     }
+                    else if (mode == "file")
+                    {
+                        // KEAMANAN: path berkas lokal (`file.src`) dari koleksi luar tidak disalin — pengguna memilih berkas sendiri
+                        req.BodyKind = "binary";
+                        req.BodyFile = "";
+                    }
                     else if (mode == "urlencoded" && bEl.TryGetProperty("urlencoded", out var bf) && bf.ValueKind == JsonValueKind.Array)
                     {
                         req.BodyKind = "form";
@@ -1069,57 +1122,6 @@ internal static class ApiClientEngine
         return "";
     }
 
-    private static List<ApiRequestItem> ImportOpenApi(JsonElement root)
-    {
-        var title = root.TryGetProperty("info", out var info) && info.TryGetProperty("title", out var t) ? t.GetString() ?? "OpenAPI" : "OpenAPI";
-        var baseUrl = "{{base_url}}";
-        if (root.TryGetProperty("servers", out var srvs) && srvs.ValueKind == JsonValueKind.Array && srvs.GetArrayLength() > 0)
-        {
-            if (srvs[0].TryGetProperty("url", out var su) && !string.IsNullOrWhiteSpace(su.GetString()))
-                baseUrl = su.GetString()!.TrimEnd('/');
-        }
-        var list = new List<ApiRequestItem>();
-        if (!root.TryGetProperty("paths", out var paths) || paths.ValueKind != JsonValueKind.Object) return list;
-        string[] httpMethods = ["get", "post", "put", "patch", "delete", "head", "options"];
-        foreach (var pathProp in paths.EnumerateObject())
-        {
-            if (pathProp.Value.ValueKind != JsonValueKind.Object) continue;
-            foreach (var mProp in pathProp.Value.EnumerateObject())
-            {
-                if (!httpMethods.Contains(mProp.Name.ToLowerInvariant()) || mProp.Value.ValueKind != JsonValueKind.Object) continue;
-                var op = mProp.Value;
-                var summary = op.TryGetProperty("summary", out var sm) ? sm.GetString() : null;
-                var tag = op.TryGetProperty("tags", out var tg) && tg.ValueKind == JsonValueKind.Array && tg.GetArrayLength() > 0 ? tg[0].GetString() : null;
-                var req = new ApiRequestItem
-                {
-                    Name = string.IsNullOrWhiteSpace(summary) ? $"{mProp.Name.ToUpperInvariant()} {pathProp.Name}" : summary!,
-                    Collection = string.IsNullOrWhiteSpace(tag) ? title : $"{title} / {tag}",
-                    Method = mProp.Name.ToUpperInvariant(),
-                    Url = baseUrl + pathProp.Name,
-                };
-                if (op.TryGetProperty("parameters", out var pars) && pars.ValueKind == JsonValueKind.Array)
-                {
-                    foreach (var p in pars.EnumerateArray())
-                    {
-                        var pin = p.TryGetProperty("in", out var i) ? i.GetString() : "";
-                        var pname = p.TryGetProperty("name", out var pn) ? pn.GetString() ?? "" : "";
-                        if (pin == "query" && !string.IsNullOrEmpty(pname))
-                            req.Params.Add(new ApiKv { Key = pname, Value = "", Enabled = true });
-                        else if (pin == "header" && !string.IsNullOrEmpty(pname))
-                            req.Headers.Add(new ApiKv { Key = pname, Value = "", Enabled = true });
-                    }
-                }
-                if (op.TryGetProperty("requestBody", out var rb) && rb.TryGetProperty("content", out var ct) && ct.TryGetProperty("application/json", out _))
-                {
-                    req.BodyKind = "json";
-                    req.BodyText = "{\n  \n}";
-                }
-                list.Add(req);
-            }
-        }
-        return list;
-    }
-
     // ---------------------------------------------------------------- Code Snippet Generator (6 bahasa)
 
     public static string GenerateSnippet(string lang, ApiRequestItem req, ApiEnvironment? env) => lang.ToLowerInvariant() switch
@@ -1178,6 +1180,10 @@ internal static class ApiClientEngine
                 sb.Append(f.Kind == "file"
                     ? $" \\\n  -F \"{ResolveVars(f.Key, env)}=@{ResolveVars(f.Value, env)}\""
                     : $" \\\n  -F \"{ResolveVars(f.Key, env)}={ResolveVars(f.Value, env)}\"");
+        else if (req.BodyKind == "binary" && !string.IsNullOrWhiteSpace(req.BodyFile))
+            sb.Append($" \\\n  --data-binary \"@{ResolveVars(req.BodyFile, env)}\"");
+        if (!string.IsNullOrWhiteSpace(req.ClientCertPath))
+            sb.Append($" \\\n  --cert \"{ResolveVars(req.ClientCertPath, env)}\"" + (string.IsNullOrWhiteSpace(req.ClientKeyPath) ? "" : $" --key \"{ResolveVars(req.ClientKeyPath, env)}\""));
         return sb.ToString();
     }
 

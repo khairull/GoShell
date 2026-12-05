@@ -94,8 +94,9 @@ internal sealed class ApiRequestItem
     public bool JwtAddIat { get; set; } = true;
     public int JwtExpSecs { get; set; } = 3600;          // 0 = tanpa exp otomatis
     public string CookieValue { get; set; } = "";        // mis. session=abc; csrftoken=xyz
-    public string BodyKind { get; set; } = "none"; // none | json | raw | form | multipart | graphql
+    public string BodyKind { get; set; } = "none"; // none | json | raw | form | multipart | graphql | binary
     public string BodyText { get; set; } = "";
+    public string BodyFile { get; set; } = "";           // path berkas lokal untuk body biner (BodyKind = binary)
     public string GraphqlVars { get; set; } = "{\n  \n}";
     public List<ApiKv> FormFields { get; set; } = [];
     public List<ApiMultipartField> MultipartFields { get; set; } = [];
@@ -106,6 +107,9 @@ internal sealed class ApiRequestItem
     public bool AllowInsecureSsl { get; set; }
     public int TimeoutSecs { get; set; } = 60;
     public string ProxyUrl { get; set; } = ""; // mis. socks5://127.0.0.1:1080 atau http://127.0.0.1:8080
+    public string ClientCertPath { get; set; } = "";     // mTLS: berkas .pfx/.p12, atau sertifikat .pem/.crt
+    public string ClientKeyPath { get; set; } = "";      // mTLS: private key .pem/.key (kosong bila ada di berkas sertifikat/PFX)
+    public string ClientCertPassword { get; set; } = ""; // mTLS: password PFX atau private key PEM terenkripsi
 }
 
 internal sealed class ApiEnvironment

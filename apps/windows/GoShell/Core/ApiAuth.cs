@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.IO;
 using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -169,4 +171,79 @@ internal static class ApiAuth
         uri = u;
         return true;
     }
+
+    // ---------------------------------------------------------------- mTLS (sertifikat klien)
+
+    /// <summary>
+    /// Muat sertifikat klien untuk mTLS: PFX/P12 (dengan password opsional), atau PEM sertifikat + private key
+    /// (berkas terpisah, atau keduanya dalam satu berkas; key boleh terenkripsi dengan password).
+    /// Hasil PEM diekspor ulang ke PKCS#12 karena SChannel Windows tidak bisa memakai key efemeral untuk autentikasi klien.
+    /// </summary>
+    public static X509Certificate2 LoadClientCertificate(string certPath, string keyPath, string password)
+    {
+        certPath = certPath.Trim().Trim('"');
+        keyPath = keyPath.Trim().Trim('"');
+        if (!File.Exists(certPath)) throw new InvalidOperationException("Berkas sertifikat klien tidak ditemukan: " + certPath);
+        if (keyPath.Length > 0 && !File.Exists(keyPath)) throw new InvalidOperationException("Berkas private key tidak ditemukan: " + keyPath);
+        var pw = string.IsNullOrEmpty(password) ? null : password;
+        X509Certificate2 cert;
+        try
+        {
+            var ext = Path.GetExtension(certPath).ToLowerInvariant();
+            var head = File.ReadAllBytes(certPath);
+            var isPem = head.Length > 10 && Encoding.ASCII.GetString(head, 0, Math.Min(head.Length, 4096)).Contains("-----BEGIN");
+            if (!isPem && ext is ".pfx" or ".p12" || !isPem && keyPath.Length == 0)
+            {
+                cert = X509CertificateLoader.LoadPkcs12(head, pw, X509KeyStorageFlags.UserKeySet);
+            }
+            else
+            {
+                var key = keyPath.Length > 0 ? keyPath : null;
+                using var pem = pw != null && PemHasEncryptedKey(key ?? certPath)
+                    ? X509Certificate2.CreateFromEncryptedPemFile(certPath, pw, key)
+                    : X509Certificate2.CreateFromPemFile(certPath, key);
+                cert = X509CertificateLoader.LoadPkcs12(pem.Export(X509ContentType.Pkcs12), null, X509KeyStorageFlags.UserKeySet);
+            }
+        }
+        catch (CryptographicException e)
+        {
+            throw new InvalidOperationException("Sertifikat klien tidak bisa dibaca (password salah atau format tidak didukung): " + e.Message);
+        }
+        catch (ArgumentException e)
+        {
+            throw new InvalidOperationException("Sertifikat klien tidak bisa dibaca: " + e.Message);
+        }
+        if (!cert.HasPrivateKey)
+        {
+            cert.Dispose();
+            throw new InvalidOperationException("Sertifikat klien tidak memuat private key. Pilih berkas .pfx/.p12, atau isi berkas private key (.pem/.key).");
+        }
+        return cert;
+    }
+
+    private static bool PemHasEncryptedKey(string path)
+    {
+        try { return File.ReadAllText(path).Contains("ENCRYPTED PRIVATE KEY") || File.ReadAllText(path).Contains("Proc-Type: 4,ENCRYPTED"); }
+        catch (IOException) { return false; }
+    }
+
+    /// <summary>Tebak Content-Type dari ekstensi berkas untuk body biner (bila pengguna tidak menulis header Content-Type).</summary>
+    public static string GuessContentType(string path) => Path.GetExtension(path).ToLowerInvariant() switch
+    {
+        ".json" => "application/json",
+        ".xml" => "application/xml",
+        ".txt" or ".log" or ".csv" => "text/plain",
+        ".html" or ".htm" => "text/html",
+        ".pdf" => "application/pdf",
+        ".png" => "image/png",
+        ".jpg" or ".jpeg" => "image/jpeg",
+        ".gif" => "image/gif",
+        ".webp" => "image/webp",
+        ".svg" => "image/svg+xml",
+        ".zip" => "application/zip",
+        ".gz" => "application/gzip",
+        ".mp4" => "video/mp4",
+        ".mp3" => "audio/mpeg",
+        _ => "application/octet-stream",
+    };
 }
