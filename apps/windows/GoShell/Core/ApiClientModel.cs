@@ -14,7 +14,6 @@ using System.Threading.Tasks;
 
 namespace GoShell;
 
-internal sealed record ApiAssertionResult(string Label, bool Passed, string Detail);
 
 internal sealed record ApiResponseResult(
     int StatusCode,
@@ -28,7 +27,8 @@ internal sealed record ApiResponseResult(
     List<(string Name, string Value)> Cookies,
     List<ApiAssertionResult> TestResults,
     List<(string VarName, string Value)> ExtractedVars,
-    string? Error = null);
+    string? Error = null,
+    List<string>? ScriptLogs = null);
 
 /// <summary>
 /// Klien API lengkap ala Postman: koleksi request, multi-tab, riwayat, environment `{{var}}`, auto-ekstrak variabel,
@@ -92,6 +92,10 @@ internal static class ApiClientEngine
         copy.AuthToken = "";
         copy.AuthPass = "";
         copy.OAuthClientSecret = "";
+        copy.OAuthRefreshToken = "";
+        copy.OAuthExpiresAtMs = 0;
+        copy.JwtSecret = "";
+        copy.CookieValue = "";
         copy.Extra = null; // field dari versi/platform lain bisa saja berisi rahasia yang tidak dikenali di sini
         foreach (var h in copy.Headers)
         {
@@ -136,7 +140,63 @@ internal static class ApiClientEngine
         return baseUrl + (baseUrl.Contains('?') ? "&" : "?") + string.Join("&", q);
     }
 
-    public static async Task<ApiResponseResult> SendAsync(ApiRequestItem req, ApiEnvironment? env, CancellationToken ct)
+    /// <summary>
+    /// Kirim request: refresh token OAuth bila perlu → script pre-request (pada salinan request) → HTTP → assertion &
+    /// extractor → script tes. Perubahan environment dari script/extractor ditulis ke <paramref name="env"/>.
+    /// </summary>
+    public static async Task<ApiResponseResult> SendAsync(ApiRequestItem original, ApiEnvironment? env, CancellationToken ct)
+    {
+        // OAuth 2.0: perbarui access token yang (hampir) kedaluwarsa memakai refresh token sebelum mengirim
+        if (original.AuthKind == "oauth2")
+        {
+            try { await RefreshOAuth2IfNeededAsync(original, env, ct); }
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+                return EmptyError("Refresh token gagal", 0, "Gagal memperbarui access token OAuth 2.0: " + e.Message + ". Klik Ambil Access Token di tab Auth.");
+            }
+        }
+
+        var logs = new List<string>();
+        var locals = new Dictionary<string, string>();
+        string Resolve(string s) => ResolveVars(s, WithLocals(env, locals));
+        var req = original;
+        if (!string.IsNullOrWhiteSpace(original.PreRequestScript))
+        {
+            req = CloneRequest(original);
+            req.Id = original.Id;
+            var pre = ApiScripts.RunPreRequest(original.PreRequestScript, req, env, Resolve, locals, ct);
+            logs.AddRange(pre.Logs);
+            if (pre.Error != null)
+                return EmptyError("Script pre-request gagal", 0, "Script pre-request gagal: " + pre.Error) with { TestResults = pre.Tests, ScriptLogs = logs };
+        }
+
+        var result = await SendHttpAsync(req, WithLocals(env, locals), env, ct);
+
+        if (!string.IsNullOrWhiteSpace(original.TestScript) && result.Error == null)
+        {
+            var tr = ApiScripts.RunTests(original.TestScript, req,
+                new ApiScriptResponse(result.StatusCode, result.Reason, result.ElapsedMs, result.SizeBytes, result.Headers, result.Body), env, Resolve, locals, ct);
+            logs.AddRange(tr.Logs);
+            var tests = result.TestResults.Concat(tr.Tests).ToList();
+            if (tr.Error != null) tests.Add(new ApiAssertionResult("Script tes", false, tr.Error));
+            result = result with { TestResults = tests };
+        }
+        return logs.Count > 0 ? result with { ScriptLogs = logs } : result;
+    }
+
+    /// <summary>Environment sementara: variabel lokal script (<c>pm.variables.set</c>) didahulukan saat substitusi {{var}}.</summary>
+    private static ApiEnvironment? WithLocals(ApiEnvironment? env, Dictionary<string, string> locals)
+    {
+        if (locals.Count == 0) return env;
+        var merged = new ApiEnvironment { Id = env?.Id ?? "", Name = env?.Name ?? "" };
+        merged.Variables.AddRange(locals.Select(kv => new ApiKv { Key = kv.Key, Value = kv.Value, Enabled = true }));
+        if (env != null) merged.Variables.AddRange(env.Variables);
+        return merged;
+    }
+
+    /// <param name="env">Environment untuk substitusi {{var}} (bisa berisi variabel lokal script).</param>
+    /// <param name="targetEnv">Environment asli tujuan extractor.</param>
+    private static async Task<ApiResponseResult> SendHttpAsync(ApiRequestItem req, ApiEnvironment? env, ApiEnvironment? targetEnv, CancellationToken ct)
     {
         var sw = Stopwatch.StartNew();
         try
@@ -153,6 +213,16 @@ internal static class ApiClientEngine
                 UseCookies = true,
                 AutomaticDecompression = DecompressionMethods.All,
             };
+            if (req.AuthKind is "digest" or "ntlm")
+            {
+                // Handler menjawab tantangan 401 WWW-Authenticate Digest/NTLM sendiri, hanya untuk host request ini
+                handler.Credentials = new CredentialCache
+                {
+                    { new Uri(uri.GetLeftPart(UriPartial.Authority)), req.AuthKind == "digest" ? "Digest" : "NTLM",
+                      new NetworkCredential(ResolveVars(req.AuthUser, env), ResolveVars(req.AuthPass, env)) },
+                };
+                handler.PreAuthenticate = false;
+            }
             if (req.AllowInsecureSsl)
             {
                 handler.SslOptions = new System.Net.Security.SslClientAuthenticationOptions
@@ -190,6 +260,17 @@ internal static class ApiClientEngine
                     break;
                 case "apikey" when req.ApiKeyIn == "header" && !string.IsNullOrWhiteSpace(req.ApiKeyName):
                     msg.Headers.TryAddWithoutValidation(ResolveVars(req.ApiKeyName, env), ResolveVars(req.AuthToken, env));
+                    break;
+                case "jwt":
+                    string jwt;
+                    try { jwt = BuildJwt(req, env); }
+                    catch (InvalidOperationException e) { return EmptyError("JWT tidak valid", sw.ElapsedMilliseconds, e.Message); }
+                    msg.Headers.Remove("Authorization");
+                    msg.Headers.TryAddWithoutValidation("Authorization", JwtHeaderValue(req, jwt));
+                    break;
+                case "cookie":
+                    var cookie = ApiAuth.CookieHeader(ResolveVars(req.CookieValue, env));
+                    if (cookie.Length > 0) msg.Headers.TryAddWithoutValidation("Cookie", cookie);
                     break;
             }
 
@@ -256,7 +337,7 @@ internal static class ApiClientEngine
             catch { }
 
             var extracted = (int)resp.StatusCode is >= 200 and < 300
-                ? ApplyExtractors(req, body, env)
+                ? ApplyExtractors(req, body, targetEnv)
                 : [];
             var prelim = new ApiResponseResult((int)resp.StatusCode, resp.ReasonPhrase ?? "", sw.ElapsedMilliseconds, bytes.LongLength, body, bytes, ctype, headers, cookies, [], extracted);
             var tests = EvaluateAssertions(req, prelim, env);
@@ -410,12 +491,53 @@ internal static class ApiClientEngine
 
     // ---------------------------------------------------------------- Impor & Ekspor Postman v2.1 & OpenAPI 3.0
 
+    /// <summary>
+    /// Ekspor ke Postman Collection v2.1. Subfolder (path `Collection` di bawah <paramref name="collectionName"/>) menjadi
+    /// folder Postman bertingkat; nama koleksi Postman = segmen terakhir path folder yang diekspor.
+    /// </summary>
     public static string ExportPostmanV21(string collectionName, IEnumerable<ApiRequestItem> requests, bool stripSecrets = false)
     {
-        var items = new List<object>();
-        foreach (var rawReq in requests)
+        var entries = requests.Select(r => (Rel: ApiFolders.Relative(r.Collection, collectionName), Req: stripSecrets ? StripSecrets(r) : r)).ToList();
+        List<object> Level(List<(string[] Rel, ApiRequestItem Req)> list, int depth)
         {
-            var r = stripSecrets ? StripSecrets(rawReq) : rawReq;
+            var result = new List<object>();
+            var folders = new List<(string Name, List<(string[] Rel, ApiRequestItem Req)> Items)>();
+            foreach (var e in list)
+            {
+                if (e.Rel.Length <= depth) { result.Add(PostmanItem(e.Req)); continue; }
+                var name = e.Rel[depth];
+                var idx = folders.FindIndex(f => f.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+                if (idx < 0)
+                {
+                    folders.Add((name, []));
+                    result.Add(name); // penanda posisi folder, diganti di bawah
+                    idx = folders.Count - 1;
+                }
+                folders[idx].Items.Add(e);
+            }
+            for (int i = 0; i < result.Count; i++)
+                if (result[i] is string fname)
+                {
+                    var f = folders.First(x => x.Name == fname);
+                    result[i] = new { name = f.Name, item = Level(f.Items, depth + 1) };
+                }
+            return result;
+        }
+        var doc = new
+        {
+            info = new
+            {
+                name = string.IsNullOrWhiteSpace(collectionName) ? "GoShell Collection" : ApiFolders.Leaf(collectionName),
+                schema = "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+            },
+            item = Level(entries, 0),
+        };
+        return JsonSerializer.Serialize(doc, JsonOpts);
+    }
+
+    private static object PostmanItem(ApiRequestItem r)
+    {
+        {
             object? body = r.BodyKind switch
             {
                 "json" => new { mode = "raw", raw = r.BodyText, options = new { raw = new { language = "json" } } },
@@ -429,15 +551,36 @@ internal static class ApiClientEngine
                 "bearer" => new { type = "bearer", bearer = new[] { new { key = "token", value = r.AuthToken, type = "string" } } },
                 "basic" => new { type = "basic", basic = new[] { new { key = "username", value = r.AuthUser, type = "string" }, new { key = "password", value = r.AuthPass, type = "string" } } },
                 "apikey" => new { type = "apikey", apikey = new[] { new { key = "key", value = r.ApiKeyName, type = "string" }, new { key = "value", value = r.AuthToken, type = "string" }, new { key = "in", value = r.ApiKeyIn, type = "string" } } },
+                "digest" => new { type = "digest", digest = PmFields(("username", r.AuthUser), ("password", r.AuthPass)) },
+                "ntlm" => new { type = "ntlm", ntlm = PmFields(("username", r.AuthUser), ("password", r.AuthPass)) },
+                "jwt" => new
+                {
+                    type = "jwt",
+                    jwt = PmFields(("algorithm", r.JwtAlgorithm), ("secret", r.JwtSecret), ("isSecretBase64Encoded", r.JwtSecretBase64),
+                        ("payload", r.JwtPayload), ("addTokenTo", "header"), ("headerPrefix", r.JwtHeaderPrefix), ("privateKey", r.JwtAlgorithm.StartsWith("HS") ? "" : r.JwtSecret)),
+                },
+                "oauth2" => new
+                {
+                    type = "oauth2",
+                    oauth2 = PmFields(("accessToken", r.AuthToken), ("tokenType", "Bearer"), ("addTokenTo", "header"),
+                        ("grant_type", r.OAuthGrant switch { "password" => "password_credentials", "authorization_code" => r.OAuthUsePkce ? "authorization_code_with_pkce" : "authorization_code", _ => "client_credentials" }),
+                        ("accessTokenUrl", r.OAuthTokenUrl), ("authUrl", r.OAuthAuthUrl), ("redirect_uri", r.OAuthRedirectUri), ("clientId", r.OAuthClientId),
+                        ("clientSecret", r.OAuthClientSecret), ("scope", r.OAuthScope), ("username", r.OAuthGrant == "password" ? r.AuthUser : ""),
+                        ("password", r.OAuthGrant == "password" ? r.AuthPass : "")),
+                },
                 _ => null,
             };
-            items.Add(new
+            // Postman tidak punya jenis auth Cookie: ekspor sebagai header Cookie biasa
+            var headers = r.Headers.Select(h => new { key = h.Key, value = h.Value, disabled = !h.Enabled }).ToList();
+            if (r.AuthKind == "cookie" && ApiAuth.CookieHeader(r.CookieValue) is { Length: > 0 } ck && !r.Headers.Any(h => h.Key.Equals("Cookie", StringComparison.OrdinalIgnoreCase)))
+                headers.Add(new { key = "Cookie", value = ck, disabled = false });
+            var item = new Dictionary<string, object?>
             {
-                name = r.Name,
-                request = new
+                ["name"] = r.Name,
+                ["request"] = new
                 {
                     method = r.Method,
-                    header = r.Headers.Select(h => new { key = h.Key, value = h.Value, disabled = !h.Enabled }).ToList(),
+                    header = headers,
                     url = new
                     {
                         raw = r.Url,
@@ -446,18 +589,45 @@ internal static class ApiClientEngine
                     body,
                     auth,
                 },
-            });
+            };
+            var events = new List<object>();
+            if (!string.IsNullOrWhiteSpace(r.PreRequestScript)) events.Add(PostmanEvent("prerequest", r.PreRequestScript));
+            if (!string.IsNullOrWhiteSpace(r.TestScript)) events.Add(PostmanEvent("test", r.TestScript));
+            if (events.Count > 0) item["event"] = events;
+            return item;
         }
-        var doc = new
+    }
+
+    private static object PostmanEvent(string listen, string script) => new
+    {
+        listen,
+        script = new { type = "text/javascript", exec = script.Replace("\r\n", "\n").Split('\n') },
+    };
+
+    /// <summary>Script Postman (`event[].script.exec`, array baris atau string) untuk satu jenis event.</summary>
+    private static string ReadPostmanScript(JsonElement el, string listen)
+    {
+        if (!el.TryGetProperty("event", out var evs) || evs.ValueKind != JsonValueKind.Array) return "";
+        var parts = new List<string>();
+        foreach (var ev in evs.EnumerateArray())
         {
-            info = new
-            {
-                name = string.IsNullOrWhiteSpace(collectionName) ? "GoShell Collection" : collectionName,
-                schema = "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
-            },
-            item = items,
-        };
-        return JsonSerializer.Serialize(doc, JsonOpts);
+            if (!(ev.TryGetProperty("listen", out var l) && l.GetString() == listen)) continue;
+            if (ev.TryGetProperty("disabled", out var d) && d.ValueKind == JsonValueKind.True) continue;
+            if (!ev.TryGetProperty("script", out var sc) || !sc.TryGetProperty("exec", out var ex)) continue;
+            var text = ex.ValueKind == JsonValueKind.Array
+                ? string.Join("\n", ex.EnumerateArray().Select(x => x.ValueKind == JsonValueKind.String ? x.GetString() : ""))
+                : ex.ValueKind == JsonValueKind.String ? ex.GetString() ?? "" : "";
+            if (!string.IsNullOrWhiteSpace(text)) parts.Add(text);
+        }
+        return string.Join("\n", parts);
+    }
+
+    /// <summary>Gabung script warisan (koleksi → folder) dengan script request, urutan sama seperti Postman menjalankannya.</summary>
+    private static string ChainScripts(string inherited, string own, string label)
+    {
+        if (string.IsNullOrWhiteSpace(inherited)) return own;
+        if (string.IsNullOrWhiteSpace(own)) return inherited;
+        return inherited + $"\n\n// ---- {label} ----\n" + own;
     }
 
     public static (List<ApiRequestItem> Requests, string SourceKind) ImportCollectionJson(string json)
@@ -488,32 +658,138 @@ internal static class ApiClientEngine
         throw new InvalidOperationException("Format JSON tidak dikenali (mendukung Postman Collection v2.1 dan OpenAPI 3.0).");
     }
 
-    /// <summary>Ambil Access Token OAuth 2.0 (grant_type=client_credentials).</summary>
-    public static async Task<string> FetchOAuth2ClientCredentialsAsync(ApiRequestItem req, ApiEnvironment? env)
+    public static string BuildJwt(ApiRequestItem req, ApiEnvironment? env) =>
+        ApiAuth.SignJwt(req.JwtAlgorithm, ResolveVars(req.JwtSecret, env), req.JwtSecretBase64, ResolveVars(req.JwtPayload, env), req.JwtAddIat, req.JwtExpSecs);
+
+    private static string JwtHeaderValue(ApiRequestItem req, string jwt) =>
+        string.IsNullOrWhiteSpace(req.JwtHeaderPrefix) ? jwt : $"{req.JwtHeaderPrefix.Trim()} {jwt}";
+
+    /// <summary>
+    /// Ambil Access Token OAuth 2.0 sesuai <see cref="ApiRequestItem.OAuthGrant"/>: client_credentials, password
+    /// (memakai AuthUser/AuthPass), atau authorization_code (+ PKCE) lewat browser dengan redirect loopback.
+    /// Hasil (access token, refresh token, waktu kedaluwarsa) disimpan ke request.
+    /// </summary>
+    public static async Task FetchOAuth2TokenAsync(ApiRequestItem req, ApiEnvironment? env, CancellationToken ct)
     {
         var tokenUrl = ResolveVars(req.OAuthTokenUrl.Trim(), env);
-        if (!Uri.TryCreate(tokenUrl, UriKind.Absolute, out var uri))
+        if (!Uri.TryCreate(tokenUrl, UriKind.Absolute, out var uri) || (uri.Scheme != "http" && uri.Scheme != "https"))
             throw new InvalidOperationException("Token URL OAuth 2.0 tidak valid");
+        var form = new List<KeyValuePair<string, string>>();
+        var scope = ResolveVars(req.OAuthScope.Trim(), env);
+        switch (req.OAuthGrant)
+        {
+            case "password":
+                form.Add(new("grant_type", "password"));
+                form.Add(new("username", ResolveVars(req.AuthUser, env)));
+                form.Add(new("password", ResolveVars(req.AuthPass, env)));
+                if (scope.Length > 0) form.Add(new("scope", scope));
+                break;
+            case "authorization_code":
+                var (code, redirect, verifier) = await AuthorizeInBrowserAsync(req, env, ct);
+                form.Add(new("grant_type", "authorization_code"));
+                form.Add(new("code", code));
+                form.Add(new("redirect_uri", redirect));
+                if (verifier != null) form.Add(new("code_verifier", verifier));
+                break;
+            default:
+                form.Add(new("grant_type", "client_credentials"));
+                if (scope.Length > 0) form.Add(new("scope", scope));
+                break;
+        }
+        AddClientAuth(form, req, env);
+        ApplyToken(req, await PostTokenAsync(req, uri, form, ct));
+    }
+
+    /// <summary>Perbarui token memakai refresh token bila token kedaluwarsa (atau <paramref name="force"/>). True bila diperbarui.</summary>
+    public static async Task<bool> RefreshOAuth2IfNeededAsync(ApiRequestItem req, ApiEnvironment? env, CancellationToken ct, bool force = false)
+    {
+        if (string.IsNullOrWhiteSpace(req.OAuthRefreshToken)) return false;
+        if (!force && !ApiAuth.IsExpiring(req.OAuthExpiresAtMs)) return false;
+        var tokenUrl = ResolveVars(req.OAuthTokenUrl.Trim(), env);
+        if (!Uri.TryCreate(tokenUrl, UriKind.Absolute, out var uri)) throw new InvalidOperationException("Token URL OAuth 2.0 tidak valid");
         var form = new List<KeyValuePair<string, string>>
         {
-            new("grant_type", "client_credentials"),
-            new("client_id", ResolveVars(req.OAuthClientId, env)),
-            new("client_secret", ResolveVars(req.OAuthClientSecret, env)),
+            new("grant_type", "refresh_token"),
+            new("refresh_token", ResolveVars(req.OAuthRefreshToken, env)),
         };
-        var scope = ResolveVars(req.OAuthScope.Trim(), env);
-        if (!string.IsNullOrEmpty(scope)) form.Add(new("scope", scope));
+        AddClientAuth(form, req, env);
+        ApplyToken(req, await PostTokenAsync(req, uri, form, ct));
+        return true;
+    }
 
+    private static void AddClientAuth(List<KeyValuePair<string, string>> form, ApiRequestItem req, ApiEnvironment? env)
+    {
+        var id = ResolveVars(req.OAuthClientId, env);
+        var secret = ResolveVars(req.OAuthClientSecret, env);
+        if (id.Length > 0) form.Add(new("client_id", id));
+        if (secret.Length > 0) form.Add(new("client_secret", secret));
+    }
+
+    private static void ApplyToken(ApiRequestItem req, ApiAuth.TokenResult t)
+    {
+        req.AuthToken = t.AccessToken;
+        if (!string.IsNullOrEmpty(t.RefreshToken)) req.OAuthRefreshToken = t.RefreshToken;
+        req.OAuthExpiresAtMs = t.ExpiresAtMs;
+    }
+
+    private static async Task<ApiAuth.TokenResult> PostTokenAsync(ApiRequestItem req, Uri tokenUri, List<KeyValuePair<string, string>> form, CancellationToken ct)
+    {
         using var handler = new SocketsHttpHandler();
         if (req.AllowInsecureSsl)
             handler.SslOptions = new System.Net.Security.SslClientAuthenticationOptions { RemoteCertificateValidationCallback = (_, _, _, _) => true };
         using var http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(30) };
-        using var resp = await http.PostAsync(uri, new FormUrlEncodedContent(form));
-        var body = await resp.Content.ReadAsStringAsync();
-        if (!resp.IsSuccessStatusCode)
-            throw new InvalidOperationException($"HTTP {(int)resp.StatusCode}: {(body.Length > 200 ? body[..200] + "…" : body)}");
-        if (TryExtractJsonPath(body, "access_token", out var tok) && !string.IsNullOrEmpty(tok))
-            return tok;
-        throw new InvalidOperationException("Respons tidak memuat field 'access_token'");
+        using var msg = new HttpRequestMessage(HttpMethod.Post, tokenUri) { Content = new FormUrlEncodedContent(form) };
+        msg.Headers.Accept.ParseAdd("application/json");
+        using var resp = await http.SendAsync(msg, ct);
+        var body = await resp.Content.ReadAsStringAsync(ct);
+        return ApiAuth.ParseTokenResponse((int)resp.StatusCode, body);
+    }
+
+    /// <summary>
+    /// Alur authorization_code: buka halaman login di browser, tangkap redirect di listener loopback lokal (RFC 8252),
+    /// verifikasi <c>state</c>, lalu kembalikan kode otorisasi. Batas waktu 5 menit.
+    /// </summary>
+    private static async Task<(string Code, string Redirect, string? Verifier)> AuthorizeInBrowserAsync(ApiRequestItem req, ApiEnvironment? env, CancellationToken ct)
+    {
+        var authUrl = ResolveVars(req.OAuthAuthUrl.Trim(), env);
+        if (!Uri.TryCreate(authUrl, UriKind.Absolute, out var au) || (au.Scheme != "https" && au.Scheme != "http"))
+            throw new InvalidOperationException("Auth URL OAuth 2.0 tidak valid");
+        System.Net.Sockets.TcpListener listener;
+        string redirect;
+        var custom = ResolveVars(req.OAuthRedirectUri.Trim(), env);
+        if (custom.Length == 0)
+        {
+            listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+            redirect = $"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/callback";
+        }
+        else
+        {
+            if (!ApiAuth.TryParseLoopbackRedirect(custom, out var ru))
+                throw new InvalidOperationException("Redirect URI harus http://127.0.0.1:<port>/… atau http://localhost:<port>/… agar bisa ditangkap GoShell");
+            var ip = ru.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase) ? IPAddress.Loopback : IPAddress.Parse(ru.Host.Trim('[', ']'));
+            listener = new System.Net.Sockets.TcpListener(ip, ru.Port);
+            try { listener.Start(); }
+            catch (System.Net.Sockets.SocketException) { throw new InvalidOperationException($"Port {ru.Port} sedang dipakai aplikasi lain"); }
+            redirect = custom;
+        }
+        try
+        {
+            var (verifier, challenge) = req.OAuthUsePkce ? ApiAuth.CreatePkce() : (null, null);
+            var state = ApiAuth.B64Url(System.Security.Cryptography.RandomNumberGenerator.GetBytes(16));
+            Ui.Open(ApiAuth.BuildAuthorizeUrl(authUrl, ResolveVars(req.OAuthClientId, env), redirect, ResolveVars(req.OAuthScope, env), state, challenge));
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            cts.CancelAfter(TimeSpan.FromMinutes(5));
+            Dictionary<string, string> query;
+            try { query = await GoogleAuth.WaitForRedirect(listener, state, cts.Token, "Login OAuth selesai"); }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested) { throw new InvalidOperationException("Login di browser tidak selesai dalam 5 menit"); }
+            if (query.TryGetValue("error", out var err))
+                throw new InvalidOperationException(query.TryGetValue("error_description", out var d) ? $"{err}: {d}" : err);
+            if (!query.TryGetValue("code", out var code) || code.Length == 0) throw new InvalidOperationException("Kode otorisasi tidak diterima");
+            App.Window?.BringToFront();
+            return (code, redirect, verifier);
+        }
+        finally { listener.Stop(); }
     }
 
     // ---------------------------------------------------------------- Postman Environment (.postman_environment.json) & Multi-Koleksi Team
@@ -607,7 +883,11 @@ internal static class ApiClientEngine
     {
         var colName = root.TryGetProperty("info", out var info) && info.TryGetProperty("name", out var n) ? n.GetString() ?? "Impor Postman" : "Impor Postman";
         var list = new List<ApiRequestItem>();
-        void Walk(JsonElement arr, string prefix)
+        // Auth folder/koleksi Postman diwariskan ke request yang tidak punya auth sendiri (atau bertipe "inherit")
+        static JsonElement? AuthOf(JsonElement el) =>
+            el.TryGetProperty("auth", out var a) && a.ValueKind == JsonValueKind.Object
+            && !(a.TryGetProperty("type", out var t) && t.GetString() == "inherit") ? a : null;
+        void Walk(JsonElement arr, string prefix, JsonElement? inheritedAuth, string preInherited, string testInherited)
         {
             if (arr.ValueKind != JsonValueKind.Array) return;
             foreach (var it in arr.EnumerateArray())
@@ -615,7 +895,9 @@ internal static class ApiClientEngine
                 var name = it.TryGetProperty("name", out var nm) ? nm.GetString() ?? "Request" : "Request";
                 if (it.TryGetProperty("item", out var sub) && sub.ValueKind == JsonValueKind.Array)
                 {
-                    Walk(sub, $"{prefix} / {name}");
+                    Walk(sub, $"{prefix} / {name}", AuthOf(it) ?? inheritedAuth,
+                        ChainScripts(preInherited, ReadPostmanScript(it, "prerequest"), $"folder {name}"),
+                        ChainScripts(testInherited, ReadPostmanScript(it, "test"), $"folder {name}"));
                     continue;
                 }
                 if (!it.TryGetProperty("request", out var reqEl) || reqEl.ValueKind != JsonValueKind.Object) continue;
@@ -623,6 +905,8 @@ internal static class ApiClientEngine
                 {
                     Name = name,
                     Collection = prefix,
+                    PreRequestScript = ChainScripts(preInherited, ReadPostmanScript(it, "prerequest"), "request"),
+                    TestScript = ChainScripts(testInherited, ReadPostmanScript(it, "test"), "request"),
                     Method = reqEl.TryGetProperty("method", out var m) ? (m.GetString() ?? "GET").ToUpperInvariant() : "GET",
                 };
                 if (reqEl.TryGetProperty("url", out var urlEl))
@@ -696,7 +980,7 @@ internal static class ApiClientEngine
                         }
                     }
                 }
-                if (reqEl.TryGetProperty("auth", out var aEl) && aEl.ValueKind == JsonValueKind.Object)
+                if ((AuthOf(reqEl) ?? inheritedAuth) is { } aEl)
                 {
                     var at = aEl.TryGetProperty("type", out var t) ? t.GetString() ?? "none" : "none";
                     if (at == "bearer" && aEl.TryGetProperty("bearer", out var ba))
@@ -718,20 +1002,70 @@ internal static class ApiClientEngine
                         var loc = ReadPostmanAuthField(ak, "in");
                         req.ApiKeyIn = loc == "query" ? "query" : "header";
                     }
+                    else if (at is "digest" or "ntlm" && aEl.TryGetProperty(at, out var dg))
+                    {
+                        req.AuthKind = at;
+                        req.AuthUser = ReadPostmanAuthField(dg, "username");
+                        req.AuthPass = ReadPostmanAuthField(dg, "password");
+                    }
+                    else if (at == "jwt" && aEl.TryGetProperty("jwt", out var jw))
+                    {
+                        req.AuthKind = "jwt";
+                        var alg = ReadPostmanAuthField(jw, "algorithm").ToUpperInvariant();
+                        req.JwtAlgorithm = ApiAuth.JwtAlgorithms.Contains(alg) ? alg : "HS256";
+                        req.JwtSecret = req.JwtAlgorithm.StartsWith("HS") ? ReadPostmanAuthField(jw, "secret") : ReadPostmanAuthField(jw, "privateKey");
+                        req.JwtSecretBase64 = ReadPostmanAuthField(jw, "isSecretBase64Encoded") == "true";
+                        var pl = ReadPostmanAuthField(jw, "payload");
+                        if (pl.Length > 0) req.JwtPayload = pl;
+                        var jwtPrefix = ReadPostmanAuthField(jw, "headerPrefix");
+                        req.JwtHeaderPrefix = jwtPrefix.Length > 0 ? jwtPrefix : "Bearer";
+                        req.JwtAddIat = false; // payload Postman sudah lengkap; jangan menambah klaim diam-diam
+                        req.JwtExpSecs = 0;
+                    }
+                    else if (at == "oauth2" && aEl.TryGetProperty("oauth2", out var o2))
+                    {
+                        req.AuthKind = "oauth2";
+                        req.AuthToken = ReadPostmanAuthField(o2, "accessToken");
+                        req.OAuthTokenUrl = ReadPostmanAuthField(o2, "accessTokenUrl");
+                        req.OAuthAuthUrl = ReadPostmanAuthField(o2, "authUrl");
+                        req.OAuthRedirectUri = ReadPostmanAuthField(o2, "redirect_uri");
+                        req.OAuthClientId = ReadPostmanAuthField(o2, "clientId");
+                        req.OAuthClientSecret = ReadPostmanAuthField(o2, "clientSecret");
+                        req.OAuthScope = ReadPostmanAuthField(o2, "scope");
+                        var g = ReadPostmanAuthField(o2, "grant_type");
+                        req.OAuthGrant = g switch { "password_credentials" => "password", "authorization_code" or "authorization_code_with_pkce" or "implicit" => "authorization_code", _ => "client_credentials" };
+                        req.OAuthUsePkce = g != "authorization_code";
+                        if (req.OAuthGrant == "password")
+                        {
+                            req.AuthUser = ReadPostmanAuthField(o2, "username");
+                            req.AuthPass = ReadPostmanAuthField(o2, "password");
+                        }
+                    }
                 }
                 list.Add(req);
             }
         }
-        Walk(root.GetProperty("item"), colName);
+        Walk(root.GetProperty("item"), colName, AuthOf(root),
+            ChainScripts("", ReadPostmanScript(root, "prerequest"), "koleksi"), ChainScripts("", ReadPostmanScript(root, "test"), "koleksi"));
         return list;
     }
+
+    private static List<object> PmFields(params (string Key, object Value)[] fields) =>
+        fields.Select(f => (object)new { key = f.Key, value = f.Value, type = f.Value is bool ? "boolean" : "string" }).ToList();
 
     private static string ReadPostmanAuthField(JsonElement arr, string key)
     {
         if (arr.ValueKind != JsonValueKind.Array) return "";
         foreach (var el in arr.EnumerateArray())
             if (el.TryGetProperty("key", out var k) && k.GetString() == key && el.TryGetProperty("value", out var v))
-                return v.GetString() ?? "";
+                return v.ValueKind switch
+                {
+                    JsonValueKind.String => v.GetString() ?? "",
+                    JsonValueKind.True => "true",
+                    JsonValueKind.False => "false",
+                    JsonValueKind.Null or JsonValueKind.Undefined => "",
+                    _ => v.GetRawText(),
+                };
         return "";
     }
 
@@ -798,7 +1132,8 @@ internal static class ApiClientEngine
         _ => ToCurl(req, env),
     };
 
-    private static List<(string Key, string Value)> EffectiveHeaders(ApiRequestItem req, ApiEnvironment? env)
+    /// <summary>Header efektif (header aktif + header auth + Content-Type JSON). Dipakai generator kode & handshake WebSocket.</summary>
+    internal static List<(string Key, string Value)> EffectiveHeaders(ApiRequestItem req, ApiEnvironment? env)
     {
         var list = req.Headers.Where(x => x.Enabled && !string.IsNullOrWhiteSpace(x.Key))
             .Select(x => (ResolveVars(x.Key.Trim(), env), ResolveVars(x.Value, env))).ToList();
@@ -808,6 +1143,15 @@ internal static class ApiClientEngine
             list.Add(("Authorization", "Basic " + Convert.ToBase64String(Encoding.UTF8.GetBytes($"{ResolveVars(req.AuthUser, env)}:{ResolveVars(req.AuthPass, env)}"))));
         else if (req.AuthKind == "apikey" && req.ApiKeyIn == "header" && !string.IsNullOrWhiteSpace(req.ApiKeyName))
             list.Add((ResolveVars(req.ApiKeyName, env), ResolveVars(req.AuthToken, env)));
+        else if (req.AuthKind == "oauth2" && !string.IsNullOrEmpty(req.AuthToken))
+            list.Add(("Authorization", $"Bearer {ResolveVars(req.AuthToken, env)}"));
+        else if (req.AuthKind == "jwt")
+        {
+            try { list.Add(("Authorization", JwtHeaderValue(req, BuildJwt(req, env)))); }
+            catch (InvalidOperationException) { list.Add(("Authorization", $"{req.JwtHeaderPrefix} <JWT tidak valid>".Trim())); }
+        }
+        else if (req.AuthKind == "cookie" && ApiAuth.CookieHeader(ResolveVars(req.CookieValue, env)) is { Length: > 0 } ck)
+            list.Add(("Cookie", ck));
         if (req.BodyKind == "json" && !list.Any(h => h.Item1.Equals("Content-Type", StringComparison.OrdinalIgnoreCase)))
             list.Add(("Content-Type", "application/json"));
         return list;
@@ -818,6 +1162,8 @@ internal static class ApiClientEngine
         var sb = new StringBuilder();
         sb.Append($"curl -X {req.Method.ToUpperInvariant()} \"{BuildUrl(req, env)}\"");
         if (req.AllowInsecureSsl) sb.Append(" -k");
+        if (req.AuthKind is "digest" or "ntlm")
+            sb.Append($" \\\n  --{req.AuthKind} -u \"{ResolveVars(req.AuthUser, env)}:{ResolveVars(req.AuthPass, env)}\"");
         var proxy = ResolveVars(req.ProxyUrl.Trim(), env);
         if (!string.IsNullOrEmpty(proxy)) sb.Append($" \\\n  --proxy \"{proxy}\"");
         foreach (var (k, v) in EffectiveHeaders(req, env))

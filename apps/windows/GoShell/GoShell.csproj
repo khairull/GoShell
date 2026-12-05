@@ -53,6 +53,8 @@
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.7.*" />
     <!-- Terminal serial (COM) -->
     <PackageReference Include="System.IO.Ports" Version="10.0.*" />
+    <!-- Script pre-request & tes API Client (JavaScript, sandbox tanpa akses CLR) -->
+    <PackageReference Include="Jint" Version="4.18.2" />
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.26100.*" />
   </ItemGroup>
 

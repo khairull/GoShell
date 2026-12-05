@@ -441,7 +441,7 @@ internal sealed class TeamPage : PageBase
         // Koleksi API Client pribadi (beberapa koleksi bisa dibagikan ke team)
         var apiStore = ApiClientEngine.Load(M);
         var sharedApi = SharedApi(t).ToDictionary(e => e.Name, e => e, StringComparer.OrdinalIgnoreCase);
-        foreach (var grp in apiStore.Requests.GroupBy(r => string.IsNullOrWhiteSpace(r.Collection) ? "Umum" : r.Collection))
+        foreach (var grp in apiStore.Requests.GroupBy(r => ApiFolders.Top(r.Collection), StringComparer.OrdinalIgnoreCase)) // dibagikan per koleksi teratas, subfolder ikut
         {
             var hit = sharedApi.TryGetValue(grp.Key, out var entry);
             var reqs = grp.ToList();

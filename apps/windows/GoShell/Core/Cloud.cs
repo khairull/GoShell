@@ -125,13 +125,13 @@ internal static class GoogleAuth
     /// Terima koneksi di listener loopback sampai datang redirect berisi <c>state</c> yang cocok (permintaan lain,
     /// mis. favicon, dijawab 404). Balas halaman singkat lalu tutup.
     /// </summary>
-    private static async Task<Dictionary<string, string>> WaitForRedirect(System.Net.Sockets.TcpListener listener, string state, CancellationToken ct)
+    internal static async Task<Dictionary<string, string>> WaitForRedirect(System.Net.Sockets.TcpListener listener, string state, CancellationToken ct, string doneTitle = "Login Google selesai")
     {
         while (true)
         {
             using var client = await listener.AcceptTcpClientAsync(ct);
             // Batas waktu per koneksi: klien lokal yang tersambung tanpa mengirim apa pun (atau berhenti di tengah) tidak
-            // boleh menahan loop â€” ReadTimeout tidak berlaku untuk ReadAsync. Koneksi bermasalah dilewati, listener tetap menunggu.
+            // boleh menahan loop — ReadTimeout tidak berlaku untuk ReadAsync. Koneksi bermasalah dilewati, listener tetap menunggu.
             using var conn = CancellationTokenSource.CreateLinkedTokenSource(ct);
             conn.CancelAfter(TimeSpan.FromSeconds(5));
             Dictionary<string, string>? result = null;
@@ -154,7 +154,7 @@ internal static class GoogleAuth
                 var ok = query.GetValueOrDefault("state") == state && (query.ContainsKey("code") || query.ContainsKey("error"));
                 if (ok) result = query;   // tetap dipakai walau balasan ke browser gagal terkirim
                 var html = ok
-                    ? "<!doctype html><meta charset=utf-8><title>GoShell</title><body style=\"font-family:Segoe UI;background:#0f131a;color:#e6edf3;text-align:center;padding-top:15vh\"><h2>Login Google selesai</h2><p>Silakan kembali ke GoShell. Tab ini boleh ditutup.</p></body>"
+                    ? "<!doctype html><meta charset=utf-8><title>GoShell</title><body style=\"font-family:Segoe UI;background:#0f131a;color:#e6edf3;text-align:center;padding-top:15vh\"><h2>" + System.Net.WebUtility.HtmlEncode(doneTitle) + "</h2><p>Silakan kembali ke GoShell. Tab ini boleh ditutup.</p></body>"
                     : "";
                 var body = Encoding.UTF8.GetBytes(html);
                 var resp = ok

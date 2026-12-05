@@ -9,6 +9,9 @@
     <ImplicitUsings>disable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="Jint" Version="4.18.2" />
+  </ItemGroup>
+  <ItemGroup>
     <Compile Include="..\GoShell\Terminal\SudoGuard.cs" Link="SudoGuard.cs" />
     <Compile Include="..\GoShell\Core\SchemaModel.cs" Link="SchemaModel.cs" />
     <Compile Include="..\GoShell\Core\DocxWriter.cs" Link="DocxWriter.cs" />
@@ -18,5 +21,8 @@
     <Compile Include="..\GoShell\Core\ForwardCheck.cs" Link="ForwardCheck.cs" />
     <Compile Include="..\GoShell\Core\CommandSafety.cs" Link="CommandSafety.cs" />
     <Compile Include="..\GoShell\Core\ApiStoreModel.cs" Link="ApiStoreModel.cs" />
+    <Compile Include="..\GoShell\Core\ApiFolders.cs" Link="ApiFolders.cs" />
+    <Compile Include="..\GoShell\Core\ApiAuth.cs" Link="ApiAuth.cs" />
+    <Compile Include="..\GoShell\Core\ApiScripts.cs" Link="ApiScripts.cs" />
   </ItemGroup>
 </Project>

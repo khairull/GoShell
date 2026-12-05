@@ -34,7 +34,8 @@ internal sealed class ApiClientPage : PageBase
     private bool _sending;
     private int _sideTab; // 0=Koleksi, 1=Riwayat
     private string _search = "";
-    private int _reqTab;  // 0=Params, 1=Auth, 2=Headers, 3=Body, 4=Tests & Ekstrak, 5=Opsi
+    private int _reqTab;  // 0=Params, 1=Auth, 2=Headers, 3=Body, 4=Script, 5=Tests & Ekstrak, 6=Opsi
+    private int _scriptTab; // 0=Pre-request, 1=Tes
     private int _respTab; // 0=Body, 1=Headers, 2=Cookies, 3=Tests
     private int _bodyMode; // 0=Pretty, 1=Raw, 2=Preview
     private string _respFind = "";
@@ -48,6 +49,12 @@ internal sealed class ApiClientPage : PageBase
     private TextBox? _searchBox, _nameBox, _urlBox;
     private Border _undoHost = new();
     private Border _tabHost = new();
+
+    private readonly Dictionary<string, ApiWsSession> _ws = [];
+    private StackPanel? _wsList;
+    private ScrollViewer? _wsScroll;
+    private string? _wsListFor;
+    private int _wsRendered;
 
     private readonly Grid _leftHost = new();
     private readonly Grid _rightHost = new();
@@ -63,6 +70,11 @@ internal sealed class ApiClientPage : PageBase
         Children.Add(split);
         Render();
         AddShortcuts();
+        Unloaded += (_, _) =>
+        {
+            foreach (var s in _ws.Values) { _ = s.CloseAsync(); s.Dispose(); }
+            _ws.Clear();
+        };
 #if DEBUG
         // Mode demo: kirim request pertama otomatis untuk memeriksa tampilan respons
         if (Environment.GetEnvironmentVariable("GOSHELL_DEMO_API_SEND") == "1" && _active != null)
@@ -95,6 +107,7 @@ internal sealed class ApiClientPage : PageBase
         if (idx < 0) return;
         _openTabs.RemoveAt(idx);
         _responses.Remove(req.Id);
+        if (_ws.Remove(req.Id, out var wsSession)) { _ = wsSession.CloseAsync(); wsSession.Dispose(); }
         _scratch.Remove(req.Id);
         _dirty.Remove(req.Id);
         if (_active?.Id == req.Id)
@@ -112,6 +125,7 @@ internal sealed class ApiClientPage : PageBase
         "PUT" => "#3B82F6",
         "PATCH" => "#A855F7",
         "DELETE" => "#EF4444",
+        "WS" => "#0EA5E9",
         _ => "#64748B",
     };
 
@@ -122,6 +136,16 @@ internal sealed class ApiClientPage : PageBase
     }
 
     // ---------------------------------------------------------------- Helper tampilan
+
+    /// <summary>Request WebSocket: URL (setelah substitusi {{var}}) diawali ws:// atau wss://.</summary>
+    private bool IsWs(ApiRequestItem r)
+    {
+        if (ApiWsSession.IsWebSocketUrl(r.Url)) return true;
+        if (!r.Url.Contains("{{")) return false;
+        try { return ApiWsSession.IsWebSocketUrl(ApiClientEngine.ResolveVars(r.Url, ActiveEnv)); } catch { return false; }
+    }
+
+    private string MethodLabel(ApiRequestItem r) => IsWs(r) ? "WS" : r.Method;
 
     private bool IsTeamOnly(ApiRequestItem r) => !_store.Requests.Any(x => x.Id == r.Id) && !_scratch.Contains(r.Id);
 
@@ -203,9 +227,13 @@ internal sealed class ApiClientPage : PageBase
         return await d.ShowAsync() == ContentDialogResult.Primary && !string.IsNullOrWhiteSpace(box.Text) ? box.Text.Trim() : null;
     }
 
-    private List<string> CollectionNames() =>
-        _store.Requests.Select(r => string.IsNullOrWhiteSpace(r.Collection) ? "Umum" : r.Collection.Trim())
-            .Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToList();
+    /// <summary>Semua koleksi & folder (path lengkap, mis. "SIMPEG / Auth").</summary>
+    private List<string> CollectionNames() => ApiFolders.AllFolders(_store.Requests);
+
+    private List<ApiRequestItem> RequestsUnder(string folder) => _store.Requests.Where(r => ApiFolders.IsUnder(r.Collection, folder)).ToList();
+
+    /// <summary>Label folder di menu: indentasi per tingkat + nama segmen terakhir.</summary>
+    private static string FolderLabel(string path) => new string(' ', ApiFolders.Depth(path) * 4) + ApiFolders.Leaf(path);
 
     private void ShowUndo(string text, Action undo)
     {
@@ -225,7 +253,7 @@ internal sealed class ApiClientPage : PageBase
             KeyboardAccelerators.Add(k);
         }
         var ctrl = Windows.System.VirtualKeyModifiers.Control;
-        Add(Windows.System.VirtualKey.Enter, ctrl, () => { if (_active != null && !_sending) _ = Send(_active); });
+        Add(Windows.System.VirtualKey.Enter, ctrl, () => { if (_active != null && !_sending) _ = SendOrConnect(_active); });
         Add(Windows.System.VirtualKey.N, ctrl, CreateNewRequest);
         Add(Windows.System.VirtualKey.W, ctrl, () => { if (_active != null) CloseTab(_active); });
         Add(Windows.System.VirtualKey.D, ctrl, () => { if (_active != null && !_activeIsReadOnlyTeam) Duplicate(_active); });
@@ -293,44 +321,8 @@ internal sealed class ApiClientPage : PageBase
         if (filtered.Count == 0)
             list.Children.Add(Ui.Secondary(q.Length > 0 ? "Tidak ada request yang cocok." : "Belum ada request. Klik Baru untuk mulai.", 12, true).With(x => x.Margin = new Thickness(6, 12, 0, 0)));
 
-        foreach (var grp in filtered.GroupBy(r => string.IsNullOrWhiteSpace(r.Collection) ? "Umum" : r.Collection.Trim(), StringComparer.OrdinalIgnoreCase))
-        {
-            var colName = grp.Key;
-            var colReqs = grp.ToList();
-            var open = q.Length > 0 || !_collapsed.Contains(colName);
-
-            var colMenu = new MenuFlyout();
-            colMenu.Items.Add(MenuItem("Request baru di koleksi ini", G.Add, () => CreateNewRequest(colName)));
-            colMenu.Items.Add(MenuItem("Jalankan semua", G.Play, () => _ = RunCollectionDialog(colName, colReqs)));
-            colMenu.Items.Add(MenuItem("Ganti nama koleksi…", G.Rename, () => _ = RenameCollectionDialog(colName)));
-            colMenu.Items.Add(MenuItem("Ekspor Postman v2.1 (.json)…", G.Download, () => _ = ExportCollectionFile(colName, colReqs)));
-            if (masterTeams.Count > 0)
-                colMenu.Items.Add(MenuItem("Bagikan ke Team…", G.Team, () => _ = ShareCollectionToTeamDialog(colName, colReqs, masterTeams)));
-            colMenu.Items.Add(new MenuFlyoutSeparator());
-            colMenu.Items.Add(MenuItem("Hapus koleksi…", G.Delete, () => _ = DeleteCollection(colName), danger: true));
-
-            var headInner = Ui.Columns("Auto,*,Auto", 6,
-                Ui.Icon(open ? G.ChevronDown : G.ChevronRight, 9, Theme.Text3),
-                Ui.Caps(colName),
-                Ui.Pill($"{colReqs.Count}"));
-            var headBtn = Ui.Plain(headInner, () =>
-            {
-                if (!_collapsed.Add(colName)) _collapsed.Remove(colName);
-                RenderSidebarListOnly();
-            }, new Thickness(6, 7, 6, 7));
-            headBtn.HorizontalAlignment = HorizontalAlignment.Stretch;
-            headBtn.ContextFlyout = colMenu;
-            var runBtn = Ui.IconBtn(G.Play, $"Jalankan semua ({colReqs.Count})", () => _ = RunCollectionDialog(colName, colReqs), size: 10);
-            var menuBtn = Ui.IconBtn(G.More, "Menu koleksi", () => { }, size: 11);
-            menuBtn.Flyout = colMenu;
-            var head = Ui.Columns("*,Auto,Auto", 0, headBtn, runBtn, menuBtn);
-            head.Margin = new Thickness(0, 6, 0, 0);
-            list.Children.Add(head);
-            if (!open) continue;
-
-            foreach (var req in colReqs)
-                list.Children.Add(RequestRow(req, readOnlyTeam: false, RequestMenu(req)));
-        }
+        foreach (var node in ApiFolders.BuildTree(filtered))
+            RenderFolderNode(list, node, 0, q, masterTeams);
 
         // Koleksi bersama dari Team (baca-saja, dapat langsung dijalankan atau disalin ke pribadi)
         foreach (var tb in M.TeamApiBundles())
@@ -372,12 +364,73 @@ internal sealed class ApiClientPage : PageBase
         }
     }
 
-    private UIElement RequestRow(ApiRequestItem r, bool readOnlyTeam, MenuFlyout menu)
+    /// <summary>Satu koleksi/folder beserta isinya (rekursif). Folder dilipat per path lengkap.</summary>
+    private void RenderFolderNode(StackPanel list, ApiFolderNode node, int depth, string q, List<TeamSummary> masterTeams)
+    {
+        var path = node.Path;
+        var all = node.AllRequests();
+        var open = q.Length > 0 || !_collapsed.Contains(path);
+        var isTop = depth == 0;
+        var kind = isTop ? "koleksi" : "folder";
+
+        var menu = new MenuFlyout();
+        menu.Items.Add(MenuItem($"Request baru di {kind} ini", G.Add, () => CreateNewRequest(path)));
+        menu.Items.Add(MenuItem("Folder baru di dalamnya…", G.NewFolder, async () =>
+        {
+            var name = await Prompt("Folder baru", $"Nama folder di dalam \"{node.Name}\"", "", "Buat");
+            if (name != null) CreateNewRequest(ApiFolders.Join(path, name));
+        }));
+        menu.Items.Add(MenuItem($"Jalankan semua ({all.Count})", G.Play, () => _ = RunCollectionDialog(path, all)));
+        menu.Items.Add(new MenuFlyoutSeparator());
+        menu.Items.Add(MenuItem($"Ganti nama {kind}…", G.Rename, () => _ = RenameCollectionDialog(path)));
+        var move = new MenuFlyoutSubItem { Text = $"Pindahkan {kind} ke", Icon = new FontIcon { Glyph = G.Folder } };
+        if (!isTop) move.Items.Add(MenuItem("(Jadikan koleksi teratas)", G.Folder, () => MoveFolder(path, null)));
+        foreach (var f in CollectionNames().Where(f => !ApiFolders.IsUnder(f, path) && !ApiFolders.SamePath(f, ApiFolders.Parent(path))))
+        {
+            var target = f;
+            move.Items.Add(MenuItem(FolderLabel(target), G.Folder, () => MoveFolder(path, target)));
+        }
+        if (move.Items.Count > 0) menu.Items.Add(move);
+        menu.Items.Add(MenuItem("Ekspor Postman v2.1 (.json)…", G.Download, () => _ = ExportCollectionFile(path, all)));
+        if (isTop && masterTeams.Count > 0)
+            menu.Items.Add(MenuItem("Bagikan ke Team…", G.Team, () => _ = ShareCollectionToTeamDialog(path, all, masterTeams)));
+        menu.Items.Add(new MenuFlyoutSeparator());
+        menu.Items.Add(MenuItem($"Hapus {kind}…", G.Delete, () => _ = DeleteCollection(path), danger: true));
+
+        var label = isTop ? (UIElement)Ui.Caps(node.Name) : Ui.Text(node.Name, 12.5, FontWeights.SemiBold, Theme.Text2);
+        var headInner = Ui.Columns("Auto,Auto,*,Auto", 6,
+            Ui.Icon(open ? G.ChevronDown : G.ChevronRight, 9, Theme.Text3),
+            isTop ? null : Ui.Icon(G.Folder, 11, Theme.Text3),
+            label,
+            Ui.Pill($"{all.Count}"));
+        var headBtn = Ui.Plain(headInner, () =>
+        {
+            if (!_collapsed.Add(path)) _collapsed.Remove(path);
+            RenderSidebarListOnly();
+        }, new Thickness(6 + depth * 14, isTop ? 7 : 5, 6, isTop ? 7 : 5));
+        headBtn.HorizontalAlignment = HorizontalAlignment.Stretch;
+        headBtn.ContextFlyout = menu;
+        ToolTipService.SetToolTip(headBtn, path);
+        var runBtn = Ui.IconBtn(G.Play, $"Jalankan semua ({all.Count})", () => _ = RunCollectionDialog(path, all), size: 10);
+        var menuBtn = Ui.IconBtn(G.More, $"Menu {kind}", () => { }, size: 11);
+        menuBtn.Flyout = menu;
+        var head = Ui.Columns("*,Auto,Auto", 0, headBtn, runBtn, menuBtn);
+        head.Margin = new Thickness(0, isTop ? 6 : 0, 0, 0);
+        list.Children.Add(head);
+        if (!open) return;
+
+        foreach (var req in node.Requests)
+            list.Children.Add(RequestRow(req, readOnlyTeam: false, RequestMenu(req), depth));
+        foreach (var child in node.Children)
+            RenderFolderNode(list, child, depth + 1, q, masterTeams);
+    }
+
+    private UIElement RequestRow(ApiRequestItem r, bool readOnlyTeam, MenuFlyout menu, int depth = 0)
     {
         var sel = _active?.Id == r.Id;
-        var row = Ui.Columns("40,*", 4, MethodText(r.Method),
+        var row = Ui.Columns("40,*", 4, MethodText(MethodLabel(r)),
             Ui.Text(r.Name, 12.5, sel ? FontWeights.SemiBold : FontWeights.Normal, sel ? Theme.Text : Theme.Text2));
-        var b = Ui.Plain(row, () => { OpenInTab(r, readOnlyTeam); Render(); }, new Thickness(18, 6, 8, 6));
+        var b = Ui.Plain(row, () => { OpenInTab(r, readOnlyTeam); Render(); }, new Thickness(18 + depth * 14, 6, 8, 6));
         b.HorizontalAlignment = HorizontalAlignment.Stretch;
         b.ContextFlyout = menu;
         b.Background = sel ? Theme.Ink(0.08) : new SolidColorBrush(Microsoft.UI.Colors.Transparent);
@@ -395,11 +448,11 @@ internal sealed class ApiClientPage : PageBase
         mf.Items.Add(MenuItem("Buka", G.Next, () => { OpenInTab(r, readOnlyTeam: false); Render(); }));
         mf.Items.Add(MenuItem("Ganti nama…", G.Rename, () => _ = RenameRequestDialog(r), "F2"));
         mf.Items.Add(MenuItem("Duplikat", G.Copy, () => Duplicate(r), "Ctrl+D"));
-        var move = new MenuFlyoutSubItem { Text = "Pindah ke koleksi", Icon = new FontIcon { Glyph = G.Folder } };
-        foreach (var c in CollectionNames().Where(c => !c.Equals(r.Collection, StringComparison.OrdinalIgnoreCase)))
+        var move = new MenuFlyoutSubItem { Text = "Pindah ke koleksi / folder", Icon = new FontIcon { Glyph = G.Folder } };
+        foreach (var c in CollectionNames().Where(c => !ApiFolders.SamePath(c, r.Collection)))
         {
             var target = c;
-            move.Items.Add(MenuItem(target, G.Folder, () => MoveToCollection(r, target)));
+            move.Items.Add(MenuItem(FolderLabel(target), G.Folder, () => MoveToCollection(r, target)));
         }
         if (move.Items.Count > 0) move.Items.Add(new MenuFlyoutSeparator());
         move.Items.Add(MenuItem("Koleksi baru…", G.NewFolder, async () =>
@@ -496,10 +549,10 @@ internal sealed class ApiClientPage : PageBase
 
     private void CreateNewRequest(string? collection)
     {
-        var col = collection ?? (_active is { } a && !IsTeamOnly(a) && !_scratch.Contains(a.Id) ? a.Collection : "Umum");
+        var col = ApiFolders.Normalize(collection ?? (_active is { } a && !IsTeamOnly(a) && !_scratch.Contains(a.Id) ? a.Collection : ApiFolders.Default));
         var r = new ApiRequestItem { Name = "Request baru", Collection = col, Method = "GET", Url = "https://" };
         _store.Requests.Insert(0, r);
-        _collapsed.Remove(col);
+        ExpandTo(col);
         OpenInTab(r, readOnlyTeam: false);
         ApiClientEngine.Save(M, _store);
         Render();
@@ -518,11 +571,30 @@ internal sealed class ApiClientPage : PageBase
 
     private void MoveToCollection(ApiRequestItem r, string collection)
     {
-        r.Collection = collection;
-        _collapsed.Remove(collection);
+        r.Collection = ApiFolders.Normalize(collection);
+        ExpandTo(r.Collection);
         ApiClientEngine.Save(M, _store);
         Render();
-        M.Flash($"\"{r.Name}\" dipindah ke koleksi {collection}");
+        M.Flash($"\"{r.Name}\" dipindah ke {r.Collection}");
+    }
+
+    /// <summary>Buka lipatan folder beserta semua induknya agar item di dalamnya terlihat.</summary>
+    private void ExpandTo(string path)
+    {
+        for (var p = ApiFolders.Normalize(path); p != null; p = ApiFolders.Parent(p)) _collapsed.Remove(p);
+    }
+
+    /// <summary>Pindahkan folder (beserta subfolder & request) ke dalam folder lain, atau jadi koleksi teratas bila target null.</summary>
+    private void MoveFolder(string folder, string? targetParent)
+    {
+        var newPath = targetParent == null ? ApiFolders.Leaf(folder) : ApiFolders.Join(targetParent, ApiFolders.Leaf(folder));
+        if (ApiFolders.SamePath(newPath, folder)) return;
+        var moved = RequestsUnder(folder);
+        foreach (var r in moved) r.Collection = ApiFolders.Reparent(r.Collection, folder, newPath);
+        ExpandTo(newPath);
+        ApiClientEngine.Save(M, _store);
+        Render();
+        M.Flash($"Folder \"{ApiFolders.Leaf(folder)}\" dipindah ke {newPath} ({moved.Count} request)");
     }
 
     private void DeleteRequest(ApiRequestItem r)
@@ -543,9 +615,10 @@ internal sealed class ApiClientPage : PageBase
 
     private async Task DeleteCollection(string colName)
     {
-        var victims = _store.Requests.Where(r => (string.IsNullOrWhiteSpace(r.Collection) ? "Umum" : r.Collection.Trim()).Equals(colName, StringComparison.OrdinalIgnoreCase)).ToList();
+        var victims = RequestsUnder(colName);
         if (victims.Count == 0) return;
-        if (!await Ui.Confirm($"Hapus koleksi \"{colName}\"?", $"{victims.Count} request di koleksi ini akan dihapus.")) return;
+        var kind = ApiFolders.Depth(colName) == 0 ? "koleksi" : "folder";
+        if (!await Ui.Confirm($"Hapus {kind} \"{ApiFolders.Leaf(colName)}\"?", $"{victims.Count} request di {kind} ini (termasuk subfolder) akan dihapus.")) return;
         var snapshot = _store.Requests.ToList();
         _store.Requests.RemoveAll(victims.Contains);
         foreach (var v in victims)
@@ -556,7 +629,7 @@ internal sealed class ApiClientPage : PageBase
         if (_active != null && victims.Contains(_active)) _active = _openTabs.LastOrDefault();
         ApiClientEngine.Save(M, _store);
         Render();
-        ShowUndo($"Koleksi \"{colName}\" dihapus", () =>
+        ShowUndo($"{(kind == "koleksi" ? "Koleksi" : "Folder")} \"{ApiFolders.Leaf(colName)}\" dihapus", () =>
         {
             _store.Requests.Clear();
             _store.Requests.AddRange(snapshot);
@@ -567,11 +640,19 @@ internal sealed class ApiClientPage : PageBase
 
     private async Task RenameCollectionDialog(string colName)
     {
-        var name = await Prompt("Ganti nama koleksi", "Nama koleksi", colName);
-        if (name == null || name == colName) return;
-        foreach (var r in _store.Requests.Where(r => (string.IsNullOrWhiteSpace(r.Collection) ? "Umum" : r.Collection.Trim()).Equals(colName, StringComparison.OrdinalIgnoreCase)))
-            r.Collection = name;
-        if (_collapsed.Remove(colName)) _collapsed.Add(name);
+        var isTop = ApiFolders.Depth(colName) == 0;
+        var name = await Prompt(isTop ? "Ganti nama koleksi" : "Ganti nama folder", isTop ? "Nama koleksi" : "Nama folder", ApiFolders.Leaf(colName));
+        if (name == null) return;
+        var parent = ApiFolders.Parent(colName);
+        var newPath = parent == null ? ApiFolders.Normalize(name.Replace('/', '-')) : ApiFolders.Join(parent, name.Replace('/', '-'));
+        if (newPath == colName) return;
+        foreach (var r in RequestsUnder(colName))
+            r.Collection = ApiFolders.Reparent(r.Collection, colName, newPath);
+        foreach (var c in _collapsed.Where(c => ApiFolders.IsUnder(c, colName)).ToList())
+        {
+            _collapsed.Remove(c);
+            _collapsed.Add(ApiFolders.Reparent(c, colName, newPath));
+        }
         ApiClientEngine.Save(M, _store);
         Render();
     }
@@ -602,9 +683,9 @@ internal sealed class ApiClientPage : PageBase
     private void SaveScratch(ApiRequestItem req)
     {
         if (!_scratch.Remove(req.Id)) return;
-        if (string.IsNullOrWhiteSpace(req.Collection)) req.Collection = "Umum";
+        req.Collection = ApiFolders.Normalize(req.Collection);
         _store.Requests.Insert(0, req);
-        _collapsed.Remove(req.Collection);
+        ExpandTo(req.Collection);
         ApiClientEngine.Save(M, _store);
         Render();
         M.Flash($"Disimpan ke koleksi {req.Collection}");
@@ -685,19 +766,19 @@ internal sealed class ApiClientPage : PageBase
         var scratch = _scratch.Contains(req.Id);
 
         // 1. Breadcrumb: Koleksi › Nama  ·  Environment · Kode · Menu
-        var colLabel = scratch ? "Riwayat" : _activeIsReadOnlyTeam ? "Team" : string.IsNullOrWhiteSpace(req.Collection) ? "Umum" : req.Collection;
+        var colLabel = scratch ? "Riwayat" : _activeIsReadOnlyTeam ? "Team" : ApiFolders.Normalize(req.Collection).Replace(ApiFolders.Sep, " › ");
         var colBtn = new DropDownButton
         {
             Content = Ui.Row(6, Ui.Icon(G.Folder, 12, Theme.Text3), Ui.Text(colLabel, 13, fg: Theme.Text2)),
             Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), BorderThickness = new Thickness(0), Padding = new Thickness(6, 4, 6, 4),
             IsEnabled = !_activeIsReadOnlyTeam && !scratch,
         };
-        ToolTipService.SetToolTip(colBtn, "Pindah ke koleksi lain");
+        ToolTipService.SetToolTip(colBtn, "Pindah ke koleksi / folder lain");
         var colFly = new MenuFlyout();
         foreach (var c in CollectionNames())
         {
             var target = c;
-            colFly.Items.Add(new ToggleMenuFlyoutItem { Text = target, IsChecked = target.Equals(req.Collection, StringComparison.OrdinalIgnoreCase) }
+            colFly.Items.Add(new ToggleMenuFlyoutItem { Text = FolderLabel(target), IsChecked = ApiFolders.SamePath(target, req.Collection) }
                 .With(x => x.Click += (_, _) => MoveToCollection(req, target)));
         }
         colFly.Items.Add(new MenuFlyoutSeparator());
@@ -832,20 +913,28 @@ internal sealed class ApiClientPage : PageBase
             Persist();
             UpdateResolved();
         };
-        urlBox.KeyDown += (_, e) => { if (e.Key == Windows.System.VirtualKey.Enter && !_sending) { e.Handled = true; _ = Send(req); } };
+        urlBox.KeyDown += (_, e) => { if (e.Key == Windows.System.VirtualKey.Enter && !_sending) { e.Handled = true; _ = SendOrConnect(req); } };
         _urlBox = urlBox;
         UpdateResolved();
 
-        var sendBtn = _sending
-            ? Ui.Secondary("Batal", G.Close, () => { _sendCts?.Cancel(); if (!_sending) RenderWorkspace(); }, Theme.Brush("#E5484D"))
-            : Ui.Primary("Kirim", G.Play, () => _ = Send(req), large: true);
+        var isWs = IsWs(req);
+        var wsState = _ws.TryGetValue(req.Id, out var wsS) ? wsS.State : ApiWsState.Closed;
+        var sendBtn = isWs
+            ? wsState == ApiWsState.Closed
+                ? Ui.Primary("Hubungkan", G.Link, () => _ = SendOrConnect(req), large: true)
+                : Ui.Secondary(wsState == ApiWsState.Connecting ? "Batal" : "Putuskan", G.Close, () => _ = wsS!.CloseAsync(), Theme.Brush("#E5484D"))
+            : _sending
+                ? Ui.Secondary("Batal", G.Close, () => { _sendCts?.Cancel(); if (!_sending) RenderWorkspace(); }, Theme.Brush("#E5484D"))
+                : Ui.Primary("Kirim", G.Play, () => _ = Send(req), large: true);
         sendBtn.MinWidth = 120;
-        ToolTipService.SetToolTip(sendBtn, _sending ? "Hentikan request" : "Kirim request (Ctrl+Enter)");
+        ToolTipService.SetToolTip(sendBtn, isWs ? "Buka / tutup koneksi WebSocket (Enter di bar URL)" : _sending ? "Hentikan request" : "Kirim request (Ctrl+Enter)");
+
         var bar = new Border
         {
             CornerRadius = new CornerRadius(10), BorderBrush = Theme.Ink(0.12), BorderThickness = new Thickness(1),
             Background = Theme.Card, Padding = new Thickness(4),
-            Child = Ui.Columns("Auto,Auto,*,Auto", 4, methodBox,
+            Child = Ui.Columns("Auto,Auto,*,Auto", 4,
+                isWs ? new Border { Width = 64, Child = Ui.Text("WS", 13, FontWeights.Bold, Theme.Brush(MethodColor("WS")), mono: true).With(t => { t.HorizontalAlignment = HorizontalAlignment.Center; t.VerticalAlignment = VerticalAlignment.Center; }) } : methodBox,
                 new Border { Width = 1, Background = Theme.Ink(0.1), Margin = new Thickness(0, 6, 4, 6) }, urlBox, sendBtn),
         };
 
@@ -861,7 +950,7 @@ internal sealed class ApiClientPage : PageBase
             _reqPaneHeight = Math.Clamp(h, 110, max);
             panes.RowDefinitions[0].Height = new GridLength(_reqPaneHeight);
         }, panes);
-        var respPane = ResponsePanel(req);
+        var respPane = isWs ? WsPanel(req) : ResponsePanel(req);
         Grid.SetRow(splitter, 1);
         Grid.SetRow(respPane as FrameworkElement, 2);
         panes.Children.Add(reqPane);
@@ -879,12 +968,17 @@ internal sealed class ApiClientPage : PageBase
         var testCount = req.Assertions.Count(x => x.Enabled) + req.Extractors.Count(x => x.Enabled);
         var pCount = req.Params.Count(x => x.Enabled && x.Key.Length > 0);
         var hCount = req.Headers.Count(x => x.Enabled && x.Key.Length > 0);
-        string? authLbl = req.AuthKind switch { "bearer" => "Bearer", "basic" => "Basic", "apikey" => "Key", "oauth2" => "OAuth", _ => null };
+        string? authLbl = req.AuthKind switch
+        {
+            "bearer" => "Bearer", "basic" => "Basic", "apikey" => "Key", "oauth2" => "OAuth", "jwt" => "JWT", "cookie" => "Cookie",
+            "digest" => "Digest", "ntlm" => "NTLM", _ => null,
+        };
         string? bodyLbl = req.BodyKind switch { "json" => "JSON", "graphql" => "GQL", "raw" => "Raw", "form" => "Form", "multipart" => "File", _ => null };
         var optOn = req.AllowInsecureSsl || !string.IsNullOrWhiteSpace(req.ProxyUrl) || req.TimeoutSecs != 60;
         var tabs = UnderlineTabs([
             ("Params", pCount > 0 ? $"{pCount}" : null), ("Auth", authLbl), ("Headers", hCount > 0 ? $"{hCount}" : null),
-            ("Body", bodyLbl), ("Tests", testCount > 0 ? $"{testCount}" : null), ("Opsi", optOn ? "●" : null),
+            ("Body", bodyLbl), ("Script", ScriptCount(req) is > 0 and var sc ? $"{sc}" : null),
+            ("Tests", testCount > 0 ? $"{testCount}" : null), ("Opsi", optOn ? "●" : null),
         ], _reqTab, i => { _reqTab = i; RenderWorkspace(); });
 
         UIElement? bulkBtn = _reqTab is 0 or 2
@@ -900,7 +994,8 @@ internal sealed class ApiClientPage : PageBase
             1 => AuthEditor(req),
             2 => KvEditor(req.Headers, "Header HTTP"),
             3 => BodyEditor(req),
-            4 => TestsAndExtractorsEditor(req),
+            4 => ScriptEditor(req),
+            5 => TestsAndExtractorsEditor(req),
             _ => OptionsEditor(req),
         };
         var scroll = new ScrollViewer { Content = body, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(14, 10, 14, 12) };
@@ -1033,70 +1128,324 @@ internal sealed class ApiClientPage : PageBase
         return Ui.Col(8, Ui.Secondary($"{hint}: satu baris per item, format key: value. Awali // untuk menonaktifkan.", 11.5, true), tb);
     }
 
+    private static readonly (string Id, string Label)[] AuthKinds =
+    [
+        ("none", "Tanpa Auth"), ("bearer", "Bearer Token"), ("basic", "Basic Auth"), ("apikey", "API Key"), ("jwt", "JWT (dibuat otomatis)"),
+        ("oauth2", "OAuth 2.0"), ("cookie", "Cookie"), ("digest", "Digest Auth"), ("ntlm", "NTLM (Windows)"),
+    ];
+
+    private CancellationTokenSource? _oauthCts;
+
+    private static TextBox MultiLine(string placeholder, string text, double height)
+    {
+        var t = new TextBox
+        {
+            AcceptsReturn = true, TextWrapping = TextWrapping.NoWrap, FontFamily = Theme.MonoFont, FontSize = 12, Height = height,
+            IsSpellCheckEnabled = false, PlaceholderText = placeholder, Text = text,
+        };
+        ScrollViewer.SetHorizontalScrollBarVisibility(t, ScrollBarVisibility.Auto);
+        return t;
+    }
+
+    private Grid SecretBox(string placeholder, string value, Action<string> changed, string what)
+    {
+        var p = new PasswordBox { PlaceholderText = placeholder, Password = value, PasswordRevealMode = PasswordRevealMode.Peek };
+        p.PasswordChanged += (_, _) => { changed(p.Password); Persist(); };
+        return RevealGuard.Wrap(p, what);
+    }
+
     private UIElement AuthEditor(ApiRequestItem req)
     {
-        var kinds = new[] { ("none", "Tanpa Auth"), ("bearer", "Bearer"), ("basic", "Basic"), ("apikey", "API Key"), ("oauth2", "OAuth 2.0") };
-        var idx = Array.FindIndex(kinds, x => x.Item1 == req.AuthKind);
-        var seg = Ui.Segmented(kinds.Select(x => x.Item2).ToArray(), Math.Max(0, idx), i => { req.AuthKind = kinds[i].Item1; Persist(); RenderWorkspace(); });
-        seg.HorizontalAlignment = HorizontalAlignment.Left;
-        var col = Ui.Col(10, seg);
-        if (req.AuthKind == "bearer")
+        var combo = new ComboBox { MinWidth = 230 };
+        foreach (var k in AuthKinds) combo.Items.Add(k.Label);
+        combo.SelectedIndex = Math.Max(0, Array.FindIndex(AuthKinds, x => x.Id == req.AuthKind));
+        combo.SelectionChanged += (_, _) =>
         {
-            var tok = Ui.Field("Token (mendukung {{token}})", req.AuthToken, mono: true);
-            tok.TextChanged += (_, _) => { req.AuthToken = tok.Text; Persist(); };
-            col.Children.Add(tok);
-        }
-        else if (req.AuthKind == "basic")
+            if (combo.SelectedIndex < 0 || AuthKinds[combo.SelectedIndex].Id == req.AuthKind) return;
+            req.AuthKind = AuthKinds[combo.SelectedIndex].Id;
+            Persist();
+            RenderWorkspace();
+        };
+        var col = Ui.Col(10, Ui.Row(10, Ui.Text("Jenis autentikasi", 12.5, fg: Theme.Text2).With(t => t.VerticalAlignment = VerticalAlignment.Center), combo));
+
+        UIElement UserPass(string what)
         {
             var u = Ui.Field("Username", req.AuthUser, mono: true);
             u.TextChanged += (_, _) => { req.AuthUser = u.Text; Persist(); };
-            var p = new PasswordBox { PlaceholderText = "Password", Password = req.AuthPass, PasswordRevealMode = PasswordRevealMode.Peek };
-            p.PasswordChanged += (_, _) => { req.AuthPass = p.Password; Persist(); };
-            col.Children.Add(Ui.Columns("*,*", 8, u, RevealGuard.Wrap(p, "password Basic Auth")));
+            return Ui.Columns("*,*", 8, u, SecretBox("Password", req.AuthPass, v => req.AuthPass = v, what));
         }
-        else if (req.AuthKind == "apikey")
+
+        switch (req.AuthKind)
         {
-            var n = Ui.Field("Nama key (mis. X-API-Key)", req.ApiKeyName, mono: true);
-            n.TextChanged += (_, _) => { req.ApiKeyName = n.Text; Persist(); };
-            var val = Ui.Field("Nilai key", req.AuthToken, mono: true);
-            val.TextChanged += (_, _) => { req.AuthToken = val.Text; Persist(); };
-            var where = Ui.Segmented(["Header", "Query"], req.ApiKeyIn == "query" ? 1 : 0, i => { req.ApiKeyIn = i == 1 ? "query" : "header"; Persist(); });
-            where.Width = 170;
-            col.Children.Add(Ui.Columns("*,*,Auto", 8, n, val, where));
-        }
-        else if (req.AuthKind == "oauth2")
-        {
-            var tUrl = Ui.Field("Token URL (mis. https://sso.contoh.go.id/oauth/token)", req.OAuthTokenUrl, mono: true);
-            tUrl.TextChanged += (_, _) => { req.OAuthTokenUrl = tUrl.Text; Persist(); };
-            var cid = Ui.Field("Client ID", req.OAuthClientId, mono: true);
-            cid.TextChanged += (_, _) => { req.OAuthClientId = cid.Text; Persist(); };
-            var csec = new PasswordBox { PlaceholderText = "Client Secret", Password = req.OAuthClientSecret, PasswordRevealMode = PasswordRevealMode.Peek };
-            csec.PasswordChanged += (_, _) => { req.OAuthClientSecret = csec.Password; Persist(); };
-            var scope = Ui.Field("Scope (opsional)", req.OAuthScope, mono: true);
-            scope.TextChanged += (_, _) => { req.OAuthScope = scope.Text; Persist(); };
-            var tok = Ui.Field("Access Token aktif (otomatis terisi setelah Ambil Token)", req.AuthToken, mono: true);
-            tok.TextChanged += (_, _) => { req.AuthToken = tok.Text; Persist(); };
-            var fetchBtn = Ui.Primary("Ambil Access Token", G.Key, async () =>
+            case "bearer":
             {
-                try
-                {
-                    var accessToken = await ApiClientEngine.FetchOAuth2ClientCredentialsAsync(req, ActiveEnv);
-                    req.AuthToken = accessToken;
-                    tok.Text = accessToken;
-                    Persist();
-                    M.Flash("Access Token OAuth 2.0 berhasil diambil");
-                }
-                catch (Exception ex) { M.Flash("OAuth 2.0 gagal: " + ex.Message); }
-            });
-            col.Children.Add(Ui.Columns("*,*", 8, tUrl, scope));
-            col.Children.Add(Ui.Columns("*,*,Auto", 8, cid, RevealGuard.Wrap(csec, "client secret OAuth"), fetchBtn));
-            col.Children.Add(tok);
+                var tok = Ui.Field("Token (mendukung {{token}})", req.AuthToken, mono: true);
+                tok.TextChanged += (_, _) => { req.AuthToken = tok.Text; Persist(); };
+                col.Children.Add(tok);
+                break;
+            }
+            case "basic":
+                col.Children.Add(UserPass("password Basic Auth"));
+                break;
+            case "digest" or "ntlm":
+                col.Children.Add(UserPass(req.AuthKind == "digest" ? "password Digest Auth" : "password NTLM"));
+                col.Children.Add(Ui.Secondary(req.AuthKind == "digest"
+                    ? "GoShell menjawab tantangan 401 WWW-Authenticate: Digest dari server secara otomatis. Kredensial hanya dikirim ke host URL request ini."
+                    : "Untuk server IIS/SharePoint/Exchange. Isi username dengan DOMAIN\\user bila perlu. Kredensial hanya dikirim ke host URL request ini.", 11.5, true));
+                break;
+            case "apikey":
+            {
+                var n = Ui.Field("Nama key (mis. X-API-Key)", req.ApiKeyName, mono: true);
+                n.TextChanged += (_, _) => { req.ApiKeyName = n.Text; Persist(); };
+                var val = Ui.Field("Nilai key", req.AuthToken, mono: true);
+                val.TextChanged += (_, _) => { req.AuthToken = val.Text; Persist(); };
+                var where = Ui.Segmented(["Header", "Query"], req.ApiKeyIn == "query" ? 1 : 0, i => { req.ApiKeyIn = i == 1 ? "query" : "header"; Persist(); });
+                where.Width = 170;
+                col.Children.Add(Ui.Columns("*,*,Auto", 8, n, val, where));
+                break;
+            }
+            case "cookie":
+            {
+                var box = MultiLine("session=abc123; csrftoken=xyz\n# atau satu pasangan nama=nilai per baris (boleh tempel \"Cookie: …\" dari DevTools)", req.CookieValue, 110);
+                box.TextChanged += (_, _) => { req.CookieValue = box.Text; Persist(); };
+                col.Children.Add(box);
+                col.Children.Add(Ui.Secondary("Dikirim sebagai header Cookie, digabung dengan cookie jar sesi. Mendukung {{variabel}}. Dihapus saat koleksi dibagikan dengan opsi hapus rahasia.", 11.5, true));
+                break;
+            }
+            case "jwt":
+                JwtEditor(req, col);
+                break;
+            case "oauth2":
+                OAuth2Editor(req, col);
+                break;
+            default:
+                col.Children.Add(Ui.Secondary("Request dikirim tanpa header autentikasi otomatis.", 12));
+                break;
+        }
+        return col;
+    }
+
+    private void JwtEditor(ApiRequestItem req, StackPanel col)
+    {
+        var alg = new ComboBox { MinWidth = 120 };
+        foreach (var a in ApiAuth.JwtAlgorithms) alg.Items.Add(a);
+        alg.SelectedItem = ApiAuth.JwtAlgorithms.Contains(req.JwtAlgorithm) ? req.JwtAlgorithm : "HS256";
+        alg.SelectionChanged += (_, _) =>
+        {
+            if (alg.SelectedItem is not string v || v == req.JwtAlgorithm) return;
+            var kindChanged = v[..2] != req.JwtAlgorithm[..2];
+            req.JwtAlgorithm = v;
+            Persist();
+            if (kindChanged) RenderWorkspace(); // HS ↔ RS/ES: kolom secret berganti
+        };
+        var prefix = Ui.Field("Awalan header (kosong = tanpa awalan)", req.JwtHeaderPrefix, mono: true);
+        prefix.TextChanged += (_, _) => { req.JwtHeaderPrefix = prefix.Text; Persist(); };
+        col.Children.Add(Ui.Columns("Auto,*", 8, alg, prefix));
+
+        if (req.JwtAlgorithm.StartsWith("HS"))
+        {
+            var b64 = new CheckBox { Content = "Secret dalam base64", IsChecked = req.JwtSecretBase64, MinWidth = 0 };
+            b64.Checked += (_, _) => { req.JwtSecretBase64 = true; Persist(); };
+            b64.Unchecked += (_, _) => { req.JwtSecretBase64 = false; Persist(); };
+            col.Children.Add(Ui.Columns("*,Auto", 10, SecretBox("Secret HMAC (mendukung {{variabel}})", req.JwtSecret, v => req.JwtSecret = v, "secret JWT"), b64));
         }
         else
         {
-            col.Children.Add(Ui.Secondary("Request dikirim tanpa header autentikasi otomatis.", 12));
+            var pem = MultiLine("-----BEGIN PRIVATE KEY-----\n…\n-----END PRIVATE KEY-----", req.JwtSecret, 100);
+            pem.TextChanged += (_, _) => { req.JwtSecret = pem.Text; Persist(); };
+            col.Children.Add(Ui.Col(4, Ui.Caps(req.JwtAlgorithm.StartsWith("RS") ? "PRIVATE KEY RSA (PEM)" : "PRIVATE KEY EC (PEM)"), pem));
         }
-        return col;
+
+        var payload = MultiLine("{\n  \"sub\": \"{{user_id}}\",\n  \"role\": \"admin\"\n}", req.JwtPayload, 120);
+        payload.TextChanged += (_, _) => { req.JwtPayload = payload.Text; Persist(); };
+        var iat = new CheckBox { Content = "Tambah iat otomatis", IsChecked = req.JwtAddIat, MinWidth = 0 };
+        iat.Checked += (_, _) => { req.JwtAddIat = true; Persist(); };
+        iat.Unchecked += (_, _) => { req.JwtAddIat = false; Persist(); };
+        var exp = Ui.Field("exp (detik, 0 = tanpa)", req.JwtExpSecs.ToString(), mono: true, width: 150);
+        exp.TextChanged += (_, _) => { if (int.TryParse(exp.Text.Trim(), out var n) && n >= 0) { req.JwtExpSecs = n; Persist(); } };
+        var copyBtn = Ui.Secondary("Salin token", G.Copy, () =>
+        {
+            try { Ui.CopyText(ApiClientEngine.BuildJwt(req, ActiveEnv)); M.Flash("Token JWT disalin"); }
+            catch (InvalidOperationException e) { M.Flash("JWT tidak valid: " + e.Message); }
+        });
+        col.Children.Add(Ui.Col(4, Ui.Caps("PAYLOAD (JSON · MENDUKUNG {{VARIABEL}})"), payload));
+        col.Children.Add(Ui.Row(12, iat, exp, copyBtn));
+        col.Children.Add(Ui.Secondary("Token dibuat & ditandatangani ulang setiap kali request dikirim, lalu dipasang di header Authorization.", 11.5, true));
+    }
+
+    private void OAuth2Editor(ApiRequestItem req, StackPanel col)
+    {
+        var grants = new[] { ("client_credentials", "Client Credentials"), ("authorization_code", "Authorization Code (browser)"), ("password", "Password") };
+        var grant = new ComboBox { MinWidth = 240 };
+        foreach (var g in grants) grant.Items.Add(g.Item2);
+        grant.SelectedIndex = Math.Max(0, Array.FindIndex(grants, g => g.Item1 == req.OAuthGrant));
+        grant.SelectionChanged += (_, _) =>
+        {
+            if (grant.SelectedIndex < 0 || grants[grant.SelectedIndex].Item1 == req.OAuthGrant) return;
+            req.OAuthGrant = grants[grant.SelectedIndex].Item1;
+            Persist();
+            RenderWorkspace();
+        };
+        col.Children.Add(Ui.Row(10, Ui.Text("Grant type", 12.5, fg: Theme.Text2).With(t => t.VerticalAlignment = VerticalAlignment.Center), grant));
+
+        var tUrl = Ui.Field("Token URL (mis. https://sso.contoh.go.id/oauth/token)", req.OAuthTokenUrl, mono: true);
+        tUrl.TextChanged += (_, _) => { req.OAuthTokenUrl = tUrl.Text; Persist(); };
+        var scope = Ui.Field("Scope (opsional)", req.OAuthScope, mono: true);
+        scope.TextChanged += (_, _) => { req.OAuthScope = scope.Text; Persist(); };
+        if (req.OAuthGrant == "authorization_code")
+        {
+            var aUrl = Ui.Field("Auth URL (halaman login, mis. https://sso.contoh.go.id/oauth/authorize)", req.OAuthAuthUrl, mono: true);
+            aUrl.TextChanged += (_, _) => { req.OAuthAuthUrl = aUrl.Text; Persist(); };
+            col.Children.Add(Ui.Columns("*,*", 8, aUrl, tUrl));
+            var redir = Ui.Field("Redirect URI (kosong = http://127.0.0.1:<port acak>/callback)", req.OAuthRedirectUri, mono: true);
+            redir.TextChanged += (_, _) => { req.OAuthRedirectUri = redir.Text; Persist(); };
+            var pkce = new CheckBox { Content = "PKCE (S256)", IsChecked = req.OAuthUsePkce, MinWidth = 0 };
+            pkce.Checked += (_, _) => { req.OAuthUsePkce = true; Persist(); };
+            pkce.Unchecked += (_, _) => { req.OAuthUsePkce = false; Persist(); };
+            col.Children.Add(Ui.Columns("*,*,Auto", 8, redir, scope, pkce));
+        }
+        else
+            col.Children.Add(Ui.Columns("*,*", 8, tUrl, scope));
+        if (req.OAuthGrant == "password")
+        {
+            var u = Ui.Field("Username pengguna", req.AuthUser, mono: true);
+            u.TextChanged += (_, _) => { req.AuthUser = u.Text; Persist(); };
+            col.Children.Add(Ui.Columns("*,*", 8, u, SecretBox("Password pengguna", req.AuthPass, v => req.AuthPass = v, "password OAuth")));
+        }
+
+        var cid = Ui.Field("Client ID", req.OAuthClientId, mono: true);
+        cid.TextChanged += (_, _) => { req.OAuthClientId = cid.Text; Persist(); };
+        var tok = Ui.Field("Access Token aktif (terisi otomatis setelah Ambil Token)", req.AuthToken, mono: true);
+        tok.TextChanged += (_, _) => { req.AuthToken = tok.Text; Persist(); };
+        var expiry = Ui.Secondary(OAuthExpiryText(req), 11.5, true);
+
+        var fetchBtn = Ui.Primary(_oauthCts != null ? "Menunggu…" : "Ambil Access Token", G.Key, async () =>
+        {
+            if (_oauthCts != null) { _oauthCts.Cancel(); return; }
+            _oauthCts = new CancellationTokenSource();
+            if (req.OAuthGrant == "authorization_code") M.Flash("Selesaikan login di browser. Klik tombol lagi untuk membatalkan.");
+            try
+            {
+                await ApiClientEngine.FetchOAuth2TokenAsync(req, ActiveEnv, _oauthCts.Token);
+                tok.Text = req.AuthToken;
+                Persist();
+                M.Flash(string.IsNullOrEmpty(req.OAuthRefreshToken) ? "Access Token OAuth 2.0 berhasil diambil" : "Access Token & refresh token OAuth 2.0 berhasil diambil");
+            }
+            catch (OperationCanceledException) { M.Flash("Pengambilan token dibatalkan"); }
+            catch (Exception ex) { M.Flash("OAuth 2.0 gagal: " + ex.Message); }
+            finally
+            {
+                _oauthCts?.Dispose();
+                _oauthCts = null;
+                if (_active == req) RenderWorkspace();
+            }
+        });
+        col.Children.Add(Ui.Columns("*,*,Auto", 8, cid, SecretBox("Client Secret (kosong untuk public client)", req.OAuthClientSecret, v => req.OAuthClientSecret = v, "client secret OAuth"), fetchBtn));
+        col.Children.Add(tok);
+
+        var refreshBtn = string.IsNullOrEmpty(req.OAuthRefreshToken) ? null : Ui.Secondary("Refresh sekarang", G.Refresh, async () =>
+        {
+            try
+            {
+                await ApiClientEngine.RefreshOAuth2IfNeededAsync(req, ActiveEnv, CancellationToken.None, force: true);
+                Persist();
+                M.Flash("Access Token diperbarui dengan refresh token");
+            }
+            catch (Exception ex) { M.Flash("Refresh token gagal: " + ex.Message); }
+            if (_active == req) RenderWorkspace();
+        });
+        col.Children.Add(Ui.Columns("*,Auto", 8, expiry, refreshBtn));
+    }
+
+    private static string OAuthExpiryText(ApiRequestItem req)
+    {
+        var refresh = string.IsNullOrEmpty(req.OAuthRefreshToken) ? "" : " Refresh token tersimpan: token diperbarui otomatis sebelum request dikirim bila kedaluwarsa.";
+        if (string.IsNullOrEmpty(req.AuthToken)) return "Belum ada token." + refresh;
+        if (req.OAuthExpiresAtMs <= 0) return "Masa berlaku token tidak diketahui." + refresh;
+        var left = Ui.FromMs(req.OAuthExpiresAtMs) - DateTimeOffset.UtcNow;
+        var when = Ui.FromMs(req.OAuthExpiresAtMs).LocalDateTime.ToString("d MMM HH.mm", new System.Globalization.CultureInfo("id-ID"));
+        return (left <= TimeSpan.Zero ? $"Token kedaluwarsa ({when})." : $"Token berlaku sampai {when} (±{(int)Math.Ceiling(left.TotalMinutes)} menit lagi).") + refresh;
+    }
+
+    private static int ScriptCount(ApiRequestItem r) =>
+        (string.IsNullOrWhiteSpace(r.PreRequestScript) ? 0 : 1) + (string.IsNullOrWhiteSpace(r.TestScript) ? 0 : 1);
+
+    private static readonly (string Label, string Code)[] PreSnippets =
+    [
+        ("Set variabel environment", "pm.environment.set(\"nama\", \"nilai\");"),
+        ("Header X-Request-Id acak", "pm.request.headers.upsert({ key: \"X-Request-Id\", value: require('uuid').v4() });"),
+        ("Tanda tangan HMAC-SHA256 + timestamp",
+            "const ts = Math.floor(Date.now() / 1000).toString();\nconst body = pm.request.body.raw || \"\";\n" +
+            "const sig = CryptoJS.HmacSHA256(ts + body, pm.environment.get(\"api_secret\")).toString(CryptoJS.enc.Hex);\n" +
+            "pm.request.headers.upsert({ key: \"X-Timestamp\", value: ts });\npm.request.headers.upsert({ key: \"X-Signature\", value: sig });"),
+        ("Variabel lokal request ini", "pm.variables.set(\"halaman\", \"1\"); // dipakai sebagai {{halaman}} hanya untuk request ini"),
+        ("Tulis ke console", "console.log(\"URL:\", pm.request.url.toString());"),
+    ];
+
+    private static readonly (string Label, string Code)[] TestSnippets =
+    [
+        ("Status 200", "pm.test(\"Status 200\", () => {\n    pm.response.to.have.status(200);\n});"),
+        ("Waktu respons < 500 ms", "pm.test(\"Respons < 500 ms\", () => {\n    pm.expect(pm.response.responseTime).to.be.below(500);\n});"),
+        ("Field JSON ada", "pm.test(\"Ada field id\", () => {\n    pm.expect(pm.response.json()).to.have.property(\"id\");\n});"),
+        ("Nilai field JSON", "pm.test(\"status = ok\", () => {\n    pm.expect(pm.response.json().status).to.eql(\"ok\");\n});"),
+        ("Simpan token ke environment", "const data = pm.response.json();\npm.environment.set(\"token\", data.access_token || data.token);"),
+        ("Header Content-Type JSON", "pm.test(\"Content-Type JSON\", () => {\n    pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"application/json\");\n});"),
+    ];
+
+    private UIElement ScriptEditor(ApiRequestItem req)
+    {
+        var pre = _scriptTab == 0;
+        var seg = Ui.Segmented([
+            "Pre-request" + (string.IsNullOrWhiteSpace(req.PreRequestScript) ? "" : " ●"),
+            "Tes" + (string.IsNullOrWhiteSpace(req.TestScript) ? "" : " ●"),
+        ], _scriptTab, i => { _scriptTab = i; RenderWorkspace(); });
+        seg.Width = 240;
+        var box = new TextBox
+        {
+            AcceptsReturn = true, TextWrapping = TextWrapping.NoWrap, FontFamily = Theme.MonoFont, FontSize = 12.5, MinHeight = 190,
+            IsSpellCheckEnabled = false, IsReadOnly = _activeIsReadOnlyTeam,
+            PlaceholderText = pre
+                ? "// Dijalankan sebelum request dikirim (JavaScript, API Postman pm.*)\n// pm.environment.set(\"ts\", Date.now());\n// pm.request.headers.upsert({ key: \"X-Sig\", value: CryptoJS.SHA256(\"a\").toString() });"
+                : "// Dijalankan setelah respons diterima\n// pm.test(\"Status 200\", () => pm.response.to.have.status(200));\n// pm.environment.set(\"token\", pm.response.json().token);",
+            Text = (pre ? req.PreRequestScript : req.TestScript).Replace("\r\n", "\n").Replace("\n", "\r"),
+        };
+        ScrollViewer.SetHorizontalScrollBarVisibility(box, ScrollBarVisibility.Auto);
+        ScrollViewer.SetVerticalScrollBarVisibility(box, ScrollBarVisibility.Auto);
+        box.TextChanged += (_, _) =>
+        {
+            var text = box.Text.Replace("\r\n", "\n").Replace('\r', '\n');
+            if (pre) req.PreRequestScript = text; else req.TestScript = text;
+            Persist();
+        };
+        // Tab menyisipkan 4 spasi (bukan pindah fokus)
+        box.KeyDown += (_, e) =>
+        {
+            if (e.Key != Windows.System.VirtualKey.Tab) return;
+            e.Handled = true;
+            var at = box.SelectionStart;
+            box.Text = box.Text.Remove(at, box.SelectionLength).Insert(at, "    ");
+            box.SelectionStart = at + 4;
+        };
+
+        var snippets = new MenuFlyout();
+        foreach (var (label, code) in pre ? PreSnippets : TestSnippets)
+        {
+            var c = code;
+            snippets.Items.Add(MenuItem(label, G.Code, () =>
+            {
+                var cur = box.Text.TrimEnd('\r', '\n', ' ');
+                box.Text = (cur.Length > 0 ? cur + "\r\r" : "") + c.Replace("\n", "\r");
+                box.SelectionStart = box.Text.Length;
+                box.Focus(FocusState.Programmatic);
+            }));
+        }
+        var snipBtn = new DropDownButton { Content = Ui.Row(6, Ui.Icon(G.Code, 12), Ui.Text("Sisipkan contoh", 12.5)), Flyout = snippets, IsEnabled = !_activeIsReadOnlyTeam };
+        var head = Ui.Columns("Auto,*,Auto", 8, seg, new Border(), snipBtn);
+        var help = Ui.Secondary(
+            "JavaScript (ES2023) dengan API Postman: pm.environment / pm.variables (get, set, unset), pm.request (url, method, headers, body.raw), " +
+            "pm.response (code, json(), text(), headers, to.have.status), pm.test + pm.expect (gaya chai), console.log, btoa/atob, " +
+            "require('crypto-js') & require('uuid'). Script dari koleksi Postman ikut diimpor. Sandbox: tanpa akses berkas/jaringan, batas 5 detik.", 11.5, true);
+        return Ui.Col(8, head, box, help);
     }
 
     private UIElement BodyEditor(ApiRequestItem req)
@@ -1316,7 +1665,7 @@ internal sealed class ApiClientPage : PageBase
         var passCnt = resp.TestResults.Count(t => t.Passed);
         var tabs = UnderlineTabs([
             ("Body", null), ("Headers", $"{resp.Headers.Count}"), ("Cookies", resp.Cookies.Count > 0 ? $"{resp.Cookies.Count}" : null),
-            ("Tests", resp.TestResults.Count > 0 ? $"{passCnt}/{resp.TestResults.Count}" : resp.ExtractedVars.Count > 0 ? "var" : null),
+            ("Tests", resp.TestResults.Count > 0 ? $"{passCnt}/{resp.TestResults.Count}" : resp.ExtractedVars.Count > 0 ? "var" : resp.ScriptLogs is { Count: > 0 } ? "log" : null),
         ], _respTab, i => { _respTab = i; RenderWorkspace(); });
 
         var bodyHost = new Border();
@@ -1479,9 +1828,19 @@ internal sealed class ApiClientPage : PageBase
                 tc.Children.Add(Ui.Row(8, Ui.Badge($"{{{{{vn}}}}}", Theme.Accent), Ui.Text(vv.Length > 80 ? vv[..80] + "…" : vv, 12, mono: true, fg: Theme.Text2)));
         }
         if (resp.TestResults.Count == 0)
-            tc.Children.Add(Ui.Secondary("Belum ada assertion. Tambahkan di tab Tests pada panel request.", 12));
+            tc.Children.Add(Ui.Secondary("Belum ada assertion. Tambahkan di tab Tests atau tulis pm.test di tab Script.", 12));
         foreach (var tr in resp.TestResults)
-            tc.Children.Add(Ui.Row(8, Ui.Badge(tr.Passed ? "PASS" : "FAIL", tr.Passed ? Theme.Green : "#EF4444"), Ui.Text(tr.Label, 12.5, FontWeights.SemiBold), Ui.Secondary(tr.Detail, 12)));
+            tc.Children.Add(Ui.Row(8, Ui.Badge(tr.Passed ? "PASS" : "FAIL", tr.Passed ? Theme.Green : "#EF4444"), Ui.Text(tr.Label, 12.5, FontWeights.SemiBold),
+                Ui.Secondary(tr.Detail, 12).With(t => t.IsTextSelectionEnabled = true)));
+        if (resp.ScriptLogs is { Count: > 0 } logs)
+        {
+            tc.Children.Add(Ui.Caps("Console script").With(x => x.Margin = new Thickness(0, 8, 0, 0)));
+            tc.Children.Add(new Border
+            {
+                Background = Theme.Ink(0.04), CornerRadius = new CornerRadius(6), Padding = new Thickness(10, 8, 10, 8),
+                Child = Ui.Text(string.Join("\n", logs), 12, fg: Theme.Text2, mono: true, wrap: true).With(t => t.IsTextSelectionEnabled = true),
+            });
+        }
         return new ScrollViewer { Content = tc, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(0, 12, 14, 8) };
     }
 
@@ -1539,6 +1898,130 @@ internal sealed class ApiClientPage : PageBase
     }
 
     // ---------------------------------------------------------------- Actions (Send, Runner, Import/Export, Team Share)
+
+    /// <summary>Request HTTP dikirim; request WebSocket dibuka koneksinya (atau, bila sudah tersambung, pesan di kotak tulis dikirim).</summary>
+    private async Task SendOrConnect(ApiRequestItem req)
+    {
+        if (!IsWs(req)) { await Send(req); return; }
+        var s = WsSessionFor(req);
+        if (s.State == ApiWsState.Open)
+        {
+            var text = ApiClientEngine.ResolveVars(req.BodyText, ActiveEnv);
+            if (text.Length > 0) await s.SendAsync(text);
+            return;
+        }
+        if (s.State == ApiWsState.Connecting) return;
+        _dirty.Remove(req.Id);
+        await s.ConnectAsync(req, ActiveEnv);
+        Persist(); // token OAuth yang diperbarui ikut tersimpan
+    }
+
+    private ApiWsSession WsSessionFor(ApiRequestItem req)
+    {
+        if (_ws.TryGetValue(req.Id, out var s)) return s;
+        s = new ApiWsSession(req.Id);
+        s.Changed += stateChanged => DispatcherQueue.TryEnqueue(() =>
+        {
+            if (_active?.Id != s.RequestId) return;
+            try
+            {
+                if (stateChanged || _wsListFor != s.RequestId) RenderWorkspace();
+                else AppendWsMessages(s);
+            }
+            catch (Exception e) { ReportError(e); }
+        });
+        _ws[req.Id] = s;
+        return s;
+    }
+
+    private UIElement WsMessageRow(ApiWsMessage m)
+    {
+        var (badge, color) = m.Kind switch { "out" => ("↑ KIRIM", Theme.Accent), "in" => ("↓ TERIMA", Theme.Green), _ => ("• INFO", Theme.Orange) };
+        var text = m.Text.Length > 20_000 ? m.Text[..20_000] + "  … [tampilan dipotong]" : m.Text;
+        if (m.Kind != "sys" && !m.Binary && (text.TrimStart().StartsWith('{') || text.TrimStart().StartsWith('[')))
+        {
+            var pretty = ApiClientEngine.PrettyJson(text);
+            if (pretty.Length < 6_000) text = pretty;
+        }
+        var head = Ui.Row(8, Ui.Badge(badge, color), Ui.Secondary($"{m.At:HH.mm.ss.fff}" + (m.Kind == "sys" ? "" : $" · {Ui.Bytes((ulong)m.SizeBytes)}"), 11));
+        var body = Ui.Text(text, 12.5, fg: m.Kind == "sys" ? Theme.Text2 : Theme.Text, mono: m.Kind != "sys", wrap: true).With(t => t.IsTextSelectionEnabled = true);
+        return new Border
+        {
+            Child = Ui.Col(3, head, body), Padding = new Thickness(10, 7, 10, 8), Margin = new Thickness(0, 0, 0, 6), CornerRadius = new CornerRadius(8),
+            Background = m.Kind == "out" ? Theme.Brush(Theme.Accent, 0.07) : m.Kind == "in" ? Theme.Ink(0.035) : new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+        };
+    }
+
+    private void AppendWsMessages(ApiWsSession s)
+    {
+        if (_wsList == null) return;
+        var log = s.Snapshot();
+        var fresh = s.TotalMessages - _wsRendered;
+        if (fresh <= 0) return;
+        if (fresh > log.Count || _wsList.Children.Count + fresh > ApiWsSession.MaxLog) { RenderWorkspace(); return; }
+        foreach (var m in log.Skip(log.Count - fresh)) _wsList.Children.Add(WsMessageRow(m));
+        _wsRendered = s.TotalMessages;
+        _wsScroll?.UpdateLayout();
+        _wsScroll?.ChangeView(null, _wsScroll.ScrollableHeight, null, true);
+    }
+
+    /// <summary>Panel bawah untuk request WebSocket: status koneksi, log pesan (1.000 terbaru), kotak tulis pesan.</summary>
+    private FrameworkElement WsPanel(ApiRequestItem req)
+    {
+        var s = WsSessionFor(req);
+        var log = s.Snapshot();
+        var (stText, stColor) = s.State switch
+        {
+            ApiWsState.Open => ("Tersambung", Theme.Green),
+            ApiWsState.Connecting => ("Menyambung…", Theme.Orange),
+            _ => ("Terputus", "#64748B"),
+        };
+        var status = Ui.Badge(stText, stColor);
+        var info = Ui.Secondary(s.State == ApiWsState.Open ? s.Url + (s.SubProtocol != null ? $" · {s.SubProtocol}" : "") : "Tekan Hubungkan atau Enter di bar URL. Header, auth, cookie, proxy & opsi SSL request dipakai saat handshake.", 11.5);
+        var clear = Ui.IconBtn(G.Delete, "Bersihkan log", () => s.ClearLog());
+        var copyAll = Ui.IconBtn(G.Copy, "Salin semua log", () =>
+        {
+            Ui.CopyText(string.Join("\n", s.Snapshot().Select(m => $"{m.At:HH:mm:ss.fff} [{m.Kind}] {m.Text}")));
+            M.Flash("Log WebSocket disalin");
+        });
+        var head = Ui.Columns("Auto,*,Auto,Auto", 10, status, info, copyAll, clear);
+        head.Padding = new Thickness(14, 10, 8, 8);
+
+        var list = Ui.Col(0);
+        foreach (var m in log) list.Children.Add(WsMessageRow(m));
+        if (log.Count == 0) list.Children.Add(Ui.Secondary("Belum ada pesan.", 12).With(x => x.Margin = new Thickness(4, 6, 0, 0)));
+        var scroll = new ScrollViewer { Content = list, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(14, 4, 14, 6) };
+        scroll.Loaded += (_, _) => scroll.ChangeView(null, scroll.ScrollableHeight, null, true);
+        _wsList = log.Count == 0 ? null : list;
+        _wsScroll = scroll;
+        _wsListFor = log.Count == 0 ? null : req.Id;
+        _wsRendered = s.TotalMessages;
+
+        var compose = new TextBox
+        {
+            AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, FontFamily = Theme.MonoFont, FontSize = 12.5, MinHeight = 60, MaxHeight = 160,
+            PlaceholderText = "Pesan teks / JSON  ·  {{variabel}} didukung  ·  Ctrl+Enter = kirim", Text = req.BodyText.Replace("\r\n", "\r").Replace("\n", "\r"),
+            IsSpellCheckEnabled = false, IsReadOnly = _activeIsReadOnlyTeam,
+        };
+        compose.TextChanged += (_, _) => { req.BodyText = compose.Text.Replace("\r\n", "\n").Replace('\r', '\n'); Persist(); };
+        async Task SendMsg()
+        {
+            var text = ApiClientEngine.ResolveVars(req.BodyText, ActiveEnv);
+            if (text.Length == 0) return;
+            await s.SendAsync(text);
+        }
+        // Ctrl+Enter ditangani akselerator halaman (SendOrConnect): kirim pesan bila sudah tersambung
+        var sendBtn = Ui.Primary("Kirim", G.Play, () => _ = SendMsg());
+        sendBtn.IsEnabled = s.State == ApiWsState.Open;
+        var bottom = Ui.Columns("*,Auto", 8, compose, sendBtn.With(b => b.VerticalAlignment = VerticalAlignment.Bottom));
+        bottom.Padding = new Thickness(14, 6, 14, 12);
+
+        return new Border
+        {
+            Child = Ui.Rows("Auto,Auto,*,Auto,Auto", 0, head, Ui.Divider(), scroll, Ui.Divider(), bottom),
+            CornerRadius = new CornerRadius(10), Background = Theme.Card, BorderBrush = Theme.CardStroke, BorderThickness = new Thickness(1),
+        };
+    }
 
     private async Task Send(ApiRequestItem req)
     {
@@ -1688,14 +2171,14 @@ internal sealed class ApiClientPage : PageBase
 
     private async Task ExportCollectionFile(string colName, List<ApiRequestItem> reqs)
     {
-        var picker = new FileSavePicker { SuggestedFileName = colName.Replace('/', '-').Replace(' ', '_') + ".postman_collection" };
+        var picker = new FileSavePicker { SuggestedFileName = ApiFolders.Leaf(colName).Replace(' ', '_') + ".postman_collection" };
         picker.FileTypeChoices.Add("Postman Collection v2.1", [".json"]);
         WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(App.Window!));
         var file = await picker.PickSaveFileAsync();
         if (file == null) return;
         var json = ApiClientEngine.ExportPostmanV21(colName, reqs);
         await File.WriteAllTextAsync(file.Path, json);
-        M.Flash($"Koleksi \"{colName}\" diekspor (Postman v2.1)");
+        M.Flash($"\"{ApiFolders.Leaf(colName)}\" diekspor (Postman v2.1, subfolder ikut)");
     }
 
     private async Task ShareCollectionToTeamDialog(string colName, List<ApiRequestItem> reqs, List<TeamSummary> masterTeams)

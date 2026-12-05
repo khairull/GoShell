@@ -70,7 +70,7 @@ internal sealed class ApiRequestItem
     public string Url { get; set; } = "https://";
     public List<ApiKv> Params { get; set; } = [];
     public List<ApiKv> Headers { get; set; } = [];
-    public string AuthKind { get; set; } = "none"; // none | bearer | basic | apikey | oauth2
+    public string AuthKind { get; set; } = "none"; // none | bearer | basic | apikey | oauth2 | jwt | cookie | digest | ntlm
     public string AuthToken { get; set; } = "";
     public string AuthUser { get; set; } = "";
     public string AuthPass { get; set; } = "";
@@ -80,6 +80,20 @@ internal sealed class ApiRequestItem
     public string OAuthClientId { get; set; } = "";
     public string OAuthClientSecret { get; set; } = "";
     public string OAuthScope { get; set; } = "";
+    public string OAuthGrant { get; set; } = "client_credentials"; // client_credentials | password | authorization_code
+    public string OAuthAuthUrl { get; set; } = "";       // endpoint otorisasi (authorization_code)
+    public string OAuthRedirectUri { get; set; } = "";   // kosong = http://127.0.0.1:<port acak>/callback
+    public bool OAuthUsePkce { get; set; } = true;
+    public string OAuthRefreshToken { get; set; } = "";
+    public long OAuthExpiresAtMs { get; set; }            // 0 = tidak diketahui; token diperbarui otomatis bila ada refresh token
+    public string JwtAlgorithm { get; set; } = "HS256";   // HS256/384/512 | RS256/384/512 | ES256/384
+    public string JwtSecret { get; set; } = "";           // secret HMAC, atau private key PEM untuk RS/ES
+    public bool JwtSecretBase64 { get; set; }
+    public string JwtPayload { get; set; } = "{\n  \"sub\": \"\"\n}";
+    public string JwtHeaderPrefix { get; set; } = "Bearer"; // kosong = token tanpa awalan
+    public bool JwtAddIat { get; set; } = true;
+    public int JwtExpSecs { get; set; } = 3600;          // 0 = tanpa exp otomatis
+    public string CookieValue { get; set; } = "";        // mis. session=abc; csrftoken=xyz
     public string BodyKind { get; set; } = "none"; // none | json | raw | form | multipart | graphql
     public string BodyText { get; set; } = "";
     public string GraphqlVars { get; set; } = "{\n  \n}";
@@ -87,6 +101,8 @@ internal sealed class ApiRequestItem
     public List<ApiMultipartField> MultipartFields { get; set; } = [];
     public List<ApiExtractor> Extractors { get; set; } = [];
     public List<ApiAssertion> Assertions { get; set; } = [];
+    public string PreRequestScript { get; set; } = "";   // JavaScript (subset API Postman pm.*), dijalankan sebelum request dikirim
+    public string TestScript { get; set; } = "";         // JavaScript, dijalankan setelah respons diterima (pm.test, pm.expect)
     public bool AllowInsecureSsl { get; set; }
     public int TimeoutSecs { get; set; } = 60;
     public string ProxyUrl { get; set; } = ""; // mis. socks5://127.0.0.1:1080 atau http://127.0.0.1:8080

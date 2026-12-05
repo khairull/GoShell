@@ -1,8 +1,25 @@
 # Status Implementasi — GoShell v0.8.4
 
-Diperbarui: 2026-12-05. Legenda: ✅ selesai & teruji · 🟡 terkompilasi, **belum diuji end-to-end** · ⬜ belum dikerjakan
+Diperbarui: 2026-12-06. Legenda: ✅ selesai & teruji · 🟡 terkompilasi, **belum diuji end-to-end** · ⬜ belum dikerjakan
 
 Microsoft Store: **GoShell SSH Client** (`9NLMVVDMN0VZ`) — v0.7.7 terbit; **v0.8.2 dikirim ke sertifikasi 2026-12-01**.
+
+### Belum dirilis (API Client ala Postman: folder, auth, script, WebSocket — Windows saja)
+| Item | Status | Catatan |
+|---|---|---|
+| **Folder bertingkat** (`Core/ApiFolders.cs`, `Views/ApiClientPage.cs`) | ✅ selesai | Jalur folder disimpan di field `Collection` yang sudah ada dengan pemisah `" / "` (mis. `SIMPEG / Auth / Token`), segmen pertama = koleksi. Tidak ada field baru, jadi data lama & platform lain tetap terbaca. Sidebar rekursif; menu folder: request baru, subfolder, jalankan semua (rekursif), ganti nama, pindahkan, ekspor, bagikan ke Team (hanya tingkat atas), hapus. Breadcrumb `›` |
+| **Auth baru** (`Core/ApiAuth.cs`, `ApiClientModel.cs`) | ✅ selesai | **JWT** (HS/RS/ES 256/384/512, `iat`/`exp` otomatis, prefix header), **Cookie** (satu pasangan per baris), **Digest** & **NTLM** (lewat `CredentialCache`), **OAuth2**: client_credentials, password, authorization_code (+ **PKCE S256**, login di browser, redirect loopback) dan **refresh token otomatis** sebelum kirim bila token akan kedaluwarsa (≤ 30 detik) |
+| **Script pre-request & tes** (`Core/ApiScripts.cs`, paket **Jint 4.18.2**) | ✅ selesai | Subset API Postman: `pm.environment`/`variables`/`collectionVariables`/`globals`, `pm.request`, `pm.response`, `pm.test`, `pm.expect` (chai-lite), `tests[...]`, `postman.setEnvironmentVariable`, CryptoJS-lite (MD5/SHA/HMAC/Base64), `btoa`/`atob`, `require('crypto-js'|'uuid')`, `console.log` tampil di tab Tes. Sandbox: tanpa akses CLR/berkas/jaringan, batas 5 detik, 64 MB, rekursi 256, 10 juta pernyataan. Script pre-request yang gagal menghentikan pengiriman dengan pesan jelas |
+| **WebSocket** (`Core/ApiWebSocket.cs`) | ✅ selesai | URL `ws://`/`wss://` → panel pesan: hubungkan/putuskan, kirim teks (variabel di-resolve), log masuk/keluar/sistem (maks 1000, pesan biner tampil hex), JSON diformat. Handshake memakai header, auth, cookie, proxy & opsi SSL request. Script tidak dijalankan untuk WS |
+| **Impor/ekspor Postman v2.1** | ✅ selesai | Ekspor folder bertingkat + event `prerequest`/`test` + auth digest/ntlm/jwt/oauth2. Impor: auth & script koleksi/folder diwariskan ke request (script digabung dengan penanda `// ---- nama ----`), `inherit` dihormati |
+| Rahasia | ✅ | `StripSecrets` (ekspor/bagikan) juga membuang refresh token OAuth, waktu kedaluwarsa, secret JWT, nilai cookie |
+| Format data lintas platform | ✅ | Field baru (`JwtSecret`, `PreRequestScript`, `OAuthRefreshToken`, dll.) dipertahankan core `api_store.rs` & `_raw` Linux, jadi tidak hilang bila Linux menyimpan. Linux belum menampilkan/menjalankan fitur ini |
+| Tes unit | ✅ | `GoShell.Tests/ApiFeatureTests.cs`: 5 folder, 8 auth (vektor jwt.io HS256, RFC 7636 PKCE, HMAC/MD5), 4 script/sandbox — total **72/72** lolos |
+| Uji integrasi jaringan | ✅ | 2026-12-06, harness di luar repo terhadap server lokal 127.0.0.1: JWT, cookie, Digest (benar & salah), script pre-request/tes/console, pre-request gagal, OAuth2 client_credentials + password + refresh otomatis + pesan error, WebSocket (auth, subprotokol, teks/biner, close dari server), ekspor-impor Postman bolak-balik & pewarisan — **9/9 lolos** |
+| Belum diuji | 🟡 | Tampilan UI secara visual, alur OAuth2 authorization_code di browser sungguhan, NTLM terhadap server Windows |
+| Belum dikerjakan | ⬜ | Runner dengan berkas data/iterasi, impor OpenAPI YAML, HAR, body biner, mTLS, SSE, CLI, gRPC, cakupan variabel bertingkat |
+
+---
 
 ### Belum dirilis (API Client: format data lintas platform di core Rust)
 | Item | Status | Catatan |
