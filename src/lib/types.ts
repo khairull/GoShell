@@ -316,7 +316,7 @@ export const defaultPreferences: Preferences = {
   confirmPaste: true,
   highlightMode: 'full',
   autoSudo: true,
-  idleLockMinutes: 0,
+  idleLockMinutes: 15,
   revealDurationSeconds: 60,
 };
 

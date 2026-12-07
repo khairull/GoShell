@@ -200,7 +200,53 @@ pub async fn db_run(
         return Err(ApiError::new("limit", "Query maksimal 256 KiB"));
     }
     let s = session(&w, &session_id)?;
-    tokio::select! {_=w.cancel.cancelled()=>Err(ApiError::locked()),r=tokio::time::timeout(Duration::from_secs(60),s.run(sql))=>match r{Ok(result)=>result.map_err(|e|w.error(e)),Err(_)=>{w.db_sessions.lock().unwrap().remove(&session_id);Err(ApiError::new("timeout","Query melewati 60 detik; sesi ditutup. Periksa status transaksi di server sebelum mengulang."))}}}
+    let cancel_tok = w.cancel.child_token();
+    w.db_cancels
+        .lock()
+        .unwrap()
+        .insert(session_id.clone(), cancel_tok.clone());
+    let res = tokio::select! {
+        _ = w.cancel.cancelled() => Err(ApiError::locked()),
+        _ = cancel_tok.cancelled() => Err(ApiError::new("cancelled", "Kueri dibatalkan")),
+        r = tokio::time::timeout(Duration::from_secs(60), s.run(sql)) => match r {
+            Ok(result) => result.map_err(|e| w.error(e)),
+            Err(_) => {
+                w.db_sessions.lock().unwrap().remove(&session_id);
+                Err(ApiError::new(
+                    "timeout",
+                    "Query melewati 60 detik; sesi ditutup. Periksa status transaksi di server sebelum mengulang.",
+                ))
+            }
+        }
+    };
+    w.db_cancels.lock().unwrap().remove(&session_id);
+    res
+}
+
+#[tauri::command]
+pub fn db_cancel(state: State<'_, Runtime>, session_id: String) -> ApiResult<()> {
+    let w = state.work()?;
+    if let Some(tok) = w.db_cancels.lock().unwrap().remove(&session_id) {
+        tok.cancel();
+        w.vault.audit("db.cancel".into(), session_id, "Kueri dibatalkan pengguna".into(), true);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn db_meta_load(state: State<'_, Runtime>) -> ApiResult<Option<String>> {
+    Ok(state.work()?.vault.db_meta())
+}
+
+#[tauri::command]
+pub fn db_meta_save(state: State<'_, Runtime>, json: String) -> ApiResult<()> {
+    let w = state.work()?;
+    if json.len() > 2 * 1024 * 1024 {
+        return Err(ApiError::new("limit", "Metadata database melebihi batas 2 MiB"));
+    }
+    let _: Value = serde_json::from_str(&json)
+        .map_err(|_| ApiError::new("invalid", "Format JSON metadata database tidak valid"))?;
+    w.vault.set_db_meta(json).map_err(|e| w.error(e))
 }
 #[tauri::command]
 pub async fn db_preview(

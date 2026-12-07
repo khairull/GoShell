@@ -1,4 +1,4 @@
-//! Keychain SSH: generate Ed25519, import private key OpenSSH, fingerprint.
+//! Keychain SSH: generate Ed25519, import private key (OpenSSH, PEM RSA/PKCS#8/EC, PuTTY .ppk), fingerprint.
 
 use ssh_key::private::Ed25519Keypair;
 use ssh_key::{HashAlg, LineEnding, PrivateKey};
@@ -15,14 +15,17 @@ pub fn generate_ed25519(label: &str) -> Result<SshKey, CoreError> {
     to_record(label, &private, None)
 }
 
-/// Import private key format OpenSSH (`-----BEGIN OPENSSH PRIVATE KEY-----`).
-/// Key yang ber-passphrase tetap bisa diimport; passphrase disimpan di vault.
+/// Import private key (OpenSSH, PEM RSA PKCS#1, PKCS#8, SEC1 EC, dan PuTTY .ppk v2/v3).
 pub fn import(
     label: &str,
     private_key: &str,
     passphrase: Option<String>,
 ) -> Result<SshKey, CoreError> {
-    let private = PrivateKey::from_openssh(private_key.trim())
+    let text = private_key.trim();
+    if !text.starts_with("-----BEGIN OPENSSH PRIVATE KEY-----") {
+        return import_foreign(label, text, passphrase.as_deref().filter(|p| !p.is_empty()));
+    }
+    let private = PrivateKey::from_openssh(text)
         .map_err(|e| CoreError::InvalidKey { msg: e.to_string() })?;
     if private.is_encrypted() && passphrase.as_deref().unwrap_or("").is_empty() {
         return Err(CoreError::InvalidKey {
@@ -30,6 +33,121 @@ pub fn import(
         });
     }
     to_record(label, &private, passphrase.filter(|p| !p.is_empty()))
+}
+
+fn invalid(msg: impl Into<String>) -> CoreError {
+    CoreError::InvalidKey { msg: msg.into() }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum ForeignFormat {
+    Pkcs1Rsa,
+    Pkcs8,
+    Pkcs8Encrypted,
+    Sec1Ec,
+    Ppk { encrypted: bool },
+}
+
+impl ForeignFormat {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Pkcs1Rsa => "RSA PEM (PKCS#1)",
+            Self::Pkcs8 | Self::Pkcs8Encrypted => "PEM PKCS#8",
+            Self::Sec1Ec => "EC PEM",
+            Self::Ppk { .. } => "PuTTY .ppk",
+        }
+    }
+
+    fn encrypted(self) -> bool {
+        matches!(self, Self::Pkcs8Encrypted | Self::Ppk { encrypted: true })
+    }
+
+    fn detect(text: &str) -> Result<Self, CoreError> {
+        const SUPPORTED: &str = "Format yang didukung: OpenSSH, PEM (RSA PKCS#1, PKCS#8, EC), dan PuTTY .ppk versi 2/3.";
+        if let Some(rest) = text.strip_prefix("PuTTY-User-Key-File-") {
+            let version = rest.split(':').next().unwrap_or("").trim();
+            if version != "2" && version != "3" {
+                return Err(invalid(format!(
+                    "berkas .ppk versi {version} tidak didukung. Buka di PuTTYgen lalu simpan ulang (Save private key) agar menjadi versi 3."
+                )));
+            }
+            let encrypted = text
+                .lines()
+                .filter_map(|l| l.trim().strip_prefix("Encryption:"))
+                .any(|v| !v.trim().eq_ignore_ascii_case("none"));
+            return Ok(Self::Ppk { encrypted });
+        }
+        if text.starts_with("PuTTY-User-Key-File") {
+            return Err(invalid("berkas .ppk tidak valid (header PuTTY-User-Key-File tidak lengkap)"));
+        }
+        let first = text.lines().next().unwrap_or("").trim();
+        if let Some(label) = first.strip_prefix("-----BEGIN ").and_then(|l| l.strip_suffix("-----")) {
+            if text.contains("Proc-Type: 4,ENCRYPTED") || text.contains("DEK-Info:") {
+                return Err(invalid(
+                    "kunci PEM terenkripsi gaya lama (Proc-Type: 4,ENCRYPTED) belum didukung. Ubah dulu ke format OpenSSH dengan \
+                     `ssh-keygen -p -f <file>` atau PuTTYgen (Conversions → Export OpenSSH key), kemudian import ulang.",
+                ));
+            }
+            return match label {
+                "RSA PRIVATE KEY" => Ok(Self::Pkcs1Rsa),
+                "PRIVATE KEY" => Ok(Self::Pkcs8),
+                "ENCRYPTED PRIVATE KEY" => Ok(Self::Pkcs8Encrypted),
+                "EC PRIVATE KEY" => Ok(Self::Sec1Ec),
+                "DSA PRIVATE KEY" => Err(invalid("kunci DSA tidak didukung (sudah dinonaktifkan di OpenSSH modern). Pakai kunci Ed25519, ECDSA, atau RSA.")),
+                "PUBLIC KEY" | "RSA PUBLIC KEY" | "SSH2 PUBLIC KEY" => {
+                    Err(invalid("ini public key. Yang diimport adalah private key (berkas tanpa akhiran .pub)."))
+                }
+                "SSH2 ENCRYPTED PRIVATE KEY" => Err(invalid(
+                    "format kunci SSH.com/Tectia belum didukung. Konversi dulu dengan PuTTYgen (Conversions → Import key, lalu Export OpenSSH key).",
+                )),
+                other => Err(invalid(format!("jenis PEM \"{other}\" tidak dikenali sebagai private key SSH. {SUPPORTED}"))),
+            };
+        }
+        if first.starts_with("---- BEGIN SSH2 PUBLIC KEY") || first.starts_with("ssh-") || first.starts_with("ecdsa-sha2-") || first.starts_with("sk-") {
+            return Err(invalid("ini public key. Yang diimport adalah private key (berkas tanpa akhiran .pub)."));
+        }
+        if text.is_empty() {
+            return Err(invalid("isi private key masih kosong"));
+        }
+        Err(invalid(format!("format private key tidak dikenali. {SUPPORTED}")))
+    }
+}
+
+fn import_foreign(label: &str, text: &str, passphrase: Option<&str>) -> Result<SshKey, CoreError> {
+    let format = ForeignFormat::detect(text)?;
+    if format.encrypted() && passphrase.is_none() {
+        return Err(invalid("key ini memakai passphrase, isi passphrase-nya"));
+    }
+    let normalized: String = text.lines().map(str::trim).collect::<Vec<_>>().join("\n");
+    let decoded = std::panic::catch_unwind(|| russh::keys::decode_secret_key(&normalized, passphrase))
+        .map_err(|_| invalid(format!("kunci {} tidak bisa dibaca (isi rusak)", format.name())))?;
+    let foreign = decoded.map_err(|e| {
+        let detail = e.to_string();
+        if format.encrypted() && (detail.contains("MAC") || detail.contains("ecrypt") || detail.contains("adding") || detail.contains("Pkcs8")) {
+            invalid("passphrase salah, atau berkas kunci rusak")
+        } else if matches!(format, ForeignFormat::Ppk { .. }) && detail.contains("MAC") {
+            invalid("berkas .ppk rusak atau sudah diubah (MAC tidak cocok)")
+        } else if format.encrypted() {
+            invalid(format!("passphrase salah, atau kunci {} tidak bisa dibaca ({detail})", format.name()))
+        } else {
+            invalid(format!("kunci {} tidak bisa dibaca ({detail})", format.name()))
+        }
+    })?;
+    if foreign.is_encrypted() {
+        return Err(invalid("kunci masih terenkripsi setelah dibuka, periksa passphrase"));
+    }
+    if matches!(foreign.algorithm(), russh::keys::Algorithm::Dsa) {
+        return Err(invalid("kunci DSA tidak didukung (sudah dinonaktifkan di OpenSSH modern). Pakai kunci Ed25519, ECDSA, atau RSA."));
+    }
+    let openssh = foreign
+        .to_openssh(russh::keys::ssh_key::LineEnding::LF)
+        .map_err(|e| invalid(format!("gagal mengonversi kunci ke format OpenSSH: {e}")))?;
+    let mut private = PrivateKey::from_openssh(openssh.as_str())
+        .map_err(|e| invalid(format!("gagal mengonversi kunci ke format OpenSSH: {e}")))?;
+    if private.comment().trim().is_empty() {
+        private.set_comment(comment_for(label));
+    }
+    to_record(label, &private, None)
 }
 
 /// Siapkan private key untuk file sementara ssh.exe: buka passphrase asli (bila ada) lalu enkripsi ulang

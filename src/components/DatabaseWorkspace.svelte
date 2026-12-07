@@ -292,7 +292,12 @@
       editingCell: null,
       pendingEdits: {},
       pendingDeletes: [],
-      queryHistory: [],
+      queryHistory: (vaultDbMeta.QueryHistory?.[c.id] ?? []).map(sql => ({
+        sql,
+        ms: 0,
+        rows: 0,
+        at: 'Vault',
+      })),
       showHistory: false,
       showSaved: false,
       explainWarning: false,
@@ -416,7 +421,7 @@
     values: Record<string, string>;
   } | null>(null);
 
-  // Saved Queries (persisted in localStorage)
+  // Saved Queries & Query History terenkripsi di Vault (`db_meta`, kompatibel dengan GoShell Windows)
   const SAVED_Q_KEY = 'goshell-linux-saved-queries';
   interface SavedQuery {
     id: string;
@@ -424,40 +429,112 @@
     sql: string;
     engine: string;
   }
+  interface VaultDbMeta {
+    Version?: number;
+    Diagrams?: Record<string, unknown>;
+    SavedQueries?: Record<string, string>;
+    QueryHistory?: Record<string, string[]>;
+    [extra: string]: unknown;
+  }
+  let vaultDbMeta = $state<VaultDbMeta>({ Version: 1, Diagrams: {}, SavedQueries: {}, QueryHistory: {} });
   let savedQueries = $state<SavedQuery[]>([]);
   let saveQueryModal = $state<{ wsId: string; name: string; sql: string; engine: string } | null>(null);
 
-  function loadSavedQueries() {
-    try {
-      const raw = localStorage.getItem(SAVED_Q_KEY);
-      if (raw) savedQueries = JSON.parse(raw);
-    } catch {
-      savedQueries = [];
-    }
+  function syncSavedListFromMeta(meta: VaultDbMeta) {
+    const map = meta.SavedQueries ?? {};
+    savedQueries = Object.entries(map).map(([name, sql]) => ({
+      id: name,
+      name,
+      sql: String(sql ?? ''),
+      engine: '',
+    }));
   }
 
-  function persistSavedQueries(next: SavedQuery[]) {
-    savedQueries = next;
+  async function saveVaultDbMeta(next: VaultDbMeta) {
+    vaultDbMeta = next;
+    syncSavedListFromMeta(next);
     try {
-      localStorage.setItem(SAVED_Q_KEY, JSON.stringify(next));
+      await invoke('db_meta_save', { json: JSON.stringify(next) });
     } catch {}
+  }
+
+  async function loadSavedQueries() {
+    let meta: VaultDbMeta = { Version: 1, Diagrams: {}, SavedQueries: {}, QueryHistory: {} };
+    try {
+      const raw = await invoke<string | null>('db_meta_load');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') {
+          meta = {
+            ...parsed,
+            Version: parsed.Version ?? 1,
+            Diagrams: parsed.Diagrams ?? {},
+            SavedQueries: parsed.SavedQueries ?? {},
+            QueryHistory: parsed.QueryHistory ?? {},
+          };
+        }
+      }
+    } catch {}
+    // Migrasi sekali dari localStorage lama (plaintext) ke Vault terenkripsi
+    try {
+      const legacyRaw = localStorage.getItem(SAVED_Q_KEY);
+      if (legacyRaw) {
+        const legacyList = JSON.parse(legacyRaw);
+        if (Array.isArray(legacyList) && legacyList.length) {
+          const merged = { ...(meta.SavedQueries ?? {}) };
+          for (const item of legacyList) {
+            if (item?.name && item?.sql && !(item.name in merged)) {
+              merged[String(item.name).trim()] = String(item.sql);
+            }
+          }
+          meta = { ...meta, SavedQueries: merged };
+          await invoke('db_meta_save', { json: JSON.stringify(meta) }).catch(() => {});
+        }
+        localStorage.removeItem(SAVED_Q_KEY);
+      }
+    } catch {}
+    vaultDbMeta = meta;
+    syncSavedListFromMeta(meta);
   }
 
   function submitSaveQuery(e: SubmitEvent) {
     e.preventDefault();
     if (!saveQueryModal || !saveQueryModal.name.trim() || !saveQueryModal.sql.trim()) return;
-    const item: SavedQuery = {
-      id: crypto.randomUUID(),
-      name: saveQueryModal.name.trim(),
-      sql: saveQueryModal.sql.trim(),
-      engine: saveQueryModal.engine,
+    const next: VaultDbMeta = {
+      ...vaultDbMeta,
+      SavedQueries: {
+        ...(vaultDbMeta.SavedQueries ?? {}),
+        [saveQueryModal.name.trim()]: saveQueryModal.sql.trim(),
+      },
     };
-    persistSavedQueries([item, ...savedQueries]);
+    void saveVaultDbMeta(next);
     saveQueryModal = null;
   }
 
-  function deleteSavedQuery(id: string) {
-    persistSavedQueries(savedQueries.filter(q => q.id !== id));
+  function deleteSavedQuery(name: string) {
+    const copy = { ...(vaultDbMeta.SavedQueries ?? {}) };
+    delete copy[name];
+    void saveVaultDbMeta({ ...vaultDbMeta, SavedQueries: copy });
+  }
+
+  function recordConnHistory(connId: string, sql: string) {
+    const trimmed = sql.trim();
+    if (!trimmed || trimmed.length > 20_000) return;
+    const prev = vaultDbMeta.QueryHistory?.[connId] ?? [];
+    const nextList = [trimmed, ...prev.filter(x => x !== trimmed)].slice(0, 30);
+    void saveVaultDbMeta({
+      ...vaultDbMeta,
+      QueryHistory: {
+        ...(vaultDbMeta.QueryHistory ?? {}),
+        [connId]: nextList,
+      },
+    });
+  }
+
+  async function cancelActiveQuery(wsId: string) {
+    const ws = workspaces.find(x => x.id === wsId);
+    if (!ws?.sessionId) return;
+    await invoke('db_cancel', { sessionId: ws.sessionId }).catch(() => {});
   }
 
   // Impor Koneksi Klien DB (DBeaver / DBX / TablePlus / Navicat)
@@ -1170,6 +1247,7 @@
           ...w.queryHistory.filter(h => h.sql !== queryToRun.trim()),
         ].slice(0, 30);
       });
+      recordConnHistory(ws.conn.id, queryToRun);
     } catch (e) {
       onerror(errorText(e));
     } finally {
@@ -1294,7 +1372,7 @@
   }
 
   onMount(() => {
-    loadSavedQueries();
+    void loadSavedQueries();
     void refresh();
     void invoke<TeamSummary[]>('teams_list')
       .then(list => (teams = list))
@@ -1843,9 +1921,16 @@
                 ></textarea>
                 <div class="sql-actions">
                   <span class="muted">Ctrl+Enter (blok sebagian SQL untuk jalankan seleksi)</span>
-                  <button class="button primary small" disabled={ws.busy} onclick={() => void runSql(ws.id)}>
-                    <Play size={14} />{ws.busy ? 'Menjalankan…' : 'Jalankan query'}
-                  </button>
+                  <div class="row-actions">
+                    {#if ws.busy}
+                      <button class="button destructive small" onclick={() => void cancelActiveQuery(ws.id)}>
+                        <X size={14} />Batal Kueri
+                      </button>
+                    {/if}
+                    <button class="button primary small" disabled={ws.busy} onclick={() => void runSql(ws.id)}>
+                      <Play size={14} />{ws.busy ? 'Menjalankan…' : 'Jalankan query'}
+                    </button>
+                  </div>
                 </div>
               </section>
             {/if}

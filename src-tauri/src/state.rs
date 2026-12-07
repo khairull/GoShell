@@ -74,6 +74,7 @@ pub struct Workspace {
     pub pending: Mutex<HashMap<String, PendingTrust>>,
     pub local_roots: Mutex<HashMap<String, PathBuf>>,
     pub db_sessions: Mutex<HashMap<String, Arc<goshell_core::DbSession>>>,
+    pub db_cancels: Mutex<HashMap<String, CancellationToken>>,
     pub forwards: Mutex<HashMap<String, Arc<CancellationToken>>>,
     pub playbacks: Mutex<HashMap<String, Arc<Mutex<goshell_core::RecordingReader>>>>,
 }
@@ -94,6 +95,7 @@ impl Workspace {
             pending: Mutex::new(HashMap::new()),
             local_roots: Mutex::new(HashMap::new()),
             db_sessions: Mutex::new(HashMap::new()),
+            db_cancels: Mutex::new(HashMap::new()),
             forwards: Mutex::new(HashMap::new()),
             playbacks: Mutex::new(HashMap::new()),
         }
@@ -258,6 +260,7 @@ impl Workspace {
         self.playbacks.lock().unwrap().clear();
         self.databases.lock().unwrap().clear();
         self.db_sessions.lock().unwrap().clear();
+        self.db_cancels.lock().unwrap().clear();
         for (_, c) in self.forwards.lock().unwrap().drain() {
             c.cancel();
         }

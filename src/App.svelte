@@ -752,7 +752,10 @@
     }
   }
 
-  function dispatchCliCommand(text: string, execute: boolean) {
+  const DANGEROUS_CMD_RE =
+    /(\brm\s+-[a-zA-Z]*r[a-zA-Z]*f|\bmkfs\b|\bdd\s+if=|\b(shutdown|reboot|poweroff|halt)\b|\bchmod\s+-R\s+777\s+\/|\bDROP\s+(DATABASE|TABLE)\b|:\(\)\s*\{\s*:\s*\|\s*:\s*&\s*\}\s*;:)/i;
+
+  async function dispatchCliCommand(text: string, execute: boolean) {
     const ids = targetTabIds();
     if (!ids.length) {
       notify('Buka dan sambungkan tab terminal terlebih dahulu.');
@@ -763,6 +766,19 @@
       const values: Record<string, string> = {};
       for (const p of params) values[p.name] = p.defaultValue;
       snippetParamModal = { command: text, execute, params, values };
+      return;
+    }
+    if (
+      execute &&
+      DANGEROUS_CMD_RE.test(text) &&
+      !(await ask({
+        kind: 'confirm',
+        title: 'Konfirmasi perintah berisiko tinggi',
+        message: `Perintah ini terdeteksi berpotensi destruktif:\n\n${text.slice(0, 300)}`,
+        danger: true,
+        action: 'Tetap jalankan',
+      }))
+    ) {
       return;
     }
     page = 'terminal';
@@ -2031,7 +2047,7 @@
       </label>
     </div>
     <div class="modal-footer between">
-      <button class="button secondary" disabled={keyBusy} onclick={() => generateKey(true)}><Upload size={15} />Impor OpenSSH</button>
+      <button class="button secondary" disabled={keyBusy} onclick={() => generateKey(true)}><Upload size={15} />Impor OpenSSH / PEM / .ppk</button>
       <button class="button primary" disabled={keyBusy} onclick={() => generateKey(false)}>
         {#if keyBusy}<LoaderCircle size={15} class="spin" />{:else}<Plus size={15} />{/if}Buat Ed25519
       </button>
