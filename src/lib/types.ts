@@ -236,11 +236,12 @@ export interface TeamMemberInfo {
 export interface TeamProposalItem {
   teamId: string;
   memberLogin: string;
-  memberDisplay: string;
+  memberDisplay?: string;
   kind: 'host' | 'sshkey' | 'snippet' | 'portforward' | 'database';
   recordId: string;
   label: string;
   summary: string;
+  hasSecrets?: boolean;
   decision: 'pending' | 'integrated' | 'keepmember';
   updatedAt: number;
 }

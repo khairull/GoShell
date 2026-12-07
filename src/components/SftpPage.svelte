@@ -87,10 +87,10 @@
     leftSource = targetHostId;
     leftBusy = true;
     try {
-      const opened = await invoke<{ sessionId: string; home: string }>('sftp_open', {
+      const opened = await invoke<{ id: string; home: string }>('sftp_open', {
         hostId: targetHostId,
       });
-      leftSessionId = opened.sessionId;
+      leftSessionId = opened.id;
       leftPath = opened.home || '/';
       leftPathInput = leftPath;
       await listLeft(leftPath);
@@ -134,6 +134,16 @@
     if (!leftSessionId || !sessionId || relayBusy) return;
     const item = direction === 'left-to-right' ? leftSelected : selected;
     if (!item || item.isSymlink) return;
+    const targetList = direction === 'left-to-right' ? files : leftFiles;
+    if (
+      targetList.some(f => f.name === item.name) &&
+      !(await confirm(
+        'Timpa item yang sudah ada?',
+        `"${item.name}" sudah ada di server tujuan. Lanjutkan dan timpa?`
+      ))
+    ) {
+      return;
+    }
     const sourceSessionId = direction === 'left-to-right' ? leftSessionId : sessionId;
     const targetSessionId = direction === 'left-to-right' ? sessionId : leftSessionId;
     const targetDir = direction === 'left-to-right' ? path : leftPath;
@@ -476,6 +486,17 @@
 
   async function transfer(direction: 'upload' | 'download', file?: FileEntry, localFile?: FileEntry, folder = false) {
     if (!sessionId || preparing) return;
+    if (
+      direction === 'upload' &&
+      localFile &&
+      files.some(f => f.name === localFile.name) &&
+      !(await confirm(
+        'Timpa item di server?',
+        `"${localFile.name}" sudah ada di ${path}. Lanjutkan dan timpa?`
+      ))
+    ) {
+      return;
+    }
     preparing = true;
     try {
       const id = await invoke<string | null>('transfer_enqueue', {
