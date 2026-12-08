@@ -1,32 +1,31 @@
 # Rencana Teknis — Agen AI di Terminal GoShell
 
-> Versi 0.2 · 2026-12-08 · status: **rancangan, belum diimplementasikan** · cakupan: Windows, Linux, Android
+> Versi 0.4 · 2026-12-08 · status: **fitur bawaan Windows** (Linux & Android menyusul, §0.2) · cakupan: Windows, Linux, Android
 > Riwayat: 0.1 (2026-12-07) rancangan awal · 0.2 (2026-12-08) hasil reviu: model ancaman, kelas Sensitif, aturan Team,
-> pembungkus perintah bernonce, batas waktu tanpa Ctrl+C, kunci per tab, jalur alternatif SSH, MVP diperkecil · 0.3 (2026-12-08) konfigurasi agen tidak dibagikan ke Team (§8), Codex & Antigravity, kelompok tab per agen.
+> pembungkus perintah bernonce, batas waktu tanpa Ctrl+C, kunci per tab, jalur alternatif SSH, MVP diperkecil · 0.3 (2026-12-08) konfigurasi agen tidak dibagikan ke Team (§8), Codex & Antigravity, kelompok tab per agen · 0.4 (2026-12-08) dinaikkan jadi fitur bawaan Windows (aktif tanpa flag, bridge di `bridge/`, ikut installer/Store).
 
-## 0. Status: eksperimen terisolasi (2026-12-08)
+## 0. Status: fitur bawaan Windows (2026-12-08)
 
-Fitur ini dikerjakan sebagai **eksperimen yang bisa dibuang** tanpa mengganggu project:
+Dimulai sebagai eksperimen terisolasi (branch `eksperimen/agen-ai`), lalu atas keputusan pengguna 2026-12-08 **dinaikkan
+menjadi fitur bawaan** dan di-merge ke branch `windows`.
 
-| Hal | Aturan eksperimen |
+| Hal | Keadaan sekarang |
 |---|---|
-| Git | branch `eksperimen/agen-ai` (dari `windows` @ `3e27f97`), worktree `../goshell-agen-ai`. Branch `windows` tidak disentuh; merge hanya atas keputusan pengguna. |
-| Core Rust & vault | **tidak diubah.** Kebijakan perintah ditulis di C# (`apps/windows/GoShell/Agent/`); pengaturan di `settings.json` lokal (bukan `ai_agent_json`); audit memakai `vault.Audit(kind, …)` yang sudah ada dengan kind `ai.*`. Port ke core (§7, §9) baru dilakukan bila fitur dipertahankan (untuk Linux/Android). |
-| Kode baru | hanya `apps/windows/GoShell/Agent/` dan `experimental/goshell-bridge/` (crate Rust mandiri, tanpa dependensi core, hanya meneruskan MCP ↔ pipe). |
-| Sambungan ke kode lama | minimal, setiap titik ditandai komentar `EKSPERIMEN-AGEN-AI`. |
-| Aktivasi | default **mati**: pengaturan "Agen AI (eksperimen)" atau env `GOSHELL_EXPERIMENT_AI=1`. |
-| Rilis | tanpa naik versi, tanpa installer/Store dari branch ini. |
-| Uji | `GOSHELL_DATA_DIR` demo, bukan vault asli. |
-| Membuang | `git worktree remove ../goshell-agen-ai` + `git branch -D eksperimen/agen-ai`; bila sudah ter-merge: hapus kedua folder di atas lalu cari `EKSPERIMEN-AGEN-AI`. |
+| Aktivasi | **aktif bawaan**. Dimatikan per perangkat: `"agentAi.enabled": false` di `<DATA_DIR>\local\settings.json` atau env `GOSHELL_AGENT_AI=0`. |
+| Kode | `apps/windows/GoShell/Agent/` + crate `bridge/` (goshell-bridge, mandiri tanpa dependensi core). Titik sambung ke kode lama ditandai komentar `AGEN-AI`. |
+| Core Rust & vault | **tidak diubah.** Kebijakan perintah di C# (`Agent/AgentPolicy.cs`); pengaturan di `settings.json` lokal; audit lewat `vault.Audit` dengan kind `ai.*`. Port ke core (§7, §9) dilakukan saat Linux menyusul. |
+| Paket | `scripts\build-bridge-windows.ps1` membuild `goshell-bridge.exe` per arsitektur (`bridge\target\<triple>\release`); `GoShell.csproj` menyalinnya ke samping `GoShell.exe`. Script installer & Store memanggilnya otomatis dan gagal bila bridge tidak ikut. |
+| Rilis | belum naik versi; ikut rilis Windows berikutnya. |
+| Platform | Windows dulu. Linux & Android: lihat §0.2. |
 
-Cakupan eksperimen = MVP §5 (Windows, Claude Code, mode `tanya`). Penyimpangan sementara dari rancangan di atas
-(kebijakan di C#, pengaturan lokal) dicatat di sini dan di `docs/STATUS.md`.
+Konfigurasi agen hanya milik akun pengguna (tidak pernah masuk `TeamBundle`); host & aset Team tetap bisa dipakai agen
+dengan persetujuan yang sama (§8).
 
 ### 0.1 Hasil implementasi MVP (2026-12-08)
 
 | Bagian | Berkas | Status |
 |---|---|---|
-| Jembatan MCP stdio ⇄ pipe | `experimental/goshell-bridge/src/main.rs` (`mcp`, `call <alat> [json]`) | ✅ teruji (handshake MCP manual, panggilan alat) |
+| Jembatan MCP stdio ⇄ pipe | `bridge/src/main.rs` (`mcp`, `call <alat> [json]`) | ✅ teruji (handshake MCP manual, panggilan alat) |
 | Bridge Host (pipe `CurrentUserOnly` + token per tab, token terikat ke koneksi pertama) | `Agent/AgentHub.cs` | ✅ teruji: token salah & token dipakai ulang ditolak |
 | Alat `daftar_server`, `jalankan`, `baca_layar`, `status_tab` | `Agent/AgentHub.cs` | ✅ teruji lewat `goshell-bridge call` |
 | Klasifikasi perintah (baca/normal/sensitif/berbahaya/interaktif) | `Agent/AgentPolicy.cs` | ✅ 141 kasus uji lolos |
@@ -55,17 +54,28 @@ Temuan:
   petunjuk AGENTS.md/GEMINI.md (opsi sandbox masing-masing CLI belum diuji).
 - Bila CLI agen berhenti (mis. belum login), pesan galatnya tetap terlihat di tab disertai "— sesi berakhir —".
 
-Cara mencoba (build Debug):
+Cara memakai:
 ```powershell
-$env:GOSHELL_EXPERIMENT_AI = "1"          # atau "experiment.agentAi": true di <DATA_DIR>\local\settings.json
-# Tab baru (panah di tombol +) → "Agen AI — Claude Code / Codex / Antigravity (eksperimen)"
+# Tab baru (panah di tombol +) → "Agen AI — Claude Code / Codex / Antigravity"
 # Login dilakukan di CLI masing-masing (claude /login, codex login, agy saat pertama dibuka)
-# Uji otomatis tanpa Claude/SSH: GOSHELL_DEMO=1 + GOSHELL_DATA_DIR=<folder baru> + GOSHELL_DEMO_AGENT=1|codex|antigravity
+# Saat pengembangan, build bridge dulu: scripts\build-bridge-windows.ps1 [-Arch x64]
+# Uji otomatis tanpa agen/SSH (build Debug): GOSHELL_DEMO=1 + GOSHELL_DATA_DIR=<folder baru> + GOSHELL_DEMO_AGENT=1|codex|antigravity
 #   + GOSHELL_DEMO_AGENT_APPROVE=1|0, lalu goshell-bridge call jalankan '{"server":"wsl-lokal","perintah":"…","alasan":"uji"}'
 #   dengan GOSHELL_BRIDGE_PIPE/TOKEN dari <DATA_DIR>\local\agent\claude\mcp-*.json
 ```
-`goshell-bridge.exe` dibuild terpisah: `cargo build --release` di `experimental/goshell-bridge` (disalin otomatis ke
-folder output bila ada). Server semu `wsl-lokal` dan persetujuan otomatis hanya ada di build Debug + `GOSHELL_DEMO=1`.
+Server semu `wsl-lokal` dan persetujuan otomatis hanya ada di build Debug + `GOSHELL_DEMO=1`.
+
+### 0.2 Rencana Linux & Android (keputusan 2026-12-08: Windows dulu)
+
+- **Linux (`goshell-linux`, Tauri):** bisa memakai pola yang sama — CLI agen resmi (`claude`, `codex`, `agy` tersedia di
+  Linux) di PTY lokal, bridge yang sama dengan pipe diganti Unix domain socket (mode 0600, di `$XDG_RUNTIME_DIR`) dan
+  token per peluncuran. Sebelum itu kebijakan perintah (`AgentPolicy.cs`) dipindah ke core Rust (`ai_policy.rs`) agar
+  satu sumber untuk semua platform; teks pembungkus bernonce/OSC 133 (`AgentText.cs`, `term.js`) ikut dipindah.
+- **Android:** tidak menjalankan CLI agen lokal. Jalur yang direncanakan tetap §11 (remote: memantau/menyetujui agen yang
+  berjalan di PC lewat SSH) — belum dikerjakan.
+- **Format data sinkron:** tidak ada perubahan. Konfigurasi agen bersifat lokal per perangkat (`settings.json` +
+  `<DATA_DIR>\local\agent`), tidak masuk vault/sinkron/`TeamBundle`. Bila nanti ada pengaturan agen yang disinkron (§9),
+  ditambahkan sebagai field `#[serde(default)]` agar data lama & platform lain tetap terbaca.
 
 ## 1. Tujuan
 

@@ -2,7 +2,7 @@
 name = "goshell-bridge"
 version = "0.0.1"
 edition = "2024"
-description = "EKSPERIMEN-AGEN-AI: jembatan MCP stdio ⇄ pipe GoShell (tanpa dependensi core)"
+description = "Jembatan MCP stdio ⇄ pipe GoShell untuk tab Agen AI (tanpa dependensi core)"
 license = "MIT"
 publish = false
 

@@ -7,7 +7,7 @@ using System.Text.Json.Nodes;
 
 namespace GoShell;
 
-// EKSPERIMEN-AGEN-AI — membuka tab Agen AI: CLI agen resmi (login milik CLI-nya sendiri) di PTY lokal, dengan
+// AGEN-AI — membuka tab Agen AI: CLI agen resmi (login milik CLI-nya sendiri) di PTY lokal, dengan
 // server MCP goshell-bridge yang disuntikkan per peluncuran (docs/RENCANA-AGEN-AI.md §5.1).
 // Agen: Claude Code (`claude`), OpenAI Codex (`codex`), Google Antigravity CLI (`agy`).
 internal static class AgentLauncher
@@ -46,22 +46,28 @@ internal static class AgentLauncher
     public static string? FindCodex() => FindExe("codex", Path.Combine(AppData, "npm"));
     public static string? FindAntigravity() => FindExe("agy", Path.Combine(LocalAppData, "agy", "bin"));
 
-    /// <summary>goshell-bridge.exe di samping GoShell.exe; saat pengembangan: hasil build di experimental/.</summary>
+    /// <summary>Target Rust goshell-bridge sesuai arsitektur proses (lihat scripts/build-bridge-windows.ps1).</summary>
+    public static string BridgeTriple =>
+        System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture == System.Runtime.InteropServices.Architecture.Arm64
+            ? "aarch64-pc-windows-msvc" : "x86_64-pc-windows-msvc";
+
+    /// <summary>goshell-bridge.exe di samping GoShell.exe; saat pengembangan: hasil build di bridge/target.</summary>
     public static string? FindBridge()
     {
         var local = Path.Combine(AppContext.BaseDirectory, "goshell-bridge.exe");
         if (File.Exists(local)) return local;
         if (Environment.GetEnvironmentVariable("GOSHELL_BRIDGE_PATH") is { Length: > 0 } env && File.Exists(env)) return env;
         for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir != null; dir = dir.Parent)
-        {
-            var dev = Path.Combine(dir.FullName, "experimental", "goshell-bridge", "target", "release", "goshell-bridge.exe");
-            if (File.Exists(dev)) return dev;
-        }
+            foreach (var sub in new[] { Path.Combine("target", BridgeTriple, "release"), Path.Combine("target", "release") })
+            {
+                var dev = Path.Combine(dir.FullName, "bridge", sub, "goshell-bridge.exe");
+                if (File.Exists(dev)) return dev;
+            }
         return null;
     }
 
     private const string Instructions = """
-        # Agen AI di GoShell (eksperimen)
+        # Agen AI di GoShell
 
         Kamu berjalan di dalam tab "Agen AI" aplikasi GoShell milik pengguna. Server pengguna hanya boleh disentuh
         lewat alat MCP **goshell**:
@@ -99,7 +105,7 @@ internal static class AgentLauncher
         var bridge = FindBridge();
         if (bridge == null)
         {
-            error = "goshell-bridge.exe tidak ditemukan. Build dulu: cargo build --release di experimental/goshell-bridge.";
+            error = "goshell-bridge.exe tidak ditemukan di folder aplikasi. Pasang ulang GoShell, atau saat pengembangan jalankan scripts\\build-bridge-windows.ps1.";
             return null;
         }
         AgentHub.EnsureStarted(model);

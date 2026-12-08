@@ -4,11 +4,11 @@ Diperbarui: 2026-12-06. Legenda: ✅ selesai & teruji · 🟡 terkompilasi, **be
 
 Microsoft Store: **GoShell SSH Client** (`9NLMVVDMN0VZ`) — v0.7.7 terbit; **v0.8.2 dikirim ke sertifikasi 2026-12-01**.
 
-### Eksperimen (Agen AI di terminal — Windows dulu; rancangan mencakup Linux & Android)
+### Belum dirilis — Agen AI di terminal (fitur bawaan Windows; Linux & Android menyusul)
 | Item | Status | Catatan |
 |---|---|---|
-| Rencana teknis agen AI v0.2 (CLI resmi + jembatan MCP ke tab server, kebijakan izin, aturan Team, remote Android lewat SSH + jalur alternatif) | ⬜ rancangan | [RENCANA-AGEN-AI.md](RENCANA-AGEN-AI.md) — direvisi 2026-12-08 setelah reviu (model ancaman, kelas Sensitif, MVP diperkecil); belum ada kode; keputusan terbuka di §17 |
-| Eksperimen MVP agen AI (branch `eksperimen/agen-ai`): tab Claude Code / Codex / Antigravity, `goshell-bridge` MCP, alat daftar_server/jalankan/baca_layar/status_tab, persetujuan, kebijakan perintah | 🟡 terkompilasi; eksekusi teruji di tab WSL lokal, 141 kasus kebijakan lolos (85/85 tes C#) | Antigravity: bridge tersambung & entri MCP global dicabut saat tutup. Konfigurasi agen hanya di akun pengguna (tidak dibagikan ke Team); host Team tetap bisa dipakai agen. Tab dikelompokkan per agen + server yang diaksesnya. Belum: uji SSH sungguhan, tampilan UI, agen memanggil alat (Claude ditolak kebijakan org, Codex perlu login ulang). Rincian: [RENCANA-AGEN-AI.md](RENCANA-AGEN-AI.md) §0.1 |
+| Rencana teknis agen AI v0.4 (CLI resmi + jembatan MCP ke tab server, kebijakan izin, konfigurasi agen tidak dibagikan ke Team, remote Android lewat SSH + jalur alternatif) | ✅ Windows diimplementasikan | [RENCANA-AGEN-AI.md](RENCANA-AGEN-AI.md) — rencana Linux & Android di §0.2; keputusan terbuka di §17 |
+| **Agen AI** (aktif bawaan, dari eksperimen `eksperimen/agen-ai`, di-merge 2026-12-08): tab Claude Code / Codex / Antigravity, `goshell-bridge` MCP, alat daftar_server/jalankan/baca_layar/status_tab, persetujuan, kebijakan perintah | 🟡 terkompilasi; eksekusi teruji di tab WSL lokal, 141 kasus kebijakan lolos (85/85 tes C#) | Antigravity: bridge tersambung & entri MCP global dicabut saat tutup. Konfigurasi agen hanya di akun pengguna (tidak dibagikan ke Team); host Team tetap bisa dipakai agen. Tab dikelompokkan per agen + server yang diaksesnya. `goshell-bridge.exe` (crate `bridge/`) ikut installer & Store lewat `scripts\build-bridge-windows.ps1`; matikan dengan `agentAi.enabled=false`. Belum: uji SSH sungguhan, uji paket MSIX (folder kerja agen di AppData tervirtualisasi), tampilan UI, agen memanggil alat (Claude ditolak kebijakan org, Codex perlu login ulang). Rincian: [RENCANA-AGEN-AI.md](RENCANA-AGEN-AI.md) §0.1 |
 
 ### Belum dirilis (API Client ala Postman: folder, auth, script, WebSocket, runner data, impor YAML/HAR, body biner, mTLS — Windows saja)
 | Item | Status | Catatan |

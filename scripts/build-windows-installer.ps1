@@ -29,8 +29,11 @@ foreach ($a in $Arch) {
     $rid = if ($a -eq "ARM64") { "win-arm64" } else { "win-x64" }
     $out = Join-Path $win "publish\$rid"
     if (Test-Path $out) { Remove-Item $out -Recurse -Force }
+    # Jembatan MCP tab Agen AI (wajib ikut di paket)
+    & (Join-Path $PSScriptRoot "build-bridge-windows.ps1") -Arch $a
     & $dotnet publish $proj -c Release -p:Platform=$a -r $rid -p:Version=$Version "-p:GoogleClientID=$GoogleClientId" "-p:GoogleClientSecret=$("$GoogleClientSecret".Trim())" -o $out
     if ($LASTEXITCODE -ne 0) { throw "dotnet publish $a gagal" }
+    if (-not (Test-Path (Join-Path $out "goshell-bridge.exe"))) { throw "goshell-bridge.exe tidak ikut di publish $a" }
 
     $innoArch = $a.ToLower()
     & $iscc /Q "/DAppVersion=$Version" "/DArch=$innoArch" "/DSourceDir=$out" "/DOutputDir=$dist" (Join-Path $win "installer\GoShell.iss")

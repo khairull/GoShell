@@ -6,7 +6,7 @@ using System.Text.RegularExpressions;
 
 namespace GoShell;
 
-// EKSPERIMEN-AGEN-AI — teks untuk eksekusi perintah agen di tab terminal (docs/RENCANA-AGEN-AI.md §5.4).
+// AGEN-AI — teks untuk eksekusi perintah agen di tab terminal (docs/RENCANA-AGEN-AI.md §5.4).
 // Tanpa ketergantungan UI (diuji unit).
 internal static class AgentText
 {

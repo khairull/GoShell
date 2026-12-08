@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using GoShell;
 
-/// <summary>EKSPERIMEN-AGEN-AI — uji klasifikasi perintah agen (`Agent/AgentPolicy.cs`) dan teks eksekusi (`Agent/AgentText.cs`).</summary>
+/// <summary>AGEN-AI — uji klasifikasi perintah agen (`Agent/AgentPolicy.cs`) dan teks eksekusi (`Agent/AgentText.cs`).</summary>
 internal static class AgentPolicyTests
 {
     private const AgentClass R = AgentClass.ReadOnly, N = AgentClass.Normal, S = AgentClass.Sensitive, D = AgentClass.Dangerous, I = AgentClass.Interactive;

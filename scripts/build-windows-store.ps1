@@ -32,10 +32,13 @@ foreach ($a in $Arch) {
     $rid = if ($a -eq "ARM64") { "win-arm64" } else { "win-x64" }
     $pkgDir = Join-Path $app "bin\$a\Release\net10.0-windows10.0.22621.0\$rid\AppPackages"
     if (Test-Path $pkgDir) { Remove-Item $pkgDir -Recurse -Force }
+    # Jembatan MCP tab Agen AI (wajib ikut di paket)
+    & (Join-Path $PSScriptRoot "build-bridge-windows.ps1") -Arch $a
     & $dotnet publish $proj -c Release -p:Platform=$a -r $rid -p:StoreBuild=true -p:Version=$Version `
         "-p:GoogleClientID=$("$GoogleClientId".Trim())" "-p:GoogleClientSecret=$("$GoogleClientSecret".Trim())" `
         -o (Join-Path $root "apps\windows\publish\store-$rid")
     if ($LASTEXITCODE -ne 0) { throw "dotnet publish Store $a gagal" }
+    if (-not (Test-Path (Join-Path $root "apps\windows\publish\store-$rid\goshell-bridge.exe"))) { throw "goshell-bridge.exe tidak ikut di publish Store $a" }
     $msix = Get-ChildItem $pkgDir -Recurse -Filter "*_$Version.0_*.msix" | Select-Object -First 1
     if (-not $msix) { throw "Paket MSIX $a tidak ditemukan di $pkgDir" }
     Copy-Item $msix.FullName (Join-Path $stage "GoShell_$($Version).0_$($a.ToLower()).msix") -Force

@@ -61,8 +61,9 @@
 
   <ItemGroup>
     <Content Include="Assets\**" CopyToOutputDirectory="PreserveNewest" />
-    <!-- EKSPERIMEN-AGEN-AI: jembatan MCP (dibuild terpisah dengan cargo build, profil release, di experimental/goshell-bridge) -->
-    <None Include="..\..\..\experimental\goshell-bridge\target\release\goshell-bridge.exe" Condition="Exists('..\..\..\experimental\goshell-bridge\target\release\goshell-bridge.exe')" Link="goshell-bridge.exe" CopyToOutputDirectory="PreserveNewest" />
+    <!-- AGEN-AI: jembatan MCP goshell-bridge (crate Rust di bridge/, dibuild scripts\build-bridge-windows.ps1) sesuai arsitektur -->
+    <None Include="..\..\..\bridge\target\aarch64-pc-windows-msvc\release\goshell-bridge.exe" Condition="'$(Platform)' == 'ARM64' And Exists('..\..\..\bridge\target\aarch64-pc-windows-msvc\release\goshell-bridge.exe')" Link="goshell-bridge.exe" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\..\bridge\target\x86_64-pc-windows-msvc\release\goshell-bridge.exe" Condition="'$(Platform)' == 'x64' And Exists('..\..\..\bridge\target\x86_64-pc-windows-msvc\release\goshell-bridge.exe')" Link="goshell-bridge.exe" CopyToOutputDirectory="PreserveNewest" />
     <!-- goshell_core.dll sesuai arsitektur build -->
     <None Include="Native\arm64\goshell_core.dll" Condition="'$(Platform)' == 'ARM64'" Link="goshell_core.dll" CopyToOutputDirectory="PreserveNewest" />
     <None Include="Native\x64\goshell_core.dll" Condition="'$(Platform)' == 'x64'" Link="goshell_core.dll" CopyToOutputDirectory="PreserveNewest" />

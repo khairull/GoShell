@@ -6,8 +6,8 @@ using System.Text.RegularExpressions;
 
 namespace GoShell;
 
-// EKSPERIMEN-AGEN-AI — klasifikasi perintah agen AI (docs/RENCANA-AGEN-AI.md §7.1).
-// Versi eksperimen di C#; dipindah ke core Rust (ai_policy.rs) bila fitur dipertahankan.
+// AGEN-AI — klasifikasi perintah agen AI (docs/RENCANA-AGEN-AI.md §7.1).
+// Saat ini hanya di C# (Windows); dipindah ke core Rust (ai_policy.rs) saat Linux/Android menyusul.
 // Tanpa ketergantungan UI (diuji unit). Klasifikasi hanya membaca TEKS perintah (best effort, lihat §4 A3):
 // alias/fungsi/skrip di server tidak terlihat, jadi persetujuan manusia tetap pengaman utama.
 

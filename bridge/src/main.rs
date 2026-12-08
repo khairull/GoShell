@@ -1,4 +1,4 @@
-//! EKSPERIMEN-AGEN-AI — `goshell-bridge`: jembatan antara agen AI (MCP stdio) dan aplikasi GoShell (pipe lokal).
+//! AGEN-AI — `goshell-bridge`: jembatan antara agen AI (MCP stdio) dan aplikasi GoShell (pipe lokal).
 //!
 //! Bridge ini sengaja "bodoh": definisi alat, kebijakan, persetujuan, dan eksekusi semuanya ada di GoShell.
 //! Di sini hanya menerjemahkan MCP (JSON-RPC 2.0 per baris di stdin/stdout) ke protokol bridge GoShell

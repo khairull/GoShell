@@ -1,6 +1,6 @@
 namespace GoShell;
 
-// EKSPERIMEN-AGEN-AI — bagian TerminalSession yang dipakai agen AI (lihat Agent/AgentHub.cs).
+// AGEN-AI — bagian TerminalSession yang dipakai agen AI (lihat Agent/AgentHub.cs).
 internal sealed partial class TerminalSession
 {
     /// <summary>Status bila tab ini dikendalikan agen AI (null = tab biasa).</summary>

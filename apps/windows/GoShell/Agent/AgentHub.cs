@@ -13,16 +13,16 @@ using uniffi.goshell_core;
 
 namespace GoShell;
 
-// EKSPERIMEN-AGEN-AI — Bridge Host: server JSON-RPC lokal untuk goshell-bridge, alat MCP, eksekusi perintah agen di
+// AGEN-AI — Bridge Host: server JSON-RPC lokal untuk goshell-bridge, alat MCP, eksekusi perintah agen di
 // tab terminal yang terlihat, persetujuan, ambil alih, kill switch, audit (docs/RENCANA-AGEN-AI.md §5).
 // Semua status agen diakses di thread UI, kecuali Output() (thread PTY) yang hanya menyentuh TabState.Tail di bawah lock.
 internal static class AgentHub
 {
-    public const string SettingKey = "experiment.agentAi";
+    public const string SettingKey = "agentAi.enabled";
 
-    /// <summary>Fitur eksperimen aktif: env GOSHELL_EXPERIMENT_AI=1 atau pengaturan lokal experiment.agentAi=true.</summary>
+    /// <summary>Fitur Agen AI aktif secara bawaan; dimatikan lewat env GOSHELL_AGENT_AI=0 atau pengaturan lokal agentAi.enabled=false.</summary>
     public static bool Enabled =>
-        Environment.GetEnvironmentVariable("GOSHELL_EXPERIMENT_AI") == "1" || Settings.Bool(SettingKey, false);
+        Environment.GetEnvironmentVariable("GOSHELL_AGENT_AI") != "0" && Settings.Bool(SettingKey, true);
 
     /// <summary>Satu agen yang diluncurkan dari tab Agen AI (satu token).</summary>
     internal sealed class Ctx

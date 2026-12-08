@@ -54,15 +54,15 @@ jangan dicetak atau di-commit).
   Partner Center dikerjakan di panel browser bawaan aplikasi (pengguna login sendiri); bundle besar diunggah pengguna;
   konfirmasi sebelum *Submit for certification*. Rilis Store berikutnya: sertakan pembaruan in-app via `StoreContext`.
 
-## Eksperimen Agen AI (branch `eksperimen/agen-ai` saja)
-Worktree ini berisi eksperimen fitur Agen AI ([docs/RENCANA-AGEN-AI.md](docs/RENCANA-AGEN-AI.md) §0). Aturan: jangan
-ubah `core/` atau format vault; kode baru hanya di `apps/windows/GoShell/Agent/` dan `experimental/goshell-bridge/`;
-sambungan ke kode lama ditandai `EKSPERIMEN-AGEN-AI` dan aktif hanya bila `GOSHELL_EXPERIMENT_AI=1` atau pengaturan
-eksperimen dinyalakan; tanpa naik versi/rilis. `Core/Generated` & `Native/` disalin dari worktree `windows` (tidak perlu
-build core).
-Uji: `dotnet run --project apps/windows/GoShell.Tests` (termasuk `AgentPolicyTests`); `cargo build --release` di
-`experimental/goshell-bridge`; app Debug dengan `GOSHELL_EXPERIMENT_AI=1`, `GOSHELL_DEMO_AGENT=1|codex|antigravity` (buka tab agen),
-`GOSHELL_DEMO_AGENT_APPROVE=1|0` (persetujuan otomatis, Debug + demo saja), server semu `wsl-lokal` (Debug + demo saja).
+## Agen AI (fitur bawaan Windows)
+Tab "Agen AI — Claude Code / Codex / Antigravity" ([docs/RENCANA-AGEN-AI.md](docs/RENCANA-AGEN-AI.md) §0). Kode di
+`apps/windows/GoShell/Agent/` + crate `bridge/` (goshell-bridge, tanpa dependensi core); titik sambung ke kode lama
+ditandai `AGEN-AI`. Aktif bawaan; dimatikan dengan `agentAi.enabled=false` di settings.json lokal atau `GOSHELL_AGENT_AI=0`.
+Core & format vault tidak dipakai untuk fitur ini (kebijakan di C#, pengaturan lokal) sampai port Linux (§0.2).
+Build bridge: `scripts\build-bridge-windows.ps1 [-Arch x64]` (dipanggil otomatis script installer/Store).
+Uji: `dotnet run --project apps/windows/GoShell.Tests` (termasuk `AgentPolicyTests`); app Debug dengan
+`GOSHELL_DEMO_AGENT=1|codex|antigravity` (buka tab agen), `GOSHELL_DEMO_AGENT_APPROVE=1|0` (persetujuan otomatis, Debug + demo
+saja), server semu `wsl-lokal` (Debug + demo saja).
 Tab Antigravity menyunting entri `goshell` di `~/.gemini/config/mcp_config.json` milik pengguna (dicabut saat tab ditutup) —
 jangan ubah entri lain di berkas itu. Konfigurasi agen AI hanya milik akun pengguna: jangan masukkan ke `TeamBundle`; host/aset
 Team tetap boleh dipakai agen.

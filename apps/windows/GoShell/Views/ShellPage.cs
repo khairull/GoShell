@@ -353,7 +353,7 @@ internal sealed class ShellPage : Grid
         var home = TabChip(M.ActiveSessionId == null, Ui.Icon(G.Apps, 13), M.ShowHome, null);
         ToolTipService.SetToolTip(home, "Daftar host (Ctrl+Shift+0)");
         var tabs = Ui.Row(6);
-        // EKSPERIMEN-AGEN-AI: tab agen + tab server yang dikendalikannya dikelompokkan dalam satu bingkai
+        // AGEN-AI: tab agen + tab server yang dikendalikannya dikelompokkan dalam satu bingkai
         var agentGroups = AgentHub.Enabled ? AgentHub.Groups(M.Sessions) : [];
         var grouped = agentGroups.SelectMany(g => g.Tabs).ToHashSet();
         for (int i = 0; i < M.Sessions.Count; i++)
@@ -460,12 +460,12 @@ internal sealed class ShellPage : Grid
         serial.Click += (_, _) => _ = ConnectDialogs.Serial();
         addMenu.Items.Add(telnet);
         addMenu.Items.Add(serial);
-        if (AgentHub.Enabled) // EKSPERIMEN-AGEN-AI
+        if (AgentHub.Enabled) // AGEN-AI
         {
             addMenu.Items.Add(new MenuFlyoutSeparator());
             foreach (var (agentId, agentLabel) in AgentLauncher.Agents)
             {
-                var agentItem = new MenuFlyoutItem { Text = $"Agen AI — {agentLabel} (eksperimen)", Icon = new FontIcon { Glyph = "" } };
+                var agentItem = new MenuFlyoutItem { Text = $"Agen AI — {agentLabel}", Icon = new FontIcon { Glyph = "" } };
                 agentItem.Click += (_, _) => { if (AgentLauncher.Open(M, agentId) is { } err) M.Flash(err); };
                 addMenu.Items.Add(agentItem);
             }
@@ -482,7 +482,7 @@ internal sealed class ShellPage : Grid
         _tabStrip.BorderThickness = new Thickness(0, 0, 0, 1);
     }
 
-    /// <summary>EKSPERIMEN-AGEN-AI: bingkai kelompok satu agen — label agen + jumlah server, lalu tab agen dan tab servernya.</summary>
+    /// <summary>AGEN-AI: bingkai kelompok satu agen — label agen + jumlah server, lalu tab agen dan tab servernya.</summary>
     private UIElement AgentGroup(AgentHub.Ctx ctx, List<TerminalSession> groupTabs)
     {
         var color = AgentHub.ColorOf(ctx);
@@ -537,7 +537,7 @@ internal sealed class ShellPage : Grid
             mark = Ui.Row(4, mark, Ui.Icon("", 10, Theme.Brush(Theme.Orange)));
         // Penanda rekam sesi (merah) agar selalu terlihat bahwa output sedang disimpan ke file
         if (s.Recording) mark = Ui.Row(4, mark, new Border { Width = 7, Height = 7, CornerRadius = new CornerRadius(4), Background = Theme.Brush("#E5484D") }.With(b => ToolTipService.SetToolTip(b, $"Merekam ke {s.RecordingPath}")));
-        // EKSPERIMEN-AGEN-AI: lencana tab yang dikendalikan agen / tab agen
+        // AGEN-AI: lencana tab yang dikendalikan agen / tab agen
         if (AgentHub.Badge(s) is { } ab)
             mark = Ui.Row(4, mark, new Border { CornerRadius = new CornerRadius(4), Padding = new Thickness(5, 0, 5, 1), Background = Theme.Brush(ab.Color, 0.2), Child = Ui.Text(ab.Text, 10, FontWeights.SemiBold, Theme.Brush(ab.Color)) });
         var title = Ui.Text(s.Title, 12, FontWeights.Medium, active ? Theme.Text : Theme.Text2).With(t => t.MaxWidth = 150);
@@ -549,7 +549,7 @@ internal sealed class ShellPage : Grid
             + (index < 9 ? $"  ·  Ctrl+Shift+{index + 1}" : "");
         if (s.IsLocal) tip = s.Local!.Name + (index < 9 ? $"  ·  Ctrl+Shift+{index + 1}" : "");
         var chip = TabChip(active, Ui.Row(7, mark, title, close), () => M.Activate(s), tip);
-        if (AgentHub.Badge(s) is { } ab2) { chip.BorderBrush = Theme.Brush(ab2.Color, 0.8); chip.BorderThickness = new Thickness(1.5); } // EKSPERIMEN-AGEN-AI
+        if (AgentHub.Badge(s) is { } ab2) { chip.BorderBrush = Theme.Brush(ab2.Color, 0.8); chip.BorderThickness = new Thickness(1.5); } // AGEN-AI
         var menu = new MenuFlyout();
         void Item(string t, Action a) { var i = new MenuFlyoutItem { Text = t }; i.Click += (_, _) => a(); menu.Items.Add(i); }
         Item(s.IsLocal ? "Buka ulang" : s.State == TerminalSession.Status.Reconnecting ? "Sambung ulang sekarang" : "Sambung ulang", s.Reconnect);
@@ -582,7 +582,7 @@ internal sealed class ShellPage : Grid
             Item("Upload file ke folder terminal…", () => _ = TerminalTransfer.Upload(s));
             Item("Download dari folder terminal…", () => _ = TerminalTransfer.Download(s));
         }
-        // EKSPERIMEN-AGEN-AI: kendali manusia atas agen
+        // AGEN-AI: kendali manusia atas agen
         if (s.Agent is { } agentState)
         {
             menu.Items.Add(new MenuFlyoutSeparator());

@@ -354,7 +354,7 @@
     return true;
   });
 
-  // EKSPERIMEN-AGEN-AI: penanda selesai perintah agen AI (OSC 133 C/D + nonce acak per perintah).
+  // AGEN-AI: penanda selesai perintah agen AI (OSC 133 C/D + nonce acak per perintah).
   // Output = isi layar antara penanda C dan D (dibaca dari buffer xterm, bukan aliran mentah ConPTY).
   const agent = { nonce: '', start: null };
   function agentLines(from, to) {
@@ -463,7 +463,7 @@
       case 'focus': term.focus(); refit(); break;
       case 'fit': refit(); break;
       case 'acceptAc': if (ac.items.length) accept(ac.index); break;
-      // EKSPERIMEN-AGEN-AI
+      // AGEN-AI
       case 'agentExpect': agent.nonce = m.nonce || ''; if (agent.start) agent.start.dispose(); agent.start = null; break;
       case 'agentRead': {
         const bb = term.buffer.active;

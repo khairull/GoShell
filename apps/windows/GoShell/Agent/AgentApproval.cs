@@ -8,7 +8,7 @@ using Microsoft.UI.Xaml.Media;
 
 namespace GoShell;
 
-// EKSPERIMEN-AGEN-AI — kartu persetujuan perintah agen (docs/RENCANA-AGEN-AI.md §7.3). MVP: hanya di desktop,
+// AGEN-AI — kartu persetujuan perintah agen (docs/RENCANA-AGEN-AI.md §7.3). MVP: hanya di desktop,
 // mode "tanya" untuk semua perintah. Perintah bisa diedit sebelum dijalankan; kedaluwarsa 5 menit = ditolak.
 internal static class AgentApproval
 {
