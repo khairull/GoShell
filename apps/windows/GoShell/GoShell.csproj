@@ -61,6 +61,8 @@
 
   <ItemGroup>
     <Content Include="Assets\**" CopyToOutputDirectory="PreserveNewest" />
+    <!-- EKSPERIMEN-AGEN-AI: jembatan MCP (dibuild terpisah dengan cargo build, profil release, di experimental/goshell-bridge) -->
+    <None Include="..\..\..\experimental\goshell-bridge\target\release\goshell-bridge.exe" Condition="Exists('..\..\..\experimental\goshell-bridge\target\release\goshell-bridge.exe')" Link="goshell-bridge.exe" CopyToOutputDirectory="PreserveNewest" />
     <!-- goshell_core.dll sesuai arsitektur build -->
     <None Include="Native\arm64\goshell_core.dll" Condition="'$(Platform)' == 'ARM64'" Link="goshell_core.dll" CopyToOutputDirectory="PreserveNewest" />
     <None Include="Native\x64\goshell_core.dll" Condition="'$(Platform)' == 'x64'" Link="goshell_core.dll" CopyToOutputDirectory="PreserveNewest" />

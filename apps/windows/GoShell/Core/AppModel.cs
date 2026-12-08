@@ -353,6 +353,9 @@ internal sealed partial class AppModel
         // GOSHELL_DEMO_LOCAL=powershell|cmd|wsl|pwsh : buka terminal lokal (GOSHELL_DEMO_RUN dikirim setelah siap)
         if (Environment.GetEnvironmentVariable("GOSHELL_DEMO_LOCAL") is { Length: > 0 } ls)
             OpenLocalTerminal(LocalShell.Available.FirstOrDefault(x => x.Id == ls), Environment.GetEnvironmentVariable("GOSHELL_DEMO_RUN"));
+        // EKSPERIMEN-AGEN-AI: GOSHELL_DEMO_AGENT=1|claude|codex|antigravity membuka tab Agen AI
+        if (Environment.GetEnvironmentVariable("GOSHELL_DEMO_AGENT") is { Length: > 0 } demoAgent && AgentHub.Enabled &&
+            AgentLauncher.Open(this, demoAgent == "1" ? "claude" : demoAgent) is { } agentErr) Flash(agentErr);
         if (Environment.GetEnvironmentVariable("GOSHELL_DEMO_CONNECT") == "1" && Hosts.FirstOrDefault(x => x.Label == "server-tes") is { } t)
         {
             Connect([t.Id], Environment.GetEnvironmentVariable("GOSHELL_DEMO_RUN"));

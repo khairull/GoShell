@@ -17,6 +17,10 @@ internal sealed record LocalShell(string Id, string Name, string Path, string Ar
     /// <summary>Tujuan untuk audit (mis. telnet://10.0.0.1:23, COM3 9600 8N1).</summary>
     public string? Target { get; init; }
 
+    // EKSPERIMEN-AGEN-AI: tab Agen AI butuh variabel lingkungan & folder kerja sendiri
+    public IReadOnlyDictionary<string, string>? Env { get; init; }
+    public string? WorkDir { get; init; }
+
     /// <summary>Shell yang terpasang di PC ini, urutan pertama = bawaan.</summary>
     public static IReadOnlyList<LocalShell> Available
     {

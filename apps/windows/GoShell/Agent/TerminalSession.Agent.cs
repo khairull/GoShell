@@ -1,0 +1,25 @@
+namespace GoShell;
+
+// EKSPERIMEN-AGEN-AI — bagian TerminalSession yang dipakai agen AI (lihat Agent/AgentHub.cs).
+internal sealed partial class TerminalSession
+{
+    /// <summary>Status bila tab ini dikendalikan agen AI (null = tab biasa).</summary>
+    internal AgentHub.TabState? Agent { get; set; }
+
+    /// <summary>Terminal sudah siap menerima ketikan (xterm siap & data pertama diterima).</summary>
+    internal bool AgentReady => _ready && _gotData && _pty != null;
+
+    /// <summary>Beri tahu term.js nonce penanda selesai yang sedang ditunggu.</summary>
+    internal void AgentExpect(string nonce) => Post(new { t = "agentExpect", nonce });
+
+    /// <summary>Ketik teks perintah agen ke proses (terlihat di layar seperti ketikan); ikut dilacak pengaman sudo.</summary>
+    internal void AgentType(string text)
+    {
+        TrackSudoCommandInput(text);
+        _pty?.Write(text);
+    }
+
+    internal void AgentInterrupt() => _pty?.Write("\u0003");
+
+    internal void AgentRead(string requestId, int lines) => Post(new { t = "agentRead", id = requestId, lines });
+}

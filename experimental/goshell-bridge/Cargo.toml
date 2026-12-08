@@ -1,0 +1,18 @@
+[package]
+name = "goshell-bridge"
+version = "0.0.1"
+edition = "2024"
+description = "EKSPERIMEN-AGEN-AI: jembatan MCP stdio ⇄ pipe GoShell (tanpa dependensi core)"
+license = "MIT"
+publish = false
+
+# Crate mandiri: bukan bagian dari workspace core
+[workspace]
+
+[dependencies]
+serde_json = "1"
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true

@@ -354,6 +354,44 @@
     return true;
   });
 
+  // EKSPERIMEN-AGEN-AI: penanda selesai perintah agen AI (OSC 133 C/D + nonce acak per perintah).
+  // Output = isi layar antara penanda C dan D (dibaca dari buffer xterm, bukan aliran mentah ConPTY).
+  const agent = { nonce: '', start: null };
+  function agentLines(from, to) {
+    const b = term.buffer.active;
+    const out = [];
+    for (let y = from; y <= to; y++) {
+      const l = b.getLine(y);
+      if (!l) continue;
+      let s = l.translateToString(true);
+      if (y === to && b.baseY + b.cursorY === to) s = s.slice(0, b.cursorX).replace(/\s+$/, '');
+      if (l.isWrapped && out.length) out[out.length - 1] += s; else out.push(s);
+    }
+    while (out.length && out[out.length - 1] === '') out.pop();
+    return out.join('\n');
+  }
+  term.parser.registerOscHandler(133, (data) => {
+    const p = data.split(';');
+    if (!agent.nonce) return false;
+    if (p[0] === 'C' && p[1] === agent.nonce) {
+      if (agent.start) agent.start.dispose();
+      agent.start = term.registerMarker(0);
+      return true;
+    }
+    if (p[0] === 'D' && p[2] === agent.nonce) {
+      const b = term.buffer.active;
+      const end = b.baseY + b.cursorY;
+      let from = agent.start && !agent.start.isDisposed ? agent.start.line : 0;
+      let truncated = !agent.start || agent.start.isDisposed;
+      if (end - from > 3000) { from = end - 3000; truncated = true; }
+      post({ t: 'agentDone', nonce: agent.nonce, code: p[1] || '', text: agentLines(from, end), truncated });
+      if (agent.start) agent.start.dispose();
+      agent.nonce = ''; agent.start = null;
+      return true;
+    }
+    return false;
+  });
+
   // Fokus panel (split pane): beri tahu app agar panel ini menjadi sesi aktif
   if (term.textarea) term.textarea.addEventListener('focus', () => post({ t: 'focused' }));
   term.onTitleChange((s) => post({ t: 'title', s }));
@@ -425,6 +463,14 @@
       case 'focus': term.focus(); refit(); break;
       case 'fit': refit(); break;
       case 'acceptAc': if (ac.items.length) accept(ac.index); break;
+      // EKSPERIMEN-AGEN-AI
+      case 'agentExpect': agent.nonce = m.nonce || ''; if (agent.start) agent.start.dispose(); agent.start = null; break;
+      case 'agentRead': {
+        const bb = term.buffer.active;
+        const end = bb.baseY + bb.cursorY;
+        post({ t: 'agentScreen', id: m.id, text: agentLines(Math.max(0, end - (m.lines || 100) + 1), end) });
+        break;
+      }
     }
   });
 

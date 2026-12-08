@@ -4,6 +4,12 @@ Diperbarui: 2026-12-06. Legenda: ✅ selesai & teruji · 🟡 terkompilasi, **be
 
 Microsoft Store: **GoShell SSH Client** (`9NLMVVDMN0VZ`) — v0.7.7 terbit; **v0.8.2 dikirim ke sertifikasi 2026-12-01**.
 
+### Eksperimen (Agen AI di terminal — Windows dulu; rancangan mencakup Linux & Android)
+| Item | Status | Catatan |
+|---|---|---|
+| Rencana teknis agen AI v0.2 (CLI resmi + jembatan MCP ke tab server, kebijakan izin, aturan Team, remote Android lewat SSH + jalur alternatif) | ⬜ rancangan | [RENCANA-AGEN-AI.md](RENCANA-AGEN-AI.md) — direvisi 2026-12-08 setelah reviu (model ancaman, kelas Sensitif, MVP diperkecil); belum ada kode; keputusan terbuka di §17 |
+| Eksperimen MVP agen AI (branch `eksperimen/agen-ai`): tab Claude Code / Codex / Antigravity, `goshell-bridge` MCP, alat daftar_server/jalankan/baca_layar/status_tab, persetujuan, kebijakan perintah | 🟡 terkompilasi; eksekusi teruji di tab WSL lokal, 141 kasus kebijakan lolos (85/85 tes C#) | Antigravity: bridge tersambung & entri MCP global dicabut saat tutup. Konfigurasi agen hanya di akun pengguna (tidak dibagikan ke Team); host Team tetap bisa dipakai agen. Tab dikelompokkan per agen + server yang diaksesnya. Belum: uji SSH sungguhan, tampilan UI, agen memanggil alat (Claude ditolak kebijakan org, Codex perlu login ulang). Rincian: [RENCANA-AGEN-AI.md](RENCANA-AGEN-AI.md) §0.1 |
+
 ### Belum dirilis (API Client ala Postman: folder, auth, script, WebSocket, runner data, impor YAML/HAR, body biner, mTLS — Windows saja)
 | Item | Status | Catatan |
 |---|---|---|
@@ -384,6 +390,7 @@ Microsoft Store: **GoShell SSH Client** (`9NLMVVDMN0VZ`) — v0.7.7 terbit; **v0
 3. Installer ARM64 0.8.x belum dibuat ulang (installer x64 terbaru: 0.8.2).
 4. Rilis Store berikutnya: sertakan pembaruan otomatis in-app versi Store (`StoreContext`) — lihat bagian Microsoft Store di README.
 5. Uji TLS PostgreSQL: `scripts/test-docker.ps1` (butuh Docker Desktop yang berfungsi).
+6. Agen AI di terminal: putuskan hal terbuka di `docs/RENCANA-AGEN-AI.md` §17, lalu mulai tahap 1 (core `ai_policy`/`ai_store`).
 
 ## Cara menguji ulang
 

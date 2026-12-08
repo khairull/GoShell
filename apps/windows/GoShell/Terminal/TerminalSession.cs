@@ -15,7 +15,7 @@ using uniffi.goshell_core;
 namespace GoShell;
 
 /// <summary>Satu tab terminal = satu proses ssh.exe di dalam ConPTY, ditampilkan oleh xterm.js (WebView2).</summary>
-internal sealed class TerminalSession
+internal sealed partial class TerminalSession // EKSPERIMEN-AGEN-AI: partial (Agent/TerminalSession.Agent.cs)
 {
     public enum Status { Connecting, Connected, Reconnecting, Disconnected }
 
@@ -136,6 +136,7 @@ internal sealed class TerminalSession
                 // Broadcast (multi-exec): ketikan di terminal aktif ikut dikirim ke target — kecuali balasan otomatis
                 // terminal (laporan kursor dsb.) yang hanya relevan untuk server panel ini
                 var auto = m.TryGetProperty("auto", out var au) && au.ValueKind == JsonValueKind.True;
+                if (!auto && Agent != null) AgentHub.UserTyped(this, input); // EKSPERIMEN-AGEN-AI: ketikan pengguna = jawab prompt / ambil alih
                 if (!auto && _model.Broadcast && _model.ActiveSessionId == Id)
                     foreach (var target in _model.BroadcastTargets(this)) target.ReceiveBroadcast(input);
                 break;
@@ -185,6 +186,8 @@ internal sealed class TerminalSession
                 if (IsLocal) Post(new { t = "paste", d = string.Join(" ", dropped.Select(p => p.Contains(' ') ? $"\"{p}\"" : p)) });
                 else _ = _model.UploadToTerminal(this, dropped);
                 break;
+            case "agentDone": AgentHub.Done(this, m); break;   // EKSPERIMEN-AGEN-AI
+            case "agentScreen": AgentHub.Screen(m); break;     // EKSPERIMEN-AGEN-AI
             case "cwd":
                 var path = m.GetProperty("path").GetString();
                 if (!string.IsNullOrEmpty(path) && path != Cwd) { Cwd = path; _model.TerminalCwdChanged(this); }
@@ -438,6 +441,7 @@ internal sealed class TerminalSession
             env["TERM"] = "xterm-256color";
             env["COLORTERM"] = "truecolor";
             env["TERM_PROGRAM"] = "GoShell";
+            if (shell.Env != null) foreach (var (k, v) in shell.Env) env[k] = v; // EKSPERIMEN-AGEN-AI: env tab agen
             try
             {
                 ITerminalBackend pty;
@@ -447,7 +451,7 @@ internal sealed class TerminalSession
                     pty = make(_cols, _rows);
                     _model.Audit(shell.Path + ".open", shell.Target ?? shell.Name);
                 }
-                else pty = PtyProcess.Start(shell.CommandLine, env, _cols, _rows, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
+                else pty = PtyProcess.Start(shell.CommandLine, env, _cols, _rows, shell.WorkDir ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)); // EKSPERIMEN-AGEN-AI: WorkDir
                 pty.Output += OnOutput;
                 pty.Exited += code => _dq.TryEnqueue(() => { if (_pty == pty) Ended(code); });
                 _pty = pty;
@@ -506,6 +510,7 @@ internal sealed class TerminalSession
     private void OnOutput(string s)
     {
         _recorder?.Write(s);
+        if (Agent != null) AgentHub.Output(this, s); // EKSPERIMEN-AGEN-AI
         lock (_pending)
         {
             _pending.Append(s);
@@ -675,6 +680,7 @@ internal sealed class TerminalSession
     {
         if (_terminated) return;
         _terminated = true;
+        AgentHub.Closed(this); // EKSPERIMEN-AGEN-AI
         _reconnectCts?.Cancel();
         _reconnectCts?.Dispose();
         _reconnectCts = null;

@@ -353,7 +353,16 @@ internal sealed class ShellPage : Grid
         var home = TabChip(M.ActiveSessionId == null, Ui.Icon(G.Apps, 13), M.ShowHome, null);
         ToolTipService.SetToolTip(home, "Daftar host (Ctrl+Shift+0)");
         var tabs = Ui.Row(6);
-        for (int i = 0; i < M.Sessions.Count; i++) tabs.Children.Add(SessionTab(M.Sessions[i], i));
+        // EKSPERIMEN-AGEN-AI: tab agen + tab server yang dikendalikannya dikelompokkan dalam satu bingkai
+        var agentGroups = AgentHub.Enabled ? AgentHub.Groups(M.Sessions) : [];
+        var grouped = agentGroups.SelectMany(g => g.Tabs).ToHashSet();
+        for (int i = 0; i < M.Sessions.Count; i++)
+        {
+            var s = M.Sessions[i];
+            if (!grouped.Contains(s)) { tabs.Children.Add(SessionTab(s, i)); continue; }
+            var g = agentGroups.FirstOrDefault(x => x.Tabs[0] == s);
+            if (g.Ctx != null) tabs.Children.Add(AgentGroup(g.Ctx, g.Tabs));
+        }
         var tabScroll = new ScrollViewer
         {
             Content = tabs, HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
@@ -451,6 +460,16 @@ internal sealed class ShellPage : Grid
         serial.Click += (_, _) => _ = ConnectDialogs.Serial();
         addMenu.Items.Add(telnet);
         addMenu.Items.Add(serial);
+        if (AgentHub.Enabled) // EKSPERIMEN-AGEN-AI
+        {
+            addMenu.Items.Add(new MenuFlyoutSeparator());
+            foreach (var (agentId, agentLabel) in AgentLauncher.Agents)
+            {
+                var agentItem = new MenuFlyoutItem { Text = $"Agen AI — {agentLabel} (eksperimen)", Icon = new FontIcon { Glyph = "" } };
+                agentItem.Click += (_, _) => { if (AgentLauncher.Open(M, agentId) is { } err) M.Flash(err); };
+                addMenu.Items.Add(agentItem);
+            }
+        }
         add.Flyout = addMenu;
         ToolTipService.SetToolTip(add, $"Terminal lokal — {LocalShell.Default.Name} (Ctrl+Shift+T)");
         var tabsAndAdd = Ui.Columns("*,Auto", 6, tabScroll, add);
@@ -461,6 +480,33 @@ internal sealed class ShellPage : Grid
         _tabStrip.Background = Theme.Dark ? Theme.Brush("#0D1117") : Theme.Brush("#EEF1F5");
         _tabStrip.BorderBrush = Theme.Ink(0.07);
         _tabStrip.BorderThickness = new Thickness(0, 0, 0, 1);
+    }
+
+    /// <summary>EKSPERIMEN-AGEN-AI: bingkai kelompok satu agen — label agen + jumlah server, lalu tab agen dan tab servernya.</summary>
+    private UIElement AgentGroup(AgentHub.Ctx ctx, List<TerminalSession> groupTabs)
+    {
+        var color = AgentHub.ColorOf(ctx);
+        var servers = groupTabs.Where(t => t != ctx.AgentTab).ToList();
+        var working = servers.Count(t => t.Agent?.Current != null);
+        var headerText = servers.Count == 0 ? $"🤖 {ctx.Label}" : $"🤖 {ctx.Label} · {servers.Count} server" + (working > 0 ? $" · {working} bekerja" : "");
+        var header = Ui.Plain(Ui.Text(headerText, 11, FontWeights.SemiBold, Theme.Brush(color)), () => { if (ctx.AgentTab != null) M.Activate(ctx.AgentTab); }, new Thickness(6, 0, 4, 0));
+        header.Height = 30;
+        ToolTipService.SetToolTip(header, servers.Count == 0
+            ? $"Agen {ctx.Label} — belum mengakses server"
+            : $"Agen {ctx.Label} mengakses:\n" + string.Join("\n", servers.Select(t => "• " + t.Title + (t.Agent?.TakenOver == true ? " (diambil alih)" : t.Agent?.Current != null ? " (bekerja)" : ""))));
+        var menu = new MenuFlyout();
+        var stop = new MenuFlyoutItem { Text = $"Hentikan agen {ctx.Label} (cabut akses ke semua server)" };
+        stop.Click += (_, _) => AgentHub.Stop(ctx);
+        menu.Items.Add(stop);
+        header.ContextFlyout = menu;
+        var row = Ui.Row(4, header);
+        foreach (var t in groupTabs) row.Children.Add(SessionTab(t, M.Sessions.IndexOf(t)));
+        return new Border
+        {
+            Child = row, Padding = new Thickness(2, 2, 3, 2), CornerRadius = new CornerRadius(8),
+            Background = Theme.Brush(color, 0.08), BorderBrush = Theme.Brush(color, 0.5), BorderThickness = new Thickness(1),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
     }
 
     private static Button TabChip(bool active, UIElement content, Action select, string? tip)
@@ -491,6 +537,9 @@ internal sealed class ShellPage : Grid
             mark = Ui.Row(4, mark, Ui.Icon("", 10, Theme.Brush(Theme.Orange)));
         // Penanda rekam sesi (merah) agar selalu terlihat bahwa output sedang disimpan ke file
         if (s.Recording) mark = Ui.Row(4, mark, new Border { Width = 7, Height = 7, CornerRadius = new CornerRadius(4), Background = Theme.Brush("#E5484D") }.With(b => ToolTipService.SetToolTip(b, $"Merekam ke {s.RecordingPath}")));
+        // EKSPERIMEN-AGEN-AI: lencana tab yang dikendalikan agen / tab agen
+        if (AgentHub.Badge(s) is { } ab)
+            mark = Ui.Row(4, mark, new Border { CornerRadius = new CornerRadius(4), Padding = new Thickness(5, 0, 5, 1), Background = Theme.Brush(ab.Color, 0.2), Child = Ui.Text(ab.Text, 10, FontWeights.SemiBold, Theme.Brush(ab.Color)) });
         var title = Ui.Text(s.Title, 12, FontWeights.Medium, active ? Theme.Text : Theme.Text2).With(t => t.MaxWidth = 150);
         var close = Ui.IconBtn(G.Close, "Tutup tab (Ctrl+Shift+W)", () => M.Close(s), size: 8);
         close.Padding = new Thickness(4);
@@ -500,6 +549,7 @@ internal sealed class ShellPage : Grid
             + (index < 9 ? $"  ·  Ctrl+Shift+{index + 1}" : "");
         if (s.IsLocal) tip = s.Local!.Name + (index < 9 ? $"  ·  Ctrl+Shift+{index + 1}" : "");
         var chip = TabChip(active, Ui.Row(7, mark, title, close), () => M.Activate(s), tip);
+        if (AgentHub.Badge(s) is { } ab2) { chip.BorderBrush = Theme.Brush(ab2.Color, 0.8); chip.BorderThickness = new Thickness(1.5); } // EKSPERIMEN-AGEN-AI
         var menu = new MenuFlyout();
         void Item(string t, Action a) { var i = new MenuFlyoutItem { Text = t }; i.Click += (_, _) => a(); menu.Items.Add(i); }
         Item(s.IsLocal ? "Buka ulang" : s.State == TerminalSession.Status.Reconnecting ? "Sambung ulang sekarang" : "Sambung ulang", s.Reconnect);
@@ -531,6 +581,19 @@ internal sealed class ShellPage : Grid
             Item(s.Cwd != null ? $"Buka SFTP di {s.Cwd}" : "Buka SFTP", () => _ = M.OpenSftpHere(s));
             Item("Upload file ke folder terminal…", () => _ = TerminalTransfer.Upload(s));
             Item("Download dari folder terminal…", () => _ = TerminalTransfer.Download(s));
+        }
+        // EKSPERIMEN-AGEN-AI: kendali manusia atas agen
+        if (s.Agent is { } agentState)
+        {
+            menu.Items.Add(new MenuFlyoutSeparator());
+            if (agentState.TakenOver) Item("Kembalikan ke agen", () => AgentHub.GiveBack(s));
+            else if (agentState.Current != null) Item("Batalkan perintah agen (Ctrl+C)", () => AgentHub.Interrupt(s));
+            Item($"Hentikan agen {agentState.Owner.Label}", () => AgentHub.Stop(agentState.Owner));
+        }
+        else if (AgentHub.AgentOf(s) is { } agentCtx)
+        {
+            menu.Items.Add(new MenuFlyoutSeparator());
+            Item($"Hentikan agen {agentCtx.Label} (cabut akses ke server)", () => AgentHub.Stop(agentCtx));
         }
         menu.Items.Add(new MenuFlyoutSeparator());
         Item("Tutup", () => M.Close(s));

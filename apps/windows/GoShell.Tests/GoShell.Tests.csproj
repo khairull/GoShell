@@ -27,5 +27,8 @@
     <Compile Include="..\GoShell\Core\ApiScripts.cs" Link="ApiScripts.cs" />
     <Compile Include="..\GoShell\Core\ApiRunData.cs" Link="ApiRunData.cs" />
     <Compile Include="..\GoShell\Core\ApiImporters.cs" Link="ApiImporters.cs" />
+    <!-- EKSPERIMEN-AGEN-AI -->
+    <Compile Include="..\GoShell\Agent\AgentPolicy.cs" Link="AgentPolicy.cs" />
+    <Compile Include="..\GoShell\Agent\AgentText.cs" Link="AgentText.cs" />
   </ItemGroup>
 </Project>

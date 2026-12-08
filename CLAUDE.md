@@ -53,3 +53,16 @@ jangan dicetak atau di-commit).
 - Microsoft Store: produk **GoShell SSH Client** (`9NLMVVDMN0VZ`), langkah & teks di [docs/STORE-LISTING.md](docs/STORE-LISTING.md).
   Partner Center dikerjakan di panel browser bawaan aplikasi (pengguna login sendiri); bundle besar diunggah pengguna;
   konfirmasi sebelum *Submit for certification*. Rilis Store berikutnya: sertakan pembaruan in-app via `StoreContext`.
+
+## Eksperimen Agen AI (branch `eksperimen/agen-ai` saja)
+Worktree ini berisi eksperimen fitur Agen AI ([docs/RENCANA-AGEN-AI.md](docs/RENCANA-AGEN-AI.md) §0). Aturan: jangan
+ubah `core/` atau format vault; kode baru hanya di `apps/windows/GoShell/Agent/` dan `experimental/goshell-bridge/`;
+sambungan ke kode lama ditandai `EKSPERIMEN-AGEN-AI` dan aktif hanya bila `GOSHELL_EXPERIMENT_AI=1` atau pengaturan
+eksperimen dinyalakan; tanpa naik versi/rilis. `Core/Generated` & `Native/` disalin dari worktree `windows` (tidak perlu
+build core).
+Uji: `dotnet run --project apps/windows/GoShell.Tests` (termasuk `AgentPolicyTests`); `cargo build --release` di
+`experimental/goshell-bridge`; app Debug dengan `GOSHELL_EXPERIMENT_AI=1`, `GOSHELL_DEMO_AGENT=1|codex|antigravity` (buka tab agen),
+`GOSHELL_DEMO_AGENT_APPROVE=1|0` (persetujuan otomatis, Debug + demo saja), server semu `wsl-lokal` (Debug + demo saja).
+Tab Antigravity menyunting entri `goshell` di `~/.gemini/config/mcp_config.json` milik pengguna (dicabut saat tab ditutup) —
+jangan ubah entri lain di berkas itu. Konfigurasi agen AI hanya milik akun pengguna: jangan masukkan ke `TeamBundle`; host/aset
+Team tetap boleh dipakai agen.
