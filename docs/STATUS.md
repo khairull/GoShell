@@ -1,10 +1,10 @@
-# Status Implementasi — GoShell v0.8.4
+# Status Implementasi — GoShell v0.8.5
 
-Diperbarui: 2026-12-06. Legenda: ✅ selesai & teruji · 🟡 terkompilasi, **belum diuji end-to-end** · ⬜ belum dikerjakan
+Diperbarui: 2026-12-08. Legenda: ✅ selesai & teruji · 🟡 terkompilasi, **belum diuji end-to-end** · ⬜ belum dikerjakan
 
 Microsoft Store: **GoShell SSH Client** (`9NLMVVDMN0VZ`) — v0.7.7 terbit; **v0.8.2 dikirim ke sertifikasi 2026-12-01**.
 
-### Belum dirilis — Agen AI di terminal (fitur bawaan Windows; Linux & Android menyusul)
+### v0.8.5 — Agen AI di terminal (fitur bawaan Windows; Linux & Android menyusul)
 | Item | Status | Catatan |
 |---|---|---|
 | Rencana teknis agen AI v0.4 (CLI resmi + jembatan MCP ke tab server, kebijakan izin, konfigurasi agen tidak dibagikan ke Team, remote Android lewat SSH + jalur alternatif) | ✅ Windows diimplementasikan | [RENCANA-AGEN-AI.md](RENCANA-AGEN-AI.md) — rencana Linux & Android di §0.2; keputusan terbuka di §17 |
