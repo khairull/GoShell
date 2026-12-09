@@ -1,10 +1,16 @@
 # Status Implementasi — GoShell v0.8.6
 
-Diperbarui: 2026-12-09. Legenda: ✅ selesai & teruji · 🟡 terkompilasi, **belum diuji end-to-end** · ⬜ belum dikerjakan
+Diperbarui: 2026-12-10. Legenda: ✅ selesai & teruji · 🟡 terkompilasi, **belum diuji end-to-end** · ⬜ belum dikerjakan
 
 Microsoft Store: **GoShell SSH Client** (`9NLMVVDMN0VZ`) — v0.7.7 terbit; **v0.8.2 dikirim ke sertifikasi 2026-12-01**.
 
 > **Evaluasi tiga platform (2026-12-10):** saran prioritas & rancangan lintas Windows/Android/Linux (kompatibilitas vault & schema 4, penyatuan core, CI GitLab, rilis bertanda tangan, paritas fitur) ada di [SARAN-PRIORITAS-RANCANGAN.md](SARAN-PRIORITAS-RANCANGAN.md); hasil uji kompatibilitas vault di [UJI-KOMPAT-VAULT.md](UJI-KOMPAT-VAULT.md).
+
+### Belum dirilis (kompatibilitas vault lintas platform)
+| Item | Status | Catatan |
+|---|---|---|
+| Uji kompatibilitas vault lintas core (`core/tests/compat_vault.rs`, `scripts/uji-kompat-vault.ps1`) | ✅ | 9 tes core Windows; uji lintas core Windows/Android/Linux. Rincian: [UJI-KOMPAT-VAULT.md](UJI-KOMPAT-VAULT.md) |
+| **`audit_key` dari remote langsung disimpan** (`core/src/vault.rs` `merge_data`, W3) | ✅ core 61/61, kompat 9/9 | Sebelumnya hanya disalin ke memori (`local_changed = false`) → bila aplikasi ditutup sebelum penulisan lain, kunci audit/rekaman baru dibuat dan berbeda antarperangkat. Kini sama dengan core Linux. Signature UniFFI tidak berubah; DLL core ikut dibangun ulang saat build installer berikutnya. Android menyusul (A3 di [SARAN-PRIORITAS-RANCANGAN.md](SARAN-PRIORITAS-RANCANGAN.md)) |
 
 ### v0.8.6 — Menu & tab Agen AI (masukan pengguna)
 | Item | Status | Catatan |

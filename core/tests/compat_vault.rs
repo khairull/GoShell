@@ -176,14 +176,26 @@ fn schema_lebih_baru_ditolak() {
     assert!(raw::diff(&sumber("a"), &read_raw(&p)).is_empty(), "vault lokal berubah setelah merge ditolak");
 }
 
-/// Karakterisasi: core Windows/Android menyalin `audit_key` dari remote ke memori tetapi TIDAK menandai
-/// `local_changed`, sehingga bila itu satu-satunya perubahan, berkas vault lokal tidak ditulis (kunci baru tersimpan
-/// pada penulisan berikutnya). Core Linux menandainya dan langsung menyimpan. Lihat docs/UJI-KOMPAT-VAULT.md.
+/// `audit_key` dari remote menandai `local_changed` dan langsung ditulis ke berkas, walau itu satu-satunya perubahan
+/// (aturan core Linux, dijadikan standar 2026-12-10; sebelumnya Windows/Android hanya menyalin ke memori sehingga
+/// kunci audit/rekaman antarperangkat bisa berbeda). Lihat docs/UJI-KOMPAT-VAULT.md T3.
 #[test]
-fn karakterisasi_audit_key_saja_tidak_disimpan() {
+fn audit_key_dari_remote_langsung_disimpan() {
     let p = local_copy("a-tanpa-audit");
     let v = Vault::unlock(p.clone(), raw::PASSWORD.into()).unwrap();
     let o = v.merge_remote(blob("a")).unwrap();
-    assert!(!o.local_changed && !o.remote_outdated, "{o:?}");
-    assert_eq!(read_raw(&p)["audit_key"], Value::Null);
+    assert!(o.local_changed && !o.remote_outdated, "{o:?}");
+    assert_eq!(read_raw(&p)["audit_key"], sumber("a")["audit_key"]);
+}
+
+/// `audit_key` lokal tidak pernah diganti oleh remote, dan remote tanpa `audit_key` tidak mengubah apa pun.
+#[test]
+fn audit_key_lokal_bertahan() {
+    let p = local_copy("a");
+    let v = Vault::unlock(p.clone(), raw::PASSWORD.into()).unwrap();
+    let o = v.merge_remote(blob("a-tanpa-audit")).unwrap();
+    assert!(!o.local_changed, "{o:?}");
+    let o = v.merge_remote(blob("b")).unwrap();
+    assert!(o.local_changed, "{o:?}");
+    assert_eq!(read_raw(&p)["audit_key"], sumber("a")["audit_key"]);
 }

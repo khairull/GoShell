@@ -832,7 +832,10 @@ impl Vault {
         // Salinan dari versi lebih baru: jangan digabung (data yang tidak dikenal akan hilang saat diunggah ulang)
         check_schema(&remote)?;
         let mut data = self.data.lock().unwrap();
-        if data.audit_key.is_none() {
+        // Kunci audit dari remote langsung disimpan (sama dengan core Linux): bila hanya disalin ke memori lalu aplikasi
+        // ditutup, `audit_key()` berikutnya membuat kunci acak baru dan kunci audit/rekaman antarperangkat berbeda.
+        let audit_changed = data.audit_key.is_none() && remote.audit_key.is_some();
+        if audit_changed {
             data.audit_key = remote.audit_key.clone();
         }
         let mut identity_changed = false;
@@ -880,7 +883,7 @@ impl Vault {
         }
         let scrubbed = scrub_tombstones(&mut data);
         let outcome = SyncOutcome {
-            local_changed: results.iter().any(|r| r.0) || scrubbed || schema_changed || identity_changed || api_changed,
+            local_changed: results.iter().any(|r| r.0) || scrubbed || schema_changed || audit_changed || identity_changed || api_changed,
             remote_outdated: results.iter().any(|r| r.1) || remote_older_schema || remote_needs_identity || remote_api_outdated,
         };
         if outcome.local_changed {

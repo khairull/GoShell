@@ -121,6 +121,11 @@ remote, Windows/Android menyalinnya ke memori tetapi `local_changed = false` seh
 penulisan lain lalu audit diaktifkan sebelum sync berikutnya, `audit_key()` membuat kunci acak baru → kunci audit dan
 `recording_key()` antarperangkat bisa berbeda.
 
+**Status 2026-12-10:** core Windows sudah memakai aturan Linux (`merge_data` → `audit_changed` ikut `local_changed`);
+tes `audit_key_dari_remote_langsung_disimpan` & `audit_key_lokal_bertahan` menggantikan tes karakterisasi lama. Sejak
+itu skenario `gabung-tanpa-audit-a` di uji lintas core: `windows` = `linux`, sedangkan `android-head`/`android-wt` berbeda
+(L=0, audit_key tidak ditulis) sampai Android menerapkan usulan Android #3.
+
 ### T4 — Perbedaan lain di sekitar vault (dari pembacaan kode, tidak memengaruhi format)
 
 - Linux `mutate`/`merge_data` bekerja pada salinan (`staged`) dan baru mengganti data di memori setelah `persist`
@@ -159,8 +164,8 @@ Android ≤ 1.1.1 merusak data diagram DB & Team bila dipakai bersama Windows �
    `tests/fixtures/vault_kompat/sumber/a.json` (tes `fixture_mencakup_semua_field_vault` sudah menjaga bagian ini).
 2. Terapkan schema 4 sesuai §4 bersama Android & Linux; tambahkan tes "Android 1.1.1 menolak vault schema 4" ke probe
    (sudah tercakup oleh skenario `buka-schema-4` bila fixture diperbarui).
-3. `merge_data`: hitung penyalinan `audit_key` sebagai `local_changed` (samakan dengan Linux); ubah tes
-   `karakterisasi_audit_key_saja_tidak_disimpan` menjadi harapan baru.
+3. ✅ (2026-12-10) `merge_data`: penyalinan `audit_key` dihitung sebagai `local_changed` (sama dengan Linux); tes
+   karakterisasi lama diganti `audit_key_dari_remote_langsung_disimpan` + `audit_key_lokal_bertahan`.
 4. Pertimbangkan pola `staged` Linux untuk `mutate`/`merge_data` (memori tidak berubah bila tulis gagal).
 5. Jangka panjang: pertahankan field tak dikenal di tingkat `VaultData` (`#[serde(flatten)] extra: Map<String, Value>`,
    tidak diekspor UniFFI) agar versi lama tidak membuang blok data baru tingkat atas; field baru **di dalam** record
