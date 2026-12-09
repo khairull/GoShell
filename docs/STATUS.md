@@ -4,6 +4,8 @@ Diperbarui: 2026-12-09. Legenda: ✅ selesai & teruji · 🟡 terkompilasi, **be
 
 Microsoft Store: **GoShell SSH Client** (`9NLMVVDMN0VZ`) — v0.7.7 terbit; **v0.8.2 dikirim ke sertifikasi 2026-12-01**.
 
+> **Evaluasi tiga platform (2026-12-10):** saran prioritas & rancangan lintas Windows/Android/Linux (kompatibilitas vault & schema 4, penyatuan core, CI GitLab, rilis bertanda tangan, paritas fitur) ada di [SARAN-PRIORITAS-RANCANGAN.md](SARAN-PRIORITAS-RANCANGAN.md); hasil uji kompatibilitas vault di [UJI-KOMPAT-VAULT.md](UJI-KOMPAT-VAULT.md).
+
 ### v0.8.6 — Menu & tab Agen AI (masukan pengguna)
 | Item | Status | Catatan |
 |---|---|---|
