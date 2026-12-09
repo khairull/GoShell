@@ -169,6 +169,19 @@ internal static class AgentPolicyTests
                 if (!AgentText.LooksLikeInputPrompt(y)) throw new Exception("harus terdeteksi: " + y);
             foreach (var n in new[] { "budi@web-01:~$ ", "root@db:/# ", "Reading package lists... Done", "" })
                 if (AgentText.LooksLikeInputPrompt(n)) throw new Exception("bukan prompt input: " + n);
+            // Prompt shell siap (tunggu sebelum mengetik perintah agen)
+            foreach (var y in new[] { "ibeem@ibm:~$ ", "root@db:/# ", "\u001b[01;32mbudi@web\u001b[00m:\u001b[01;34m~\u001b[00m$ \u001b[?2004h", "% ", "web01> ", "❯ " })
+                if (!AgentText.LooksLikeShellPrompt(y)) throw new Exception("harus prompt shell: " + y);
+            foreach (var n in new[] { "Last login: Tue Dec  8 15:29:23 2026 from 10.32.254.253", "[sudo] password for budi: ", "Do you want to continue? [Y/n] ", "" })
+                if (AgentText.LooksLikeShellPrompt(n)) throw new Exception("bukan prompt shell: " + n);
+        });
+
+        yield return ("agen-ai: persiapan tab lolos pembungkus & menjaga riwayat shell", () =>
+        {
+            var w = AgentText.Wrap(AgentText.EnvCommand, "abc123def456");
+            if (!w.StartsWith(" printf")) throw new Exception("harus diawali spasi (tidak masuk riwayat)");
+            if (!AgentText.EnvCommand.Contains("ignorespace") || !AgentText.EnvCommand.Contains("HIST_IGNORE_SPACE")) throw new Exception("pengaturan riwayat hilang");
+            if (AgentText.EnvCommand.Contains('\n')) throw new Exception("persiapan harus satu baris");
         });
 
         yield return ("agen-ai: nama server aman (tanpa alamat bila label kosong) & tab id", () =>

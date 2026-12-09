@@ -1,8 +1,8 @@
 # Rencana Teknis — Agen AI di Terminal GoShell
 
-> Versi 0.5 · 2026-12-09 · status: **fitur bawaan Windows** (Linux & Android menyusul, §0.2) · cakupan: Windows, Linux, Android
+> Versi 0.6 · 2026-12-09 · status: **fitur bawaan Windows** (Linux & Android menyusul, §0.2) · cakupan: Windows, Linux, Android
 > Riwayat: 0.1 (2026-12-07) rancangan awal · 0.2 (2026-12-08) hasil reviu: model ancaman, kelas Sensitif, aturan Team,
-> pembungkus perintah bernonce, batas waktu tanpa Ctrl+C, kunci per tab, jalur alternatif SSH, MVP diperkecil · 0.3 (2026-12-08) konfigurasi agen tidak dibagikan ke Team (§8), Codex & Antigravity, kelompok tab per agen · 0.4 (2026-12-08) dinaikkan jadi fitur bawaan Windows (aktif tanpa flag, bridge di `bridge/`, ikut installer/Store) · 0.5 (2026-12-09) perbaikan hasil evaluasi keamanan (§0.3): karakter kontrol ditolak, penyaringan rahasia diperketat, kelas "tidak pasti", verifikasi proses bridge, server non-POSIX ditolak.
+> pembungkus perintah bernonce, batas waktu tanpa Ctrl+C, kunci per tab, jalur alternatif SSH, MVP diperkecil · 0.3 (2026-12-08) konfigurasi agen tidak dibagikan ke Team (§8), Codex & Antigravity, kelompok tab per agen · 0.4 (2026-12-08) dinaikkan jadi fitur bawaan Windows (aktif tanpa flag, bridge di `bridge/`, ikut installer/Store) · 0.5 (2026-12-09) perbaikan hasil evaluasi keamanan (§0.3): karakter kontrol ditolak, penyaringan rahasia diperketat, kelas "tidak pasti", verifikasi proses bridge, server non-POSIX ditolak · 0.6 (2026-12-09) menu "Agen AI" di sidebar, tab agen diringkas, baris pembungkus perintah tidak tampil di tab server (§0.4).
 
 ## 0. Status: fitur bawaan Windows (2026-12-08)
 
@@ -57,7 +57,7 @@ Temuan:
 
 Cara memakai:
 ```powershell
-# Tab baru (panah di tombol +) → "Agen AI — Claude Code / Codex / Antigravity"
+# Sidebar → "Agen AI" (atau panah di tombol + → "Agen AI…") → kartu Claude Code / Codex / Antigravity → Buka
 # Login dilakukan di CLI masing-masing (claude /login, codex login, agy saat pertama dibuka)
 # Saat pengembangan, build bridge dulu: scripts\build-bridge-windows.ps1 [-Arch x64]
 # Uji otomatis tanpa agen/SSH (build Debug): GOSHELL_DEMO=1 + GOSHELL_DATA_DIR=<folder baru> + GOSHELL_DEMO_AGENT=demo-shell
@@ -95,6 +95,41 @@ dan persetujuan otomatis hanya ada di build Debug + `GOSHELL_DEMO=1`.
 
 Belum diperbaiki (sesuai keputusan 2026-12-09): larangan `ssh` lokal untuk Codex/Antigravity (temuan 4), visibilitas
 pemakaian agen di host Team (5), perintah banyak baris yang membaca stdin (8), dialog persetujuan modal satu per satu (10).
+
+### 0.4 Menu Agen AI, tab ringkas, tampilan perintah di tab server (2026-12-09)
+
+Masukan pengguna setelah memakai Codex ke server sungguhan: perlu menu sendiri, tab agen terlalu bertumpuk, dan di tab
+server muncul "perintah tambahan" yang tidak diminta.
+
+- **Menu "Agen AI" di sidebar** (`Views/AgentPage.cs`, `Section.Agent`, hanya bila fitur aktif; lencana = jumlah agen
+  berjalan): kartu *Mulai agen* (status terpasang per CLI, tombol Buka; Antigravity yang sudah berjalan → buka tabnya),
+  *Agen aktif* (server yang diakses + status siaga/menjalankan/diambil alih, Buka tab, Hentikan), *Riwayat perintah agen*
+  7 hari dari audit `ai.*` (tanpa hash output/nama pipe; lengkapnya di Audit, yang kini punya filter "Agen AI"), dan
+  ringkasan cara kerja & pengaman. Menu + kini cukup satu entri "Agen AI…" yang membuka halaman ini.
+- **Tab ringkas**: bingkai kelompok dan label "Agen · n server" dihapus. Tab agen = ikon robot + nama agen + jumlah server
+  (bukan judul terminal CLI-nya); tab server yang dikendalikan agen = judul host + ikon robot kecil (berdenyut saat
+  bekerja, ikon orang bila diambil alih). Keduanya bergaris bawah warna agen dan tetap berurutan; rincian di tooltip, menu
+  klik kanan, dan halaman Agen AI (`AgentHub.Mark`).
+- **"Perintah tambahan" di server**: itu (a) persiapan tab sekali per tab (`export PAGER=cat …` + uji shell POSIX §0.3),
+  (b) pembungkus penanda OSC 133 di sekeliling setiap perintah, dan (c) perintah yang memang dipilih agen (mis. Codex
+  menjalankan `hostname` untuk memastikan tersambung). Persiapan sempat tampil dua kali karena diketik sebelum prompt
+  muncul (gema tty + gema readline). Perbaikan:
+  - tunggu prompt shell (`AgentText.LooksLikeShellPrompt`; tanpa prompt dikenal: layar diam 4 detik) sebelum mengetik;
+  - `term.js` menyembunyikan gema baris pembungkus (semua output sejak diketik sampai penanda C bernonce) dan menulis satu
+    baris rapi: perintah yang disetujui + catatan redup `# <nama agen>`; persiapan tab tampil sebagai
+    `# GoShell menyiapkan tab untuk agen`. Bila penanda tidak datang dalam 5 detik, pengguna mengetik, atau buffer > 64 KB,
+    gema asli ditampilkan (tidak ada output yang hilang);
+  - persiapan tab memastikan baris berawalan spasi tidak masuk riwayat shell: `ignorespace` ditambahkan ke HISTCONTROL
+    bash bila belum ada (mis. RHEL; Ubuntu/Debian sudah `ignoreboth`), zsh `setopt HIST_IGNORE_SPACE`. Hanya baris
+    persiapan itu sendiri yang masih bisa tercatat di server tanpa `ignorespace`.
+  - Batasan: tab SSH berjalan di ConPTY, yang menyimpan layarnya sendiri. Saat ukuran tab berubah (maksimalkan jendela,
+    split, panel samping), ConPTY menggambar ulang baris yang sedang terlihat dari salinannya — baris pembungkus asli bisa
+    muncul lagi di baris-baris itu. Output untuk agen tidak terpengaruh. Perbaikan tuntas perlu pembungkus yang menghapus
+    gemanya sendiri dari layar server atau ConPTY mode passthrough.
+- Diuji di app Debug (tab WSL lokal, `demo-shell`): layar tab berisi `# GoShell menyiapkan tab untuk agen`,
+  `hostname  # Demo shell`, perintah 2 baris tampil dengan `> `; `history` server tidak memuat baris agen; 89/89 tes C#.
+- **Linux (§0.2):** halaman & tab ringkas dibuat ulang di UI Tauri; penyembunyian gema ada di `term.js` sehingga bisa
+  dipakai bersama. Android tidak terpengaruh. Tidak ada perubahan format data sinkron.
 
 ## 1. Tujuan
 

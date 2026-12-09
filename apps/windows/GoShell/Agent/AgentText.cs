@@ -17,9 +17,16 @@ internal static class AgentText
     /// <summary>
     /// Lingkungan non-interaktif, dijalankan sekali per tab lewat <see cref="Wrap"/> sekaligus sebagai uji shell POSIX:
     /// bila penanda selesainya tidak kembali, shell server bukan sh/bash/zsh (mis. PowerShell, CLI perangkat jaringan).
+    /// Sekaligus memastikan baris berawalan spasi (semua perintah agen) tidak masuk riwayat shell: bash tanpa
+    /// <c>ignorespace</c> di HISTCONTROL (mis. RHEL) mendapat tambahan itu, zsh mendapat HIST_IGNORE_SPACE.
     /// </summary>
     public const string EnvCommand =
-        "export PAGER=cat SYSTEMD_PAGER=cat GIT_PAGER=cat MANPAGER=cat LESS=-FRX DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a";
+        "export PAGER=cat SYSTEMD_PAGER=cat GIT_PAGER=cat MANPAGER=cat LESS=-FRX DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a; " +
+        "case \":${HISTCONTROL-}:\" in *:ignorespace:*|*:ignoreboth:*) ;; *) HISTCONTROL=\"ignorespace${HISTCONTROL:+:$HISTCONTROL}\" ;; esac; " +
+        "[ -n \"${ZSH_VERSION-}\" ] && setopt HIST_IGNORE_SPACE; :";
+
+    /// <summary>Teks pengganti baris persiapan di layar tab (pembungkus aslinya disembunyikan term.js).</summary>
+    public const string EnvNote = "GoShell menyiapkan tab untuk agen";
 
     /// <summary>
     /// Alasan perintah ditolak karena berisi karakter yang membuat perintah yang DIJALANKAN berbeda dari yang TERLIHAT
@@ -114,6 +121,13 @@ internal static class AgentText
         RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
     /// <summary>Baris terakhir layar tampak seperti prompt yang menunggu input (bukan prompt shell biasa).</summary>
+    /// <summary>Baris terakhir layar tampak seperti prompt shell yang siap menerima perintah ($ # % &gt; ❯).</summary>
+    public static bool LooksLikeShellPrompt(string lastLine)
+    {
+        var l = StripAnsi(lastLine ?? "").TrimEnd();
+        return l.Length > 0 && Regex.IsMatch(l, @"[$#%>❯»]$") && !LooksLikeInputPrompt(l);
+    }
+
     public static bool LooksLikeInputPrompt(string lastLine)
     {
         var l = StripAnsi(lastLine ?? "").TrimEnd();

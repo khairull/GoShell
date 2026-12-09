@@ -55,8 +55,8 @@ jangan dicetak atau di-commit).
   konfirmasi sebelum *Submit for certification*. Rilis Store berikutnya: sertakan pembaruan in-app via `StoreContext`.
 
 ## Agen AI (fitur bawaan Windows)
-Tab "Agen AI — Claude Code / Codex / Antigravity" ([docs/RENCANA-AGEN-AI.md](docs/RENCANA-AGEN-AI.md) §0). Kode di
-`apps/windows/GoShell/Agent/` + crate `bridge/` (goshell-bridge, tanpa dependensi core); titik sambung ke kode lama
+Menu sidebar "Agen AI" (`Views/AgentPage.cs`) membuka tab Claude Code / Codex / Antigravity
+([docs/RENCANA-AGEN-AI.md](docs/RENCANA-AGEN-AI.md) §0, §0.4). Kode di `apps/windows/GoShell/Agent/` + crate `bridge/` (goshell-bridge, tanpa dependensi core); titik sambung ke kode lama
 ditandai `AGEN-AI`. Aktif bawaan; dimatikan dengan `agentAi.enabled=false` di settings.json lokal atau `GOSHELL_AGENT_AI=0`.
 Core & format vault tidak dipakai untuk fitur ini (kebijakan di C#, pengaturan lokal) sampai port Linux (§0.2).
 Build bridge: `scripts\build-bridge-windows.ps1 [-Arch x64]` (dipanggil otomatis script installer/Store).
@@ -66,7 +66,8 @@ Uji: `dotnet run --project apps/windows/GoShell.Tests` (termasuk `AgentPolicyTes
 `ps-lokal` (PowerShell, uji tolak non-POSIX) (Debug + demo saja). `goshell-bridge call` hanya diterima bila dijalankan dari
 dalam tab agen (proses turunannya) — panggilan dari terminal lain ditolak walau tokennya benar.
 Pengaman perintah (docs/RENCANA-AGEN-AI.md §0.3): karakter tersembunyi ditolak, output disaring `Agent/SecretRedact.cs`,
-kelas "tidak pasti", server non-POSIX ditolak.
+kelas "tidak pasti", server non-POSIX ditolak. Gema baris pembungkus di tab server disembunyikan `term.js` (pesan `agentExpect`
+membawa `show`/`note`); `GOSHELL_DEMO_SECTION=Agent` membuka halaman Agen AI.
 Tab Antigravity menyunting entri `goshell` di `~/.gemini/config/mcp_config.json` milik pengguna (dicabut saat tab ditutup) —
 jangan ubah entri lain di berkas itu. Konfigurasi agen AI hanya milik akun pengguna: jangan masukkan ke `TeamBundle`; host/aset
 Team tetap boleh dipakai agen.

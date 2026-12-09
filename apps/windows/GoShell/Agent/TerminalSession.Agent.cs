@@ -12,8 +12,12 @@ internal sealed partial class TerminalSession
     /// <summary>PID proses lokal tab ini (tab Agen AI: CLI agen atau cmd.exe pembungkusnya), null bila bukan PTY lokal.</summary>
     internal int? AgentProcessId => _pty is PtyProcess { ProcessId: > 0 } p ? p.ProcessId : null;
 
-    /// <summary>Beri tahu term.js nonce penanda selesai yang sedang ditunggu.</summary>
-    internal void AgentExpect(string nonce) => Post(new { t = "agentExpect", nonce });
+    /// <summary>
+    /// Beri tahu term.js nonce penanda selesai yang sedang ditunggu. term.js menyembunyikan gema baris pembungkus
+    /// (printf penanda OSC 133) dan menggantinya dengan <paramref name="show"/> (perintah yang disetujui) plus
+    /// catatan redup <paramref name="note"/> (mis. nama agen).
+    /// </summary>
+    internal void AgentExpect(string nonce, string show = "", string note = "") => Post(new { t = "agentExpect", nonce, show, note });
 
     /// <summary>Ketik teks perintah agen ke proses (terlihat di layar seperti ketikan); ikut dilacak pengaman sudo.</summary>
     internal void AgentType(string text)

@@ -333,6 +333,7 @@
     const isF3Combo = (Date.now() - lastF3) < 80 && /^\x1b\[1;[2-8]R$/.test(d);
     const auto = !isF3Combo && AUTO_REPLY.test(d);
     // Saat Enter: kirim baris layar (prompt + perintah) — dipakai pengaman auto-isi sudo
+    if (!auto) agentHideFlush(); // AGEN-AI: pengguna mengetik → tampilkan gema asli yang sedang disembunyikan
     post({ t: 'in', d, auto, line: (!auto && d.indexOf('\r') >= 0) ? currentLine() : undefined });
     if (!auto) consume(d);
   });
@@ -356,7 +357,34 @@
 
   // AGEN-AI: penanda selesai perintah agen AI (OSC 133 C/D + nonce acak per perintah).
   // Output = isi layar antara penanda C dan D (dibaca dari buffer xterm, bukan aliran mentah ConPTY).
-  const agent = { nonce: '', start: null };
+  const agent = { nonce: '', start: null, hide: null };
+  // Gema baris pembungkus (printf penanda + { perintah }) disembunyikan: semua output sejak GoShell mengetik sampai
+  // penanda C diterima adalah gema baris itu. Diganti satu baris rapi: perintah yang disetujui + catatan redup.
+  // Pengaman: bila penanda tidak datang (shell bukan POSIX, Ctrl+C) atau pengguna mengetik, output asli ditampilkan.
+  function agentHideFlush() {
+    const h = agent.hide;
+    if (!h) return;
+    agent.hide = null;
+    clearTimeout(h.timer);
+    if (h.buf) term.write(hl.process(h.buf));
+  }
+  function agentOut(d) {
+    const h = agent.hide;
+    if (!h) return false;
+    h.buf += d;
+    const i = h.buf.indexOf('\x1b]133;C;' + agent.nonce);
+    if (i < 0) { if (h.buf.length > 65536) agentHideFlush(); return true; }
+    agent.hide = null;
+    clearTimeout(h.timer);
+    const echo = h.buf.slice(0, i);
+    // Mode terminal yang diubah shell di sela gema (mis. bracketed paste ?2004l) tetap diteruskan
+    const modes = (echo.match(/\x1b\[\?[0-9;]*[hl]/g) || []).join('');
+    let line = h.show ? h.show.split('\n').join('\r\n> ') : '';
+    if (h.note) line += (line ? '  ' : '') + '\x1b[2m# ' + h.note + '\x1b[22m';
+    term.write(modes + line + '\r\n');
+    term.write(hl.process(h.buf.slice(i)));
+    return true;
+  }
   function agentLines(from, to) {
     const b = term.buffer.active;
     const out = [];
@@ -445,7 +473,7 @@
   host.addEventListener('message', (e) => {
     const m = e.data;
     switch (m.t) {
-      case 'out': term.write(hl.process(m.d)); if (ac.items.length) setTimeout(render, 0); break;
+      case 'out': if (!agentOut(m.d)) term.write(hl.process(m.d)); if (ac.items.length) setTimeout(render, 0); break;
       case 'theme': applyTheme(m); break;
       case 'look': applyLook(m); break;
       case 'cfg':
@@ -459,12 +487,17 @@
       case 'selectAll': term.selectAll(); break;
       case 'find': openFind(); break;
       case 'copySel': if (term.hasSelection()) copySelection(true); break;
-      case 'reset': term.reset(); hl.reset(); reset(); break;
+      case 'reset': if (agent.hide) clearTimeout(agent.hide.timer); agent.hide = null; term.reset(); hl.reset(); reset(); break;
       case 'focus': term.focus(); refit(); break;
       case 'fit': refit(); break;
       case 'acceptAc': if (ac.items.length) accept(ac.index); break;
       // AGEN-AI
-      case 'agentExpect': agent.nonce = m.nonce || ''; if (agent.start) agent.start.dispose(); agent.start = null; break;
+      case 'agentExpect':
+        agentHideFlush();
+        agent.nonce = m.nonce || ''; if (agent.start) agent.start.dispose(); agent.start = null;
+        if (agent.nonce && (m.show || m.note))
+          agent.hide = { buf: '', show: m.show || '', note: m.note || '', timer: setTimeout(agentHideFlush, 5000) };
+        break;
       case 'agentRead': {
         const bb = term.buffer.active;
         const end = bb.baseY + bb.cursorY;

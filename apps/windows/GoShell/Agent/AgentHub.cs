@@ -432,7 +432,7 @@ internal static class AgentHub
             // Lingkungan non-interaktif sekaligus uji shell POSIX: penanda selesai harus kembali
             var probe = new Pending { Nonce = AgentText.NewNonce(), Command = "(persiapan tab agen)", Reason = "", Verdict = new(AgentClass.Normal, null), Server = server, Probe = true };
             st.Current = probe;
-            tab.AgentExpect(probe.Nonce);
+            tab.AgentExpect(probe.Nonce, "", AgentText.EnvNote);
             tab.AgentType(AgentText.Wrap(AgentText.EnvCommand, probe.Nonce));
             var ok = await Task.WhenAny(probe.Done.Task, Task.Delay(TimeSpan.FromSeconds(12))) == probe.Done.Task && probe.Exit != null;
             if (st.Current == probe) st.Current = null;
@@ -453,7 +453,7 @@ internal static class AgentHub
         var p = new Pending { Nonce = AgentText.NewNonce(), Command = cmd, Reason = reason, Verdict = verdict, Server = server };
         st.Current = p;
         st.LastReported = false;
-        tab.AgentExpect(p.Nonce);
+        tab.AgentExpect(p.Nonce, cmd, ctx.Label);
         tab.AgentType(AgentText.Wrap(cmd, p.Nonce));
         M.SessionStatusChanged();
 
@@ -482,15 +482,24 @@ internal static class AgentHub
         return s;
     }
 
+    /// <summary>
+    /// Tunggu tab tersambung dan shell siap: baris terakhir berupa prompt shell dan layar diam sebentar. Tanpa prompt
+    /// yang dikenali (prompt kustom), cukup layar diam lebih lama. Mengetik sebelum prompt muncul membuat baris tampil
+    /// dua kali (gema tty + gema readline) dan bisa tercampur banner login.
+    /// </summary>
     private static async Task<bool> WaitReady(TerminalSession tab, TabState st, TimeSpan max)
     {
         var until = DateTime.UtcNow + max;
         while (DateTime.UtcNow < until)
         {
             if (!M.Sessions.Contains(tab)) return false;
-            if (tab.State == TerminalSession.Status.Connected && tab.AgentReady && DateTime.UtcNow - st.LastOutputUtc > TimeSpan.FromMilliseconds(1500))
-                return true;
-            await Task.Delay(250);
+            if (tab.State == TerminalSession.Status.Connected && tab.AgentReady)
+            {
+                var quiet = DateTime.UtcNow - st.LastOutputUtc;
+                if (quiet > TimeSpan.FromMilliseconds(400) && AgentText.LooksLikeShellPrompt(LastLine(st))) return true;
+                if (quiet > TimeSpan.FromSeconds(4)) return true;
+            }
+            await Task.Delay(150);
         }
         return false;
     }
@@ -758,20 +767,43 @@ internal static class AgentHub
         lock (Gate) return Tokens.Values.FirstOrDefault(c => c.AgentTab == s && !c.Revoked);
     }
 
-    /// <summary>Lencana tab: (teks, warna) atau null. Tab sudah dikelompokkan per agen, jadi lencananya ringkas.</summary>
-    public static (string Text, string Color)? Badge(TerminalSession s)
+    /// <summary>Tampilan tab yang terkait agen di baris tab (null = tab biasa).</summary>
+    internal readonly record struct TabMark(string Color, bool IsAgentTab, string? Title, bool Busy, bool TakenOver, string Tip);
+
+    /// <summary>
+    /// Tab agen: judul = nama agen + jumlah server (bukan judul terminal CLI-nya). Tab server yang dikendalikan agen:
+    /// judul tetap nama host, cukup penanda kecil berwarna agen. Rincian di tooltip, menu klik kanan, dan halaman Agen AI.
+    /// </summary>
+    public static TabMark? Mark(TerminalSession s, IList<TerminalSession> sessions)
     {
         if (s.Agent is { } st)
-            return st.TakenOver ? ("✋ diambil alih", Theme.Orange)
-                : st.Current != null ? ("⏳ bekerja", ColorOf(st.Owner))
-                : ("🤖", ColorOf(st.Owner));
-        return AgentOf(s) is { } c ? ("🤖 Agen", ColorOf(c)) : null;
+        {
+            var state = st.TakenOver ? "diambil alih kamu — klik kanan → Kembalikan ke agen"
+                : st.Current is { } c ? $"menjalankan: {AgentText.Clip(c.Command, 80)}" : "siaga";
+            return new(ColorOf(st.Owner), false, null, st.Current != null, st.TakenOver, $"Dikendalikan agen {st.Owner.Label} · {state}");
+        }
+        if (AgentOf(s) is not { } ctx) return null;
+        var servers = sessions.Where(t => t.Agent?.Owner == ctx).ToList();
+        var busy = servers.Any(t => t.Agent?.Current != null);
+        var tip = servers.Count == 0
+            ? $"Agen {ctx.Label} — belum mengakses server"
+            : $"Agen {ctx.Label} mengakses:\n" + string.Join("\n", servers.Select(t => "• " + t.Title
+                + (t.Agent?.TakenOver == true ? " (diambil alih)" : t.Agent?.Current != null ? " (bekerja)" : "")));
+        return new(ColorOf(ctx), true, servers.Count == 0 ? ctx.Label : $"{ctx.Label} · {servers.Count}", busy, false, tip);
+    }
+
+    /// <summary>Agen yang sedang aktif (urutan peluncuran) — untuk halaman Agen AI.</summary>
+    public static List<Ctx> Active()
+    {
+        lock (Gate) return Tokens.Values.Where(c => !c.Revoked).ToList();
     }
 
     public const string AgentColor = "#A78BFA";
 
     /// <summary>Warna kelompok per jenis agen.</summary>
-    public static string ColorOf(Ctx c) => c.Agent switch
+    public static string ColorOf(Ctx c) => ColorOf(c.Agent);
+
+    public static string ColorOf(string agent) => agent switch
     {
         "claude" => "#D97757",
         "codex" => "#10A37F",

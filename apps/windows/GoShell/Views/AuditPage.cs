@@ -21,7 +21,7 @@ internal sealed class AuditPage : PageBase
 
     /// <summary>Kelompok jenis kejadian untuk filter (prefix `kind`).</summary>
     private static readonly (string Label, string? Prefix)[] Kinds =
-        [("Semua", null), ("SSH", "ssh."), ("Host key", "hostkey."), ("SFTP", "sftp."), ("Database", "db."), ("Vault & key", "vault.|key.|host."), ("Sync & lainnya", "sync.|audit.|update.")];
+        [("Semua", null), ("SSH", "ssh."), ("Host key", "hostkey."), ("SFTP", "sftp."), ("Database", "db."), ("Vault & key", "vault.|key.|host."), ("Agen AI", "ai."), ("Sync & lainnya", "sync.|audit.|update.")];
 
     private readonly StackPanel _summary = Ui.Col(10);
     private readonly StackPanel _list = Ui.Col(6);
