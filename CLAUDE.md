@@ -32,6 +32,12 @@ jangan dicetak atau di-commit).
 - Jangan commit rahasia (env OAuth, `client_secret_*.json`, kunci rilis). Stage file satu per satu, bukan `git add -A`.
 - Perubahan core yang dipakai Android: utamakan tambahan (field `#[serde(default)]`, fungsi baru), hindari mengubah
   signature UniFFI yang sudah ada tanpa mencatatnya.
+- **Format vault (berlaku juga untuk core Android & Linux)** — aturan lengkap di doc `VAULT_SCHEMA` (`core/src/model.rs`):
+  field baru di `VaultData`/record tersinkron → `#[serde(default)]` + tambahkan ke
+  `core/tests/fixtures/vault_kompat/sumber/a.json` (lalu `scripts\uji-kompat-vault.ps1 -BuatFixture`). Bila versi lama
+  yang membuangnya merusak data: naikkan `VAULT_SCHEMA` **dan** `d.schema` di titik tulis field itu, dua fase (baca dulu
+  di ketiga core, baru tulis). Sebelum rilis yang menyentuh `model.rs`/`vault.rs`/`team.rs`/`sync.rs`:
+  `cargo test --test compat_vault` + `scripts\uji-kompat-vault.ps1`. Rancangan: docs/SARAN-PRIORITAS-RANCANGAN.md §3.1.
 - Diskusikan dulu sebelum mengeksekusi perubahan kecuali diminta jelas.
 
 ## Uji di aplikasi (build Debug)

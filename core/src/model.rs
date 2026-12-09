@@ -298,12 +298,36 @@ pub struct VaultData {
     pub db_meta_updated_at: i64,
     /// Tingkat skema data. Versi app yang mengenal skema lebih rendah menolak membuka/menggabungkan
     /// vault ini agar tidak membuang data yang tidak dikenalnya. 0/kosong = skema 0.1.
+    /// Field baru di struct ini atau di record tersinkron: ikuti aturan di [`VAULT_SCHEMA`].
     #[serde(default)]
     pub schema: u32,
 }
 
-/// Skema data yang dipahami core ini. Naikkan saat menambah data yang tidak boleh hilang
-/// bila vault disimpan ulang oleh versi lama (2 = `known_hosts`, 3 = fitur `Team`).
+/// Skema data tertinggi yang dipahami (boleh **dibaca**) core ini. Riwayat: 2 = `known_hosts`, 3 = fitur `Team`.
+///
+/// # Aturan schema (berlaku di core Windows, Android & Linux — docs/SARAN-PRIORITAS-RANCANGAN.md §3.1)
+///
+/// Serde membuang field yang tidak dikenalnya, jadi versi lama yang membuka lalu **menyimpan ulang** vault akan
+/// menghapus data baru tanpa peringatan (contoh nyata: Android 1.1.1 membuang `db_meta_*` dan field Team baru —
+/// docs/UJI-KOMPAT-VAULT.md T1). Satu-satunya pengaman adalah `VaultData::schema`: core menolak (`VaultTooNew`)
+/// vault yang `schema`-nya lebih tinggi dari konstanta ini, tanpa mengubah vault lokal.
+///
+/// 1. **Field baru** di `VaultData` atau di record yang tersinkron (host, key, snippet, forward, log, DB, known host,
+///    team/bundle) wajib `#[serde(default)]` dan wajib ditambahkan ke fixture
+///    `tests/fixtures/vault_kompat/sumber/a.json` (tes `fixture_mencakup_semua_field_vault` gagal bila lupa;
+///    struct Team dijaga manual).
+/// 2. Bila versi lama yang membuang field itu akan **merusak data** (bukan sekadar tampilan), naikkan konstanta ini
+///    **dan** naikkan `schema` di data pada **titik tulis** field itu: `d.schema = d.schema.max(N)` di fungsi yang
+///    pertama kali mengisi field tersebut (contoh: `push_known_host` di vault.rs, `ensure_identity` di team.rs).
+///    Konstanta saja tidak melindungi apa pun — `schema` di data hanya naik di titik tulis atau lewat merge (maksimum).
+/// 3. Naikkan dalam **dua fase** agar pengguna tidak terkunci mendadak: fase A — konstanta dinaikkan di ketiga core
+///    (vault baru bisa dibaca) dan dirilis lebih dulu; fase B — titik tulis mulai menulis `N`. Karena titik tulis
+///    lama memakai `max(VAULT_SCHEMA)`, saat fase A ubah titik tulis itu ke tingkat fiturnya sendiri (mis. 2/3) agar
+///    tidak ikut menulis `N` terlalu dini.
+/// 4. Jangan memakai `deny_unknown_fields`, jangan mengganti arti/tipe field lama (tambahkan field baru), dan
+///    jangan mengubah aturan merge tanpa memperbarui fixture & uji lintas core.
+/// 5. Sebelum rilis yang menyentuh `model.rs`, `vault.rs`, `team.rs` atau `sync.rs`: `cargo test --test compat_vault`
+///    dan `scripts\uji-kompat-vault.ps1` (lintas core). Catat kenaikan schema di docs/STATUS.md ketiga platform.
 pub const VAULT_SCHEMA: u32 = 3;
 
 /// Satu kunci host tepercaya (setara satu baris known_hosts OpenSSH).

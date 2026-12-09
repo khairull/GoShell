@@ -179,10 +179,10 @@ Windows adalah **acuan** format vault dan calon rumah core bersama (`main`/`core
 | # | Tindakan | Prioritas | Catatan |
 |---|---|---|---|
 | W1 | Commit uji kompatibilitas vault: `core/tests/compat_vault.rs`, `core/tests/compat/`, `core/tests/fixtures/vault_kompat/`, `scripts/uji-kompat-vault.ps1`, [UJI-KOMPAT-VAULT.md](UJI-KOMPAT-VAULT.md) | P3 | Berkas sudah dibuat 2026-12-09, belum di-commit. Fixture memakai rahasia palsu |
-| W2 | Tulis aturan schema (§3.1) di `core/src/model.rs` dan `CLAUDE.md` | P2 | Tes `fixture_mencakup_semua_field_vault` sudah menjaga cakupan fixture |
+| W2 | ✅ 2026-12-10 — aturan schema (§3.1) ditulis di doc `VAULT_SCHEMA` (`core/src/model.rs`) dan `CLAUDE.md` | P2 | Tes `fixture_mencakup_semua_field_vault` sudah menjaga cakupan fixture |
 | W3 | ✅ 2026-12-10 — `merge_data`: penyalinan `audit_key` dihitung sebagai `local_changed`; tes karakterisasi diganti `audit_key_dari_remote_langsung_disimpan` + `audit_key_lokal_bertahan` | P2 | Disamakan dengan Linux; Android menyusul (A3) |
 | W4 | Pola `staged` untuk `mutate`/`merge_data` (memori tidak berubah bila tulis gagal) | P2 | Contoh: `goshell-linux/crates/goshell-core/src/vault.rs` |
-| W5 | Schema 4 fase A, lalu fase B (§3.1), bersamaan dengan Android dan Linux | P2 | Fase B setelah Android 1.1.2 tersebar |
+| W5 | Schema 4 fase A, lalu fase B (§3.1), bersamaan dengan Android dan Linux | P2 | Fase B setelah Android 1.1.2 tersebar. Titik tulis lama (`push_known_host`, `ensure_identity`) memakai `max(VAULT_SCHEMA)` — di fase A ubah ke tingkat fiturnya (2/3) agar tidak ikut menulis 4 |
 | W6 | `.gitlab-ci.yml`: `core:test`, `core:kompat`, `windows:test` (manual bila tidak ada runner Windows) | P5 | Hapus atau biarkan `.github/workflows/release.yml` sebagai arsip, dan catat keputusannya |
 | W7 | Authenticode untuk installer dan `GoShell.exe`. Pembaruan in-app dua jalur: manifest bertanda tangan + `verify_release_signature` untuk installer, `StoreContext` untuk Store | P6 | Rilis Store berikutnya harus menyertakan `StoreContext` |
 | W8 | Pecah berkas besar saat menyentuhnya, bukan sebagai proyek tersendiri | perapian | `Views/ApiClientPage.cs` (2.524 baris), `Core/AppModel.cs` (1.766), `Views/DatabasePage.cs` (1.563), `Core/DbWorkspace.cs` (1.369), `Core/ApiClientModel.cs` (1.316) |

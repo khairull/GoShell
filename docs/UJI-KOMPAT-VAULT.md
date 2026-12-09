@@ -159,7 +159,7 @@ Android ≤ 1.1.1 merusak data diagram DB & Team bila dipakai bersama Windows �
 ## 5. Usulan perbaikan per platform (belum dikerjakan)
 
 ### Windows (`goshell/core`)
-1. Aturan tertulis di `model.rs`/CLAUDE.md: setiap field baru di `VaultData` atau record tersinkron → naikkan
+1. ✅ (2026-12-10, doc `VAULT_SCHEMA` & CLAUDE.md) Aturan tertulis di `model.rs`/CLAUDE.md: setiap field baru di `VaultData` atau record tersinkron → naikkan
    `VAULT_SCHEMA` **dan** naikkan `d.schema` di titik tulis data itu; tambahkan field ke
    `tests/fixtures/vault_kompat/sumber/a.json` (tes `fixture_mencakup_semua_field_vault` sudah menjaga bagian ini).
 2. Terapkan schema 4 sesuai §4 bersama Android & Linux; tambahkan tes "Android 1.1.1 menolak vault schema 4" ke probe
