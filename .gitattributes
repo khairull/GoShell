@@ -3,3 +3,4 @@
 *.py text eol=lf
 *.png binary
 *.ico binary
+*.goshell binary

@@ -1,0 +1,18 @@
+{
+  "hosts": [],
+  "keys": [],
+  "snippets": [],
+  "forwards": [],
+  "logs": [],
+  "databases": [],
+  "account_email": null,
+  "audit_key": null,
+  "known_hosts": [],
+  "team_identity": null,
+  "teams": [],
+  "api_store_json": null,
+  "api_store_updated_at": 0,
+  "db_meta_json": null,
+  "db_meta_updated_at": 0,
+  "schema": 0
+}
