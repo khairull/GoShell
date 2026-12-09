@@ -166,7 +166,8 @@ Android ≤ 1.1.1 merusak data diagram DB & Team bila dipakai bersama Windows �
    (sudah tercakup oleh skenario `buka-schema-4` bila fixture diperbarui).
 3. ✅ (2026-12-10) `merge_data`: penyalinan `audit_key` dihitung sebagai `local_changed` (sama dengan Linux); tes
    karakterisasi lama diganti `audit_key_dari_remote_langsung_disimpan` + `audit_key_lokal_bertahan`.
-4. Pertimbangkan pola `staged` Linux untuk `mutate`/`merge_data` (memori tidak berubah bila tulis gagal).
+4. ✅ (2026-12-10) Pola `staged` Linux untuk `mutate`/`merge_data`/`adopt_remote` dan semua penulisan langsung di
+   `vault.rs` (memori & kunci aktif tidak berubah bila tulis gagal); tes `vault::tests::tulis_gagal_memori_tidak_berubah`.
 5. Jangka panjang: pertahankan field tak dikenal di tingkat `VaultData` (`#[serde(flatten)] extra: Map<String, Value>`,
    tidak diekspor UniFFI) agar versi lama tidak membuang blok data baru tingkat atas; field baru **di dalam** record
    tetap butuh kenaikan schema karena merge per record mengganti record utuh.

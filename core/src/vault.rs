@@ -160,7 +160,9 @@ impl Vault {
     /// Tambah host (jika `id` kosong) atau perbarui host yang ada.
     pub fn upsert_host(&self, mut host: Host) -> Result<Host, CoreError> {
         crate::validate::validate_host(host.clone())?;
-        let mut data = self.data.lock().unwrap();
+        let mut guard = self.data.lock().unwrap();
+        // Pola staged (lihat `mutate`): ubah salinan, ganti memori setelah berkas tertulis
+        let mut data = guard.clone();
         host.updated_at = now_ms();
         host.deleted = false;
         if host.id.is_empty() {
@@ -192,12 +194,15 @@ impl Vault {
             }
         }
         self.persist(&data)?;
+        *guard = data;
         Ok(host)
     }
 
     /// Hapus host (tombstone, agar penghapusan ikut tersinkron).
     pub fn delete_host(&self, id: String) -> Result<(), CoreError> {
-        let mut data = self.data.lock().unwrap();
+        let mut guard = self.data.lock().unwrap();
+        // Pola staged (lihat `mutate`): ubah salinan, ganti memori setelah berkas tertulis
+        let mut data = guard.clone();
         if data.hosts.iter().find(|h| h.id == id).is_some_and(|h| crate::team::is_member_readonly(&data, h.team_id.as_deref())) {
             return Err(CoreError::Invalid { msg: "Data team hanya dapat dihapus oleh ketua team".into() });
         }
@@ -207,6 +212,7 @@ impl Vault {
         let what = format!("{} ({}@{})", h.label, h.username, h.hostname);
         scrub_tombstones(&mut data);
         self.persist(&data)?;
+        *guard = data;
         audit::record("host.delete", &what, "", true);
         Ok(())
     }
@@ -238,19 +244,25 @@ impl Vault {
     }
 
     pub fn rename_key(&self, id: String, label: String) -> Result<(), CoreError> {
-        let mut data = self.data.lock().unwrap();
+        let mut guard = self.data.lock().unwrap();
+        // Pola staged (lihat `mutate`): ubah salinan, ganti memori setelah berkas tertulis
+        let mut data = guard.clone();
         if data.keys.iter().find(|k| k.id == id).is_some_and(|k| crate::team::is_member_readonly(&data, k.team_id.as_deref())) {
             return Err(CoreError::Invalid { msg: "Key team bersifat baca-saja untuk member".into() });
         }
         let k = data.keys.iter_mut().find(|k| k.id == id).ok_or(CoreError::NotFound)?;
         k.label = label;
         k.updated_at = now_ms();
-        self.persist(&data)
+        self.persist(&data)?;
+        *guard = data;
+        Ok(())
     }
 
     /// Hapus key (tombstone). Host yang memakai key ini dikembalikan ke auth password.
     pub fn delete_key(&self, id: String) -> Result<(), CoreError> {
-        let mut data = self.data.lock().unwrap();
+        let mut guard = self.data.lock().unwrap();
+        // Pola staged (lihat `mutate`): ubah salinan, ganti memori setelah berkas tertulis
+        let mut data = guard.clone();
         if data.keys.iter().find(|k| k.id == id).is_some_and(|k| crate::team::is_member_readonly(&data, k.team_id.as_deref())) {
             return Err(CoreError::Invalid { msg: "Key team hanya dapat dihapus oleh master team".into() });
         }
@@ -265,6 +277,7 @@ impl Vault {
         }
         scrub_tombstones(&mut data);
         self.persist(&data)?;
+        *guard = data;
         audit::record("key.delete", &what.0, &what.1, true);
         Ok(())
     }
@@ -301,10 +314,17 @@ impl Vault {
         let key = crypto::derive_key(&password, &header)?;
         let plain = Zeroizing::new(crypto::open(&key, &blob)?);
         let remote: VaultData = serde_json::from_slice(&plain)?;
-        *self.secrets.lock().unwrap() = Secrets { key, header };
-        let mut out = self.merge_data(remote)?;
-        // Selalu tulis ulang: file lokal masih memakai kunci lama
-        self.persist(&self.data.lock().unwrap())?;
+        check_schema(&remote)?;
+        let mut data = self.data.lock().unwrap();
+        let mut staged = data.clone();
+        let mut out = merge_into(&mut staged, remote);
+        // Selalu tulis ulang (berkas lokal masih memakai kunci lama). Berkas ditulis lebih dulu; kunci aktif & data di
+        // memori baru diganti bila penulisan berhasil, jadi kegagalan tidak meninggalkan kunci baru + berkas lama.
+        let mut sec = self.secrets.lock().unwrap();
+        self.persist_with(&staged, &key, &header)?;
+        *sec = Secrets { key, header };
+        drop(sec);
+        *data = staged;
         out.local_changed = true;
         audit::record("vault.adopt_remote", "", "kunci vault diganti mengikuti salinan Drive", true);
         Ok(out)
@@ -316,8 +336,11 @@ impl Vault {
 
     pub fn set_account_email(&self, email: Option<String>) -> Result<(), CoreError> {
         let mut data = self.data.lock().unwrap();
-        data.account_email = email;
-        self.persist(&data)
+        let mut staged = data.clone();
+        staged.account_email = email;
+        self.persist(&staged)?;
+        *data = staged;
+        Ok(())
     }
 
     /// Ambil data koleksi & environment API Client (JSON terenkripsi di vault), selalu dalam format kanonik lintas
@@ -781,11 +804,17 @@ impl Vault {
     }
 
     /// Ubah data lalu langsung simpan terenkripsi.
+    ///
+    /// Pola *staged* (sama dengan core Linux): perubahan dikerjakan pada salinan, dan data di memori baru diganti
+    /// setelah berkas berhasil ditulis. Bila `f` gagal di tengah jalan atau penulisan gagal (disk penuh, berkas
+    /// terkunci), memori tetap sama dengan isi berkas — tidak ada perubahan "hantu" yang ikut tersinkron belakangan.
     pub(crate) fn mutate<R>(&self, f: impl FnOnce(&mut VaultData) -> Result<R, CoreError>) -> Result<R, CoreError> {
         let mut data = self.data.lock().unwrap();
-        let out = f(&mut data)?;
-        scrub_tombstones(&mut data);
-        self.persist(&data)?;
+        let mut staged = data.clone();
+        let out = f(&mut staged)?;
+        scrub_tombstones(&mut staged);
+        self.persist(&staged)?;
+        *data = staged;
         Ok(out)
     }
 
@@ -794,8 +823,10 @@ impl Vault {
         if data.keys.iter().any(|k| !k.deleted && k.fingerprint == key.fingerprint) {
             return Err(CoreError::InvalidKey { msg: "key ini sudah ada di Keychain".into() });
         }
-        data.keys.push(key.clone());
-        self.persist(&data)?;
+        let mut staged = data.clone();
+        staged.keys.push(key.clone());
+        self.persist(&staged)?;
+        *data = staged;
         Ok(key)
     }
 
@@ -823,8 +854,10 @@ impl Vault {
             return Ok(Zeroizing::new(k));
         }
         let k: [u8; 32] = crypto::random();
-        data.audit_key = Some(crypto::hex(&k));
-        self.persist(&data)?;
+        let mut staged = data.clone();
+        staged.audit_key = Some(crypto::hex(&k));
+        self.persist(&staged)?;
+        *data = staged;
         Ok(Zeroizing::new(k))
     }
 
@@ -832,62 +865,12 @@ impl Vault {
         // Salinan dari versi lebih baru: jangan digabung (data yang tidak dikenal akan hilang saat diunggah ulang)
         check_schema(&remote)?;
         let mut data = self.data.lock().unwrap();
-        // Kunci audit dari remote langsung disimpan (sama dengan core Linux): bila hanya disalin ke memori lalu aplikasi
-        // ditutup, `audit_key()` berikutnya membuat kunci acak baru dan kunci audit/rekaman antarperangkat berbeda.
-        let audit_changed = data.audit_key.is_none() && remote.audit_key.is_some();
-        if audit_changed {
-            data.audit_key = remote.audit_key.clone();
-        }
-        let mut identity_changed = false;
-        let mut remote_needs_identity = false;
-        match (&data.team_identity, &remote.team_identity) {
-            (None, Some(ri)) => {
-                data.team_identity = Some(ri.clone());
-                identity_changed = true;
-            }
-            (Some(_), None) => remote_needs_identity = true,
-            (Some(li), Some(ri)) if ri.created_at > 0 && (li.created_at == 0 || ri.created_at < li.created_at) => {
-                data.team_identity = Some(ri.clone());
-                identity_changed = true;
-            }
-            _ => {}
-        }
-        let schema_changed = remote.schema > data.schema;
-        let remote_older_schema = remote.schema < data.schema;
-        data.schema = data.schema.max(remote.schema);
-        let results = [
-            merge_records(&mut data.hosts, remote.hosts),
-            merge_records(&mut data.keys, remote.keys),
-            merge_records(&mut data.snippets, remote.snippets),
-            merge_records(&mut data.forwards, remote.forwards),
-            merge_records(&mut data.logs, remote.logs),
-            merge_records(&mut data.databases, remote.databases),
-            merge_records(&mut data.known_hosts, remote.known_hosts),
-            merge_records(&mut data.teams, remote.teams),
-        ];
-        let mut api_changed = false;
-        let mut remote_api_outdated = false;
-        if remote.api_store_updated_at > data.api_store_updated_at {
-            data.api_store_json = remote.api_store_json;
-            data.api_store_updated_at = remote.api_store_updated_at;
-            api_changed = true;
-        } else if data.api_store_updated_at > remote.api_store_updated_at {
-            remote_api_outdated = true;
-        }
-        if remote.db_meta_updated_at > data.db_meta_updated_at {
-            data.db_meta_json = remote.db_meta_json;
-            data.db_meta_updated_at = remote.db_meta_updated_at;
-            api_changed = true;
-        } else if data.db_meta_updated_at > remote.db_meta_updated_at {
-            remote_api_outdated = true;
-        }
-        let scrubbed = scrub_tombstones(&mut data);
-        let outcome = SyncOutcome {
-            local_changed: results.iter().any(|r| r.0) || scrubbed || schema_changed || audit_changed || identity_changed || api_changed,
-            remote_outdated: results.iter().any(|r| r.1) || remote_older_schema || remote_needs_identity || remote_api_outdated,
-        };
+        // Pola staged (lihat `mutate`): memori baru diganti setelah hasil gabungan berhasil ditulis
+        let mut staged = data.clone();
+        let outcome = merge_into(&mut staged, remote);
         if outcome.local_changed {
-            self.persist(&data)?;
+            self.persist(&staged)?;
+            *data = staged;
         }
         Ok(outcome)
     }
@@ -895,14 +878,17 @@ impl Vault {
     /// Tulis atomik: file sementara lalu rename. Sebelum menimpa vault lama yang berumur > 60 detik,
     /// simpan cadangan terenkripsi berotasi (`vault.goshell.bak1` .. `bak5`) untuk perlindungan korupsi/mati listrik.
     fn persist(&self, data: &VaultData) -> Result<(), CoreError> {
+        let sec = self.secrets.lock().unwrap();
+        self.persist_with(data, &sec.key, &sec.header)
+    }
+
+    /// Seperti [`Vault::persist`] dengan kunci tertentu (dipakai `adopt_remote` sebelum kunci aktif diganti).
+    fn persist_with(&self, data: &VaultData, key: &Key, header: &Header) -> Result<(), CoreError> {
         if let Some(dir) = self.path.parent() {
             fs::create_dir_all(dir)?;
         }
         let plain = Zeroizing::new(serde_json::to_vec(data)?);
-        let blob = {
-            let sec = self.secrets.lock().unwrap();
-            crypto::seal(&sec.key, &sec.header, &plain)
-        };
+        let blob = crypto::seal(key, header, &plain);
         let tmp = self.path.with_extension("tmp");
         {
             // Tulis + fsync sebelum rename: mati listrik di tengah jalan tidak meninggalkan vault kosong/terpotong
@@ -949,6 +935,65 @@ fn check_schema(d: &VaultData) -> Result<(), CoreError> {
         return Err(CoreError::VaultTooNew { found: d.schema, supported: VAULT_SCHEMA });
     }
     Ok(())
+}
+
+/// Gabungkan isi `remote` ke `data` (tanpa menulis berkas). Aturan harus sama di core Windows, Android & Linux —
+/// dijaga `tests/compat_vault.rs` dan `scripts/uji-kompat-vault.ps1`.
+fn merge_into(data: &mut VaultData, remote: VaultData) -> SyncOutcome {
+    // Kunci audit dari remote langsung disimpan (sama dengan core Linux): bila hanya disalin ke memori lalu aplikasi
+    // ditutup, `audit_key()` berikutnya membuat kunci acak baru dan kunci audit/rekaman antarperangkat berbeda.
+    let audit_changed = data.audit_key.is_none() && remote.audit_key.is_some();
+    if audit_changed {
+        data.audit_key = remote.audit_key.clone();
+    }
+    let mut identity_changed = false;
+    let mut remote_needs_identity = false;
+    match (&data.team_identity, &remote.team_identity) {
+        (None, Some(ri)) => {
+            data.team_identity = Some(ri.clone());
+            identity_changed = true;
+        }
+        (Some(_), None) => remote_needs_identity = true,
+        (Some(li), Some(ri)) if ri.created_at > 0 && (li.created_at == 0 || ri.created_at < li.created_at) => {
+            data.team_identity = Some(ri.clone());
+            identity_changed = true;
+        }
+        _ => {}
+    }
+    let schema_changed = remote.schema > data.schema;
+    let remote_older_schema = remote.schema < data.schema;
+    data.schema = data.schema.max(remote.schema);
+    let results = [
+        merge_records(&mut data.hosts, remote.hosts),
+        merge_records(&mut data.keys, remote.keys),
+        merge_records(&mut data.snippets, remote.snippets),
+        merge_records(&mut data.forwards, remote.forwards),
+        merge_records(&mut data.logs, remote.logs),
+        merge_records(&mut data.databases, remote.databases),
+        merge_records(&mut data.known_hosts, remote.known_hosts),
+        merge_records(&mut data.teams, remote.teams),
+    ];
+    let mut api_changed = false;
+    let mut remote_api_outdated = false;
+    if remote.api_store_updated_at > data.api_store_updated_at {
+        data.api_store_json = remote.api_store_json;
+        data.api_store_updated_at = remote.api_store_updated_at;
+        api_changed = true;
+    } else if data.api_store_updated_at > remote.api_store_updated_at {
+        remote_api_outdated = true;
+    }
+    if remote.db_meta_updated_at > data.db_meta_updated_at {
+        data.db_meta_json = remote.db_meta_json;
+        data.db_meta_updated_at = remote.db_meta_updated_at;
+        api_changed = true;
+    } else if data.db_meta_updated_at > remote.db_meta_updated_at {
+        remote_api_outdated = true;
+    }
+    let scrubbed = scrub_tombstones(data);
+    SyncOutcome {
+        local_changed: results.iter().any(|r| r.0) || scrubbed || schema_changed || audit_changed || identity_changed || api_changed,
+        remote_outdated: results.iter().any(|r| r.1) || remote_older_schema || remote_needs_identity || remote_api_outdated,
+    }
 }
 
 /// Gabungkan `remote` ke `local` (last-write-wins per id).
@@ -1114,6 +1159,51 @@ mod tests {
         a.merge_remote(b.encrypted_blob().unwrap()).unwrap();
         assert_eq!(a.db_meta().as_deref(), Some("{\"v\":2}"));
         let _ = (fs::remove_file(a_path), fs::remove_file(b_path));
+    }
+
+    /// Pola staged: bila berkas vault gagal ditulis, data di memori & kunci aktif tidak berubah, jadi tidak ada
+    /// perubahan "hantu" yang tampil di aplikasi atau ikut tersinkron belakangan.
+    #[test]
+    fn tulis_gagal_memori_tidak_berubah() {
+        let path = tmp_path("staged");
+        let v = Vault::create(path.clone(), "rahasia123".into()).unwrap();
+        let h = v.upsert_host(sample()).unwrap();
+
+        // Salinan perangkat lain: satu menambah host (kunci sama), satu mengganti master password
+        let remote_path = tmp_path("staged-remote");
+        fs::write(&remote_path, v.encrypted_blob().unwrap()).unwrap();
+        let remote = Vault::unlock(remote_path.clone(), "rahasia123".into()).unwrap();
+        remote.upsert_host(Host { label: "baru".into(), ..sample() }).unwrap();
+        let remote_blob = remote.encrypted_blob().unwrap();
+        remote.change_password("rahasia123".into(), "rahasia-baru-123".into()).unwrap();
+        let adopt_blob = remote.encrypted_blob().unwrap();
+
+        // Blokir penulisan: berkas sementara `vault.tmp` diganti folder sehingga `persist` gagal
+        let blok = Path::new(&path).with_extension("tmp");
+        fs::create_dir(&blok).unwrap();
+        assert!(v.upsert_host(Host { label: "gagal".into(), ..sample() }).is_err());
+        assert!(v.upsert_host(Host { label: "ubah".into(), ..h.clone() }).is_err());
+        assert!(v.delete_host(h.id.clone()).is_err());
+        assert!(v.set_account_email(Some("a@example.test".into())).is_err());
+        assert!(v.set_db_meta("{}".into()).is_err());
+        assert!(v.merge_remote(remote_blob.clone()).is_err());
+        assert!(v.adopt_remote(adopt_blob.clone(), "rahasia-baru-123".into()).is_err());
+        assert_eq!(v.hosts().iter().map(|x| x.label.as_str()).collect::<Vec<_>>(), vec!["prod"]);
+        assert_eq!(v.account_email(), None);
+        assert_eq!(v.db_meta(), None);
+        assert!(v.verify_password("rahasia123".into()), "kunci aktif tidak boleh berganti bila berkas gagal ditulis");
+
+        // Setelah penulisan pulih: operasi yang sama berhasil dan berkas sama dengan memori
+        fs::remove_dir(&blok).unwrap();
+        assert!(v.merge_remote(remote_blob).unwrap().local_changed);
+        v.set_account_email(Some("a@example.test".into())).unwrap();
+        let reopened = Vault::unlock(path.clone(), "rahasia123".into()).unwrap();
+        assert_eq!(reopened.hosts().len(), 2);
+        assert_eq!(reopened.account_email().as_deref(), Some("a@example.test"));
+        v.adopt_remote(adopt_blob, "rahasia-baru-123".into()).unwrap();
+        assert!(v.verify_password("rahasia-baru-123".into()));
+        assert!(Vault::unlock(path.clone(), "rahasia-baru-123".into()).is_ok());
+        let _ = (fs::remove_file(&path), fs::remove_file(remote_path));
     }
 
     #[test]

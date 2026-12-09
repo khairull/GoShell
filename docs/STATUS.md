@@ -10,6 +10,7 @@ Microsoft Store: **GoShell SSH Client** (`9NLMVVDMN0VZ`) — v0.7.7 terbit; **v0
 | Item | Status | Catatan |
 |---|---|---|
 | Uji kompatibilitas vault lintas core (`core/tests/compat_vault.rs`, `scripts/uji-kompat-vault.ps1`) | ✅ | 9 tes core Windows; uji lintas core Windows/Android/Linux. Rincian: [UJI-KOMPAT-VAULT.md](UJI-KOMPAT-VAULT.md) |
+| **Pola staged saat menulis vault** (`core/src/vault.rs`, W4) | ✅ core 62/62, kompat 9/9, e2e Team 1/1 | Perubahan dikerjakan pada salinan; data di memori (dan kunci aktif pada `adopt_remote`) baru diganti setelah berkas berhasil ditulis. Sebelumnya bila tulis gagal (disk penuh, berkas terkunci antivirus/OneDrive) memori sudah berubah tetapi berkas belum → aplikasi menampilkan dan kemudian menyinkronkan data yang tidak pernah tersimpan; `adopt_remote` bisa memakai kunci baru padahal berkas masih berkunci lama. Aturan merge dipindah ke fungsi `merge_into` (sama dengan Linux). Signature UniFFI tidak berubah. Android belum |
 | **`audit_key` dari remote langsung disimpan** (`core/src/vault.rs` `merge_data`, W3) | ✅ core 61/61, kompat 9/9 | Sebelumnya hanya disalin ke memori (`local_changed = false`) → bila aplikasi ditutup sebelum penulisan lain, kunci audit/rekaman baru dibuat dan berbeda antarperangkat. Kini sama dengan core Linux. Signature UniFFI tidak berubah; DLL core ikut dibangun ulang saat build installer berikutnya. Android menyusul (A3 di [SARAN-PRIORITAS-RANCANGAN.md](SARAN-PRIORITAS-RANCANGAN.md)) |
 
 ### v0.8.6 — Menu & tab Agen AI (masukan pengguna)
