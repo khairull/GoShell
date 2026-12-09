@@ -8,7 +8,7 @@ Microsoft Store: **GoShell SSH Client** (`9NLMVVDMN0VZ`) — v0.7.7 terbit; **v0
 | Item | Status | Catatan |
 |---|---|---|
 | **Menu & tab Agen AI** (masukan pengguna 2026-12-09) | ✅ selesai, 89/89 tes C# | Menu sidebar "Agen AI" (`Views/AgentPage.cs`: mulai agen, agen aktif, riwayat perintah 7 hari, cara kerja); menu + jadi satu entri "Agen AI…"; filter "Agen AI" di Audit. Tab agen diringkas (tanpa bingkai/label kelompok: robot + nama agen + jumlah server, tab server cukup ikon robot kecil + garis bawah warna agen). Tab server: tunggu prompt sebelum mengetik, gema pembungkus disembunyikan `term.js` dan diganti `perintah  # Agen`, baris agen tidak masuk riwayat shell (HISTCONTROL/zsh). Batasan: ConPTY bisa menggambar ulang baris pembungkus asli saat tab di-resize. Belum: uji SSH sungguhan. Rincian: [RENCANA-AGEN-AI.md](RENCANA-AGEN-AI.md) §0.4 |
-| Installer 0.8.6 | ⏳ dibuild | — |
+| Installer 0.8.6 | ✅ dibuild | 2026-12-09: `dist/GoShell-0.8.6-Windows-x64-Setup.exe` (SHA-256 `ba2bfcb71be049bda24160b7f4ac6806e5eecfdedcc04d0a024b7801cacbd3ec`) dan `-arm64-Setup.exe` (`06ce2a084d8c8137fc851ea9a6b3e5ee6187767c61c27fe733d23c1bc15f30cc`); core 0.8.6 dibangun ulang, `goshell-bridge.exe` ikut paket. Belum dipasang/diuji dari installer; belum di-tag |
 
 ### v0.8.5 — Agen AI di terminal (fitur bawaan Windows; Linux & Android menyusul)
 | Item | Status | Catatan |
