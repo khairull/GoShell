@@ -26,5 +26,7 @@ public partial class App : Application
         Model = new AppModel();
         Window = new MainWindow();
         Window.Activate();
+        // AGEN-AI: cabut entri MCP Antigravity sisa GoShell yang crash (token kedaluwarsa di konfigurasi global)
+        _ = System.Threading.Tasks.Task.Run(AgentLauncher.CleanupStaleAgyEntry);
     }
 }

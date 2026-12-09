@@ -69,6 +69,8 @@ internal static class AgentHub
         public string? Output { get; set; }
         public bool Truncated { get; set; }
         public string? EndNote { get; set; }
+        /// <summary>Uji shell POSIX + lingkungan non-interaktif (bukan perintah agen: tanpa audit, tanpa hasil untuk agen).</summary>
+        public bool Probe { get; init; }
         public TaskCompletionSource<bool> Done { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
@@ -77,6 +79,8 @@ internal static class AgentHub
     private static readonly object Gate = new();
     private static readonly Dictionary<string, Ctx> Tokens = [];
     private static readonly Dictionary<string, TaskCompletionSource<string>> ScreenRequests = [];
+    /// <summary>Host yang ternyata tidak memakai shell POSIX (hasil uji shell) selama aplikasi berjalan.</summary>
+    private static readonly HashSet<string> NonPosixHosts = [];
     private static bool _started;
 
     public static string PipeName { get; } =
@@ -165,7 +169,7 @@ internal static class AgentHub
                 var p = msg?["params"] as JsonObject ?? [];
                 if (method == "hello")
                 {
-                    var err = Hello(conn, p);
+                    var err = await Hello(conn, stream, p);
                     if (err != null) { await Reply(id, null, -32010, err); break; }
                     await Reply(id, new JsonObject { ["session"] = conn.Ctx!.Agent, ["protocol"] = 1 });
                     continue;
@@ -197,10 +201,26 @@ internal static class AgentHub
         }
     }
 
-    /// <summary>Token sah, belum dicabut, dan belum dipakai koneksi lain yang masih hidup (A4).</summary>
-    private static string? Hello(Conn conn, JsonObject p)
+    /// <summary>
+    /// Token sah, belum dicabut, belum dipakai koneksi lain yang masih hidup (A4), dan proses bridge adalah turunan
+    /// proses tab Agen AI pemilik token — token yang terbaca proses lain (mis. IDE Antigravity yang ikut membaca
+    /// konfigurasi MCP global) tidak bisa dipakai.
+    /// </summary>
+    private static async Task<string?> Hello(Conn conn, NamedPipeServerStream stream, JsonObject p)
     {
-        var token = p["token"]?.GetValue<string>() ?? "";
+        var token = p["token"] is JsonValue tv && tv.TryGetValue<string>(out var tk) ? tk : "";
+        Ctx? found;
+        lock (Gate) found = Tokens.TryGetValue(token, out var c0) && !c0.Revoked ? c0 : null;
+        if (found == null) return "Token agen tidak valid atau sudah dicabut";
+        if (!AgentProcessTree.TryClientPid(stream, out var clientPid)) return "Proses bridge tidak bisa diverifikasi";
+        // Proses agen baru saja diluncurkan: tunggu sebentar sampai PID tab agen tersedia
+        int? root = null;
+        for (var i = 0; i < 20 && (root = found.AgentTab?.AgentProcessId) == null; i++) await Task.Delay(100);
+        if (root == null || !AgentProcessTree.IsDescendant(clientPid, root.Value))
+        {
+            LogError("hello", new UnauthorizedAccessException($"bridge PID {clientPid} bukan turunan tab agen {found.Label} (PID {root})"));
+            return "Bridge ini tidak dijalankan dari tab Agen AI GoShell pemilik token (mis. dijalankan aplikasi lain) — ditolak";
+        }
         lock (Gate)
         {
             if (!Tokens.TryGetValue(token, out var ctx) || ctx.Revoked) return "Token agen tidak valid atau sudah dicabut";
@@ -306,6 +326,7 @@ internal static class AgentHub
             if (!string.IsNullOrWhiteSpace(h.Group)) parts.Add("grup: " + h.Group);
             if (h.Tags.Length > 0) parts.Add("tag: " + string.Join(", ", h.Tags));
             if (!string.IsNullOrWhiteSpace(h.Os)) parts.Add("OS: " + h.Os);
+            if (AgentPolicy.UnsupportedOs(h.Os) != null || NonPosixHosts.Contains(h.Id)) parts.Add("tidak didukung agen (bukan shell POSIX)");
             if (h.TeamId != null) parts.Add("milik Team");
             var open = M.OpenSessions(h.Id);
             if (open.Count > 0) parts.Add("tersambung");
@@ -322,7 +343,7 @@ internal static class AgentHub
     {
         var cmd = Str(args, "perintah")?.Trim();
         if (string.IsNullOrEmpty(cmd)) return ("Parameter 'perintah' kosong.", true);
-        var reason = Str(args, "alasan") ?? "";
+        var reason = AgentText.Visible(Str(args, "alasan") ?? "");
         var wait = Math.Clamp(Int(args, "tunggu_dtk") ?? 120, 5, 600);
 
         TerminalSession? tab = null;
@@ -334,18 +355,21 @@ internal static class AgentHub
             host = tab.Host;
         }
 #if DEBUG
-        // Uji otomatis tanpa server SSH (build Debug + vault demo saja): server "wsl-lokal" = tab WSL lokal
-        else if (Str(args, "server") == "wsl-lokal" && Environment.GetEnvironmentVariable("GOSHELL_DEMO") == "1")
+        // Uji otomatis tanpa server SSH (build Debug + vault demo saja): server "wsl-lokal" = tab WSL lokal,
+        // "ps-lokal" = tab PowerShell lokal (uji penolakan shell non-POSIX)
+        else if (Str(args, "server") is "wsl-lokal" or "ps-lokal" && Environment.GetEnvironmentVariable("GOSHELL_DEMO") == "1")
         {
-            tab = M.Sessions.LastOrDefault(s => s.Agent?.Owner == ctx && s.IsLocal && s.Local!.Id == "wsl" && s.State != TerminalSession.Status.Disconnected);
+            var label = Str(args, "server")!;
+            var shellId = label == "wsl-lokal" ? "wsl" : "powershell";
+            tab = M.Sessions.LastOrDefault(s => s.Agent?.Owner == ctx && s.IsLocal && s.Local!.Id == shellId && s.State != TerminalSession.Status.Disconnected);
             if (tab == null)
             {
-                M.OpenLocalTerminal(LocalShell.Available.First(x => x.Id == "wsl"));
+                M.OpenLocalTerminal(LocalShell.Available.First(x => x.Id == shellId));
                 tab = M.Sessions.Last();
                 tab.Agent = new TabState(ctx);
                 if (ctx.AgentTab is { } at && M.Sessions.Contains(at)) M.SplitWith(at, tab);
             }
-            host = tab.Host with { Label = "wsl-lokal" };
+            host = tab.Host with { Label = label };
         }
 #endif
         else if (Str(args, "server") is { } sv)
@@ -358,6 +382,21 @@ internal static class AgentHub
         }
         else return ("Isi parameter 'server' (label dari daftar_server) atau 'tab_id'.", true);
         var server = NameOf(host);
+
+        var osWhy = AgentPolicy.UnsupportedOs(host.Os) ?? (NonPosixHosts.Contains(host.Id)
+            ? "Shell server ini tidak merespons seperti shell POSIX (sh/bash/zsh). Agen GoShell saat ini hanya mendukung server Linux/Unix. Bila keliru (mis. server sangat lambat), pengguna bisa menutup tab server itu lalu mencoba lagi."
+            : null);
+        if (osWhy != null)
+        {
+            Audit("ai.denied", server, $"{ctx.Agent} · kebijakan (bukan POSIX) · {cmd}", false);
+            return ($"status: tidak_didukung\nserver: {server}\nalasan: {osWhy}", true);
+        }
+        // Karakter kontrol/tak terlihat bisa membuat yang dijalankan berbeda dari yang terlihat di dialog
+        if (AgentText.HiddenCharsReason(cmd) is { } hidden)
+        {
+            Audit("ai.denied", server, $"{ctx.Agent} · kebijakan (karakter tersembunyi) · {AgentText.Visible(cmd)}", false);
+            return ($"status: ditolak_kebijakan\nalasan: {hidden} Kirim ulang perintah hanya dengan teks biasa.", true);
+        }
 
         var verdict = AgentPolicy.Classify(cmd);
         if (verdict.Class == AgentClass.Interactive)
@@ -378,6 +417,7 @@ internal static class AgentHub
         if (edited)
         {
             cmd = approved;
+            if (AgentText.HiddenCharsReason(cmd) is { } hidden2) return ($"status: ditolak_kebijakan\nalasan: {hidden2}", true);
             verdict = AgentPolicy.Classify(cmd);
             if (verdict.Class == AgentClass.Interactive) return ($"status: ditolak_kebijakan\nalasan: {verdict.Reason}", true);
         }
@@ -389,9 +429,25 @@ internal static class AgentHub
             return ($"status: belum_tersambung\nserver: {server}\ntab_id: {AgentText.TabId(tab.Id)}\nTab belum siap (status {tab.State}). Bisa jadi menunggu konfirmasi host key atau login. Coba lagi sebentar lagi.", true);
         if (!st.EnvReady)
         {
-            tab.AgentType(AgentText.EnvLine);
+            // Lingkungan non-interaktif sekaligus uji shell POSIX: penanda selesai harus kembali
+            var probe = new Pending { Nonce = AgentText.NewNonce(), Command = "(persiapan tab agen)", Reason = "", Verdict = new(AgentClass.Normal, null), Server = server, Probe = true };
+            st.Current = probe;
+            tab.AgentExpect(probe.Nonce);
+            tab.AgentType(AgentText.Wrap(AgentText.EnvCommand, probe.Nonce));
+            var ok = await Task.WhenAny(probe.Done.Task, Task.Delay(TimeSpan.FromSeconds(12))) == probe.Done.Task && probe.Exit != null;
+            if (st.Current == probe) st.Current = null;
+            if (!ok)
+            {
+                if (!probe.Done.Task.IsCompleted && M.Sessions.Contains(tab) && tab.State == TerminalSession.Status.Connected)
+                {
+                    NonPosixHosts.Add(host.Id);
+                    Audit("ai.denied", server, $"{ctx.Agent} · shell bukan POSIX · {cmd}", false);
+                    return ($"status: tidak_didukung\nserver: {server}\ntab_id: {AgentText.TabId(tab.Id)}\nalasan: Shell server ini tidak merespons seperti shell POSIX (sh/bash/zsh) — mis. Windows/PowerShell atau CLI perangkat jaringan. Agen GoShell saat ini hanya mendukung server Linux/Unix. Perintah tidak dijalankan. Bila keliru (mis. server sangat lambat), pengguna bisa menutup tab server itu lalu mencoba lagi.", true);
+                }
+                return ($"status: belum_tersambung\nserver: {server}\ntab_id: {AgentText.TabId(tab.Id)}\nPersiapan tab gagal ({probe.EndNote ?? tab.State.ToString()}). Perintah tidak dijalankan.", true);
+            }
             st.EnvReady = true;
-            await WaitQuiet(st, TimeSpan.FromMilliseconds(600), TimeSpan.FromSeconds(4));
+            await WaitQuiet(st, TimeSpan.FromMilliseconds(300), TimeSpan.FromSeconds(2));
         }
 
         var p = new Pending { Nonce = AgentText.NewNonce(), Command = cmd, Reason = reason, Verdict = verdict, Server = server };
@@ -571,6 +627,13 @@ internal static class AgentHub
         if (s.Agent is not { } st || st.Current is not { } p) return;
         if (m.GetProperty("nonce").GetString() != p.Nonce) return;
         p.Exit = int.TryParse(m.GetProperty("code").GetString(), out var c) ? c : -1;
+        if (p.Probe)
+        {
+            p.EndedUtc = DateTime.UtcNow;
+            st.Current = null;
+            p.Done.TrySetResult(true);
+            return;
+        }
         p.Output = m.TryGetProperty("text", out var t) ? t.GetString() ?? "" : "";
         p.Truncated = m.TryGetProperty("truncated", out var tr) && tr.ValueKind == JsonValueKind.True;
         p.EndedUtc = DateTime.UtcNow;
@@ -678,6 +741,8 @@ internal static class AgentHub
     public static void Closed(TerminalSession s)
     {
         if (_m == null) return;
+        // Hasil uji shell non-POSIX berlaku selama tab server itu ada; tab baru diuji ulang
+        if (s.Agent != null) NonPosixHosts.Remove(s.Host.Id);
         if (s.Agent is { } st)
         {
             if (st.Current is { } p) { p.EndNote = "Tab ditutup pengguna."; p.Done.TrySetResult(false); }
@@ -727,7 +792,7 @@ internal static class AgentHub
     }
 
     private static void Audit(string kind, string target, string detail, bool ok = true) =>
-        M.Audit(kind, target, LogRedact.Apply(detail), ok);
+        M.Audit(kind, target, SecretRedact.Apply(detail), ok);
 
     internal static void LogError(string where, Exception e)
     {

@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
@@ -13,9 +14,54 @@ internal static class AgentText
     public const int OutputMaxBytes = 32 * 1024;
     public const int OutputMaxLines = 400;
 
-    /// <summary>Lingkungan non-interaktif, diketik sekali per tab (diawali spasi agar tidak masuk riwayat shell).</summary>
-    public const string EnvLine =
-        " export PAGER=cat SYSTEMD_PAGER=cat GIT_PAGER=cat MANPAGER=cat LESS=-FRX DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a\r";
+    /// <summary>
+    /// Lingkungan non-interaktif, dijalankan sekali per tab lewat <see cref="Wrap"/> sekaligus sebagai uji shell POSIX:
+    /// bila penanda selesainya tidak kembali, shell server bukan sh/bash/zsh (mis. PowerShell, CLI perangkat jaringan).
+    /// </summary>
+    public const string EnvCommand =
+        "export PAGER=cat SYSTEMD_PAGER=cat GIT_PAGER=cat MANPAGER=cat LESS=-FRX DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a";
+
+    /// <summary>
+    /// Alasan perintah ditolak karena berisi karakter yang membuat perintah yang DIJALANKAN berbeda dari yang TERLIHAT
+    /// di dialog persetujuan: karakter kontrol (^A, ^U, ^W, ESC … adalah tombol penyunting baris di readline), Tab
+    /// (memicu pelengkapan otomatis), karakter Unicode tak terlihat/pembalik arah teks, dan spasi tidak standar.
+    /// Null bila aman. Baris baru boleh (diketik sebagai Enter).
+    /// </summary>
+    public static string? HiddenCharsReason(string command)
+    {
+        foreach (var r in (command ?? "").EnumerateRunes())
+        {
+            var v = r.Value;
+            if (v is '\n' or '\r' or ' ') continue;
+            if (v == '\t')
+                return "Perintah berisi karakter Tab. Di shell interaktif Tab memicu pelengkapan otomatis sehingga perintah bisa berubah — ganti Tab dengan spasi.";
+            var cat = Rune.GetUnicodeCategory(r);
+            if (cat == UnicodeCategory.Control)
+                return $"Perintah berisi karakter kontrol tak terlihat (U+{v:X4}). Karakter seperti ini bisa menyunting baris perintah di shell sehingga yang dijalankan berbeda dari yang terlihat.";
+            if (cat is UnicodeCategory.Format or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator)
+                return $"Perintah berisi karakter Unicode tak terlihat atau pembalik arah teks (U+{v:X4}) yang bisa menyamarkan isi perintah.";
+            if (cat == UnicodeCategory.SpaceSeparator)
+                return $"Perintah berisi spasi tidak standar (U+{v:X4}). Pakai spasi biasa.";
+            if (cat is UnicodeCategory.PrivateUse or UnicodeCategory.OtherNotAssigned || v == 0xFFFD)
+                return $"Perintah berisi karakter tidak dikenal (U+{v:X4}).";
+        }
+        return null;
+    }
+
+    /// <summary>Teks dari agen untuk ditampilkan (mis. alasan): karakter kontrol/tak terlihat dibuang, spasi aneh jadi spasi.</summary>
+    public static string Visible(string text)
+    {
+        var sb = new StringBuilder();
+        foreach (var r in (text ?? "").EnumerateRunes())
+        {
+            var cat = Rune.GetUnicodeCategory(r);
+            if (r.Value == '\n') sb.Append('\n');
+            else if (cat == UnicodeCategory.SpaceSeparator || r.Value == '\t') sb.Append(' ');
+            else if (cat is UnicodeCategory.Control or UnicodeCategory.Format or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator) continue;
+            else sb.Append(r.ToString());
+        }
+        return sb.ToString();
+    }
 
     /// <summary>Nonce acak per perintah (12 heksa) — penanda selesai palsu dari output server tidak cocok (A7).</summary>
     public static string NewNonce() => Convert.ToHexString(RandomNumberGenerator.GetBytes(6)).ToLowerInvariant();
@@ -31,6 +77,8 @@ internal static class AgentText
     public static string Wrap(string command, string nonce)
     {
         if (!Regex.IsMatch(nonce, "^[0-9a-f]{6,32}$")) throw new ArgumentException("nonce tidak valid", nameof(nonce));
+        // Pertahanan berlapis: AgentHub sudah menolak perintah seperti ini sebelum dialog persetujuan
+        if (HiddenCharsReason(command) is { } why) throw new ArgumentException(why, nameof(command));
         var body = command.Replace("\r\n", "\n").Replace('\r', '\n').TrimEnd('\n').Replace("\n", "\r");
         return $" printf '\\033]133;C;{nonce}\\007'; {{ {body}\r}} ; printf '\\033]133;D;%s;{nonce}\\007' \"$?\"\r";
     }
@@ -42,7 +90,7 @@ internal static class AgentText
     /// <summary>Saring rahasia & potong output untuk agen: kepala + ekor bila terlalu panjang.</summary>
     public static (string Text, bool Truncated) ForAgent(string text, int maxLines = OutputMaxLines, int maxBytes = OutputMaxBytes)
     {
-        text = LogRedact.Apply(StripAnsi(text ?? "")).TrimEnd();
+        text = SecretRedact.Apply(StripAnsi(text ?? "")).TrimEnd();
         var truncated = false;
         var lines = text.Split('\n');
         if (lines.Length > maxLines)

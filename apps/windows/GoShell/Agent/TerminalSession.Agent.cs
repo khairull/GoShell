@@ -9,6 +9,9 @@ internal sealed partial class TerminalSession
     /// <summary>Terminal sudah siap menerima ketikan (xterm siap & data pertama diterima).</summary>
     internal bool AgentReady => _ready && _gotData && _pty != null;
 
+    /// <summary>PID proses lokal tab ini (tab Agen AI: CLI agen atau cmd.exe pembungkusnya), null bila bukan PTY lokal.</summary>
+    internal int? AgentProcessId => _pty is PtyProcess { ProcessId: > 0 } p ? p.ProcessId : null;
+
     /// <summary>Beri tahu term.js nonce penanda selesai yang sedang ditunggu.</summary>
     internal void AgentExpect(string nonce) => Post(new { t = "agentExpect", nonce });
 

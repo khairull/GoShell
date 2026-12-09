@@ -34,6 +34,7 @@ internal static class AgentApproval
             {
                 AgentClass.Dangerous => ("BERBAHAYA", Theme.Red),
                 AgentClass.Sensitive => ("SENSITIF", Theme.Orange),
+                AgentClass.Uncertain => ("TIDAK PASTI", "#F97316"),
                 AgentClass.ReadOnly => ("baca-saja", Theme.Green),
                 _ => ("normal", "#94A3B8"),
             };
@@ -45,7 +46,7 @@ internal static class AgentApproval
             var panel = new StackPanel { Spacing = 10, MinWidth = 460 };
             panel.Children.Add(Ui.Row(8, Ui.Text("Server:", 13, null, Theme.Text2), Ui.Text(server, 13, FontWeights.SemiBold), badge));
             if (!string.IsNullOrWhiteSpace(reason))
-                panel.Children.Add(Ui.Text("Alasan agen: " + reason.Trim(), 13, null, Theme.Text2, wrap: true));
+                panel.Children.Add(Ui.Text("Alasan agen: " + AgentText.Visible(reason).Trim(), 13, null, Theme.Text2, wrap: true));
             var box = new TextBox
             {
                 Text = command, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 64, MaxHeight = 240,
@@ -53,7 +54,7 @@ internal static class AgentApproval
             };
             ScrollViewer.SetVerticalScrollBarVisibility(box, ScrollBarVisibility.Auto);
             panel.Children.Add(box);
-            if (verdict.Reason != null && verdict.Class is AgentClass.Dangerous or AgentClass.Sensitive)
+            if (verdict.Reason != null && verdict.Class is AgentClass.Dangerous or AgentClass.Sensitive or AgentClass.Uncertain)
                 panel.Children.Add(Ui.Text("⚠ " + verdict.Reason, 13, FontWeights.SemiBold, Theme.Brush(badgeColor), wrap: true));
             panel.Children.Add(Ui.Text(
                 "Perintah diketik ke tab terminal server dan terlihat di sana. Kamu bisa mengeditnya dulu. " +

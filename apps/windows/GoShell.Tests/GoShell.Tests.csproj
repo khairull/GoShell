@@ -30,5 +30,6 @@
     <!-- AGEN-AI -->
     <Compile Include="..\GoShell\Agent\AgentPolicy.cs" Link="AgentPolicy.cs" />
     <Compile Include="..\GoShell\Agent\AgentText.cs" Link="AgentText.cs" />
+    <Compile Include="..\GoShell\Agent\SecretRedact.cs" Link="SecretRedact.cs" />
   </ItemGroup>
 </Project>

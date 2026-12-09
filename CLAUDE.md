@@ -61,8 +61,12 @@ ditandai `AGEN-AI`. Aktif bawaan; dimatikan dengan `agentAi.enabled=false` di se
 Core & format vault tidak dipakai untuk fitur ini (kebijakan di C#, pengaturan lokal) sampai port Linux (§0.2).
 Build bridge: `scripts\build-bridge-windows.ps1 [-Arch x64]` (dipanggil otomatis script installer/Store).
 Uji: `dotnet run --project apps/windows/GoShell.Tests` (termasuk `AgentPolicyTests`); app Debug dengan
-`GOSHELL_DEMO_AGENT=1|codex|antigravity` (buka tab agen), `GOSHELL_DEMO_AGENT_APPROVE=1|0` (persetujuan otomatis, Debug + demo
-saja), server semu `wsl-lokal` (Debug + demo saja).
+`GOSHELL_DEMO_AGENT=1|codex|antigravity|demo-shell` (buka tab agen; `demo-shell` = cmd.exe ber-env bridge yang menjalankan
+`GOSHELL_DEMO_RUN`), `GOSHELL_DEMO_AGENT_APPROVE=1|0` (persetujuan otomatis, Debug + demo saja), server semu `wsl-lokal` dan
+`ps-lokal` (PowerShell, uji tolak non-POSIX) (Debug + demo saja). `goshell-bridge call` hanya diterima bila dijalankan dari
+dalam tab agen (proses turunannya) — panggilan dari terminal lain ditolak walau tokennya benar.
+Pengaman perintah (docs/RENCANA-AGEN-AI.md §0.3): karakter tersembunyi ditolak, output disaring `Agent/SecretRedact.cs`,
+kelas "tidak pasti", server non-POSIX ditolak.
 Tab Antigravity menyunting entri `goshell` di `~/.gemini/config/mcp_config.json` milik pengguna (dicabut saat tab ditutup) —
 jangan ubah entri lain di berkas itu. Konfigurasi agen AI hanya milik akun pengguna: jangan masukkan ke `TeamBundle`; host/aset
 Team tetap boleh dipakai agen.

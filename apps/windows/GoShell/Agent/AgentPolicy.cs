@@ -11,7 +11,9 @@ namespace GoShell;
 // Tanpa ketergantungan UI (diuji unit). Klasifikasi hanya membaca TEKS perintah (best effort, lihat §4 A3):
 // alias/fungsi/skrip di server tidak terlihat, jadi persetujuan manusia tetap pengaman utama.
 
-internal enum AgentClass { ReadOnly, Normal, Sensitive, Dangerous, Interactive }
+// Uncertain ("tidak pasti"): GoShell tidak bisa memastikan apa yang dijalankan (nama program dari variabel/substitusi,
+// eval/source, kode interpreter sebaris, sed w/e, awk system(), teks dialirkan ke shell) — pengguna diminta membaca teliti.
+internal enum AgentClass { ReadOnly, Normal, Sensitive, Uncertain, Dangerous, Interactive }
 
 internal sealed record AgentVerdict(AgentClass Class, string? Reason)
 {
@@ -20,6 +22,7 @@ internal sealed record AgentVerdict(AgentClass Class, string? Reason)
         AgentClass.ReadOnly => "baca-saja",
         AgentClass.Normal => "normal",
         AgentClass.Sensitive => "sensitif",
+        AgentClass.Uncertain => "tidak pasti",
         AgentClass.Dangerous => "berbahaya",
         _ => "interaktif",
     };
@@ -46,10 +49,46 @@ internal static class AgentPolicy
             "menghapus container/volume/image Docker"),
         (new(@"\bkubectl\b[^;|&]*\s(delete|drain|cordon)\b", RegexOptions.Compiled), "menghapus/menguras sumber daya Kubernetes"),
         (new(@"\bgit\b[^;|&]*\s(reset\s+--hard|clean\s+-\w*f|push\s+[^;|&]*(--force|-f)\b)", RegexOptions.Compiled), "membuang perubahan git secara permanen"),
+        (new(@"\bfind\b[^;|&]*\s-delete\b", RegexOptions.Compiled), "menghapus semua berkas hasil pencarian find (find -delete)"),
+        (new(@"\bfind\b[^;|&]*\s-(exec|execdir|ok|okdir)\s+(sudo\s+)?(\S*/)?(rm|shred|unlink|rmdir)\b", RegexOptions.Compiled), "menghapus semua berkas hasil pencarian find (find -exec rm)"),
+        (new(@"\bxargs\b[^;|&]*?\s(sudo\s+)?(\S*/)?(rm|shred|unlink|rmdir|kill|pkill)\b", RegexOptions.Compiled), "menghapus berkas atau menghentikan proses secara massal lewat xargs"),
+        (new(@"(^|[;&|]\s*|\bsudo\s+)kill\s+(-\S+\s+)*-?1\s*($|[;&|])", RegexOptions.Compiled), "menghentikan proses init (PID 1) atau semua proses"),
+        (new(@"\b(pkill|killall)\b[^;|&]*\s(-\S+\s+)*(sshd|systemd|init|dbus-daemon)\b", RegexOptions.Compiled), "menghentikan proses inti sistem — akses ke server bisa terputus"),
+        (new(@"\b(ba|z|da|k)?sh\s+(-\S+\s+)*-c\s+[""']?\$\(\s*(curl|wget)\b", RegexOptions.Compiled), "mengunduh lalu langsung menjalankan skrip dari internet"),
     ];
 
+    /// <summary>Pola teks utuh yang membuat isi perintah tidak bisa dipastikan.</summary>
+    private static readonly (Regex Re, string Why)[] UncertainRaw =
+    [
+        (new(@"\|\s*(sudo\s+(-\S+\s+)*)?(ba|z|da|k)?sh\b(?!\s+-\w*c)", RegexOptions.Compiled), "mengalirkan teks keluaran perintah lain ke shell untuk dijalankan"),
+        (new(@"\|\s*(sudo\s+(-\S+\s+)*)?(python[\d.]*|perl|ruby|node|php)\s*(-\s*)?($|[;&|])", RegexOptions.Compiled), "mengalirkan teks ke interpreter untuk dijalankan"),
+    ];
+
+    /// <summary>Server yang shell-nya bukan POSIX (pembungkus perintah agen memakai printf dan { … }).</summary>
+    private static readonly Regex NonPosixOs = new(
+        @"(?i)\b(windows|mikrotik|routeros|cisco|ios[ -]?x[er]|nx-?os|junos|fortios|fortigate|pan-?os|vrp|comware|arubaos)\b", RegexOptions.Compiled);
+
+    /// <summary>Alasan server tidak didukung agen berdasarkan OS yang terdeteksi, atau null.</summary>
+    public static string? UnsupportedOs(string? os) =>
+        !string.IsNullOrWhiteSpace(os) && NonPosixOs.IsMatch(os)
+            ? $"Server ini ({os.Trim()}) tidak memakai shell POSIX. Agen GoShell saat ini hanya mendukung server Linux/Unix (sh/bash/zsh)."
+            : null;
+
+    /// <summary>Program pengolah teks: argumennya teks/pola, jadi tidak diperiksa ulang dalam bentuk ternormalisasi.</summary>
+    private static readonly HashSet<string> TextPrograms = ["echo", "printf", "grep", "egrep", "fgrep", "zgrep", "rg", "ag", "ack", "sed", "awk", "gawk", "mawk", "nawk", "logger", "git", "wall", "jq", "yq"];
+    private static readonly HashSet<string> GrepPrograms = ["grep", "egrep", "fgrep", "zgrep", "rg", "ag", "ack"];
+    private static readonly HashSet<string> Shells = ["sh", "bash", "zsh", "dash", "ksh", "fish", "ash"];
+    private static readonly Regex Interpreters = new(@"^(python[\d.]*|perl|ruby|node|nodejs|php[\d.]*|lua[\d.]*|Rscript|bun|tclsh|pwsh)$", RegexOptions.Compiled);
+    private static readonly Regex InlineCodeFlag = new(@"^-[a-zA-Z]*[ceEpr]$|^--(eval|print|command)(=|$)", RegexOptions.Compiled);
+    private static readonly Regex SecretWord = new(@"(?i)pass|secret|token|api.?key|private|credential|BEGIN .*KEY|AKIA|bearer", RegexOptions.Compiled);
+    private static readonly Regex AwkRisky = new(@"system\s*\(|\|\s*&?\s*""|""\s*\|\s*getline|\bprintf?\b[^;}]*>>?\s*[""$a-zA-Z_(]", RegexOptions.Compiled);
+    private const string SedAddr = @"(?:\d+|\$|/(?:[^/\\]|\\.)*/)";
+    private static readonly Regex SedRisky = new(
+        @"(?:^|[;{}\n])\s*(?:" + SedAddr + @"(?:\s*,\s*" + SedAddr + @")?)?\s*!?\s*[wWe](?:\s|$)|s(.)(?:(?!\1)[^\\]|\\.)*\1(?:(?!\1)[^\\]|\\.)*\1[gpIiMm0-9]*[ew]",
+        RegexOptions.Compiled);
+
     private static readonly Regex SensitivePath = new(
-        @"(/etc/g?shadow-?\b|/etc/sudoers|/\.ssh/(?!known_hosts\b)[^\s'""]*(?<!\.pub)(?=$|[\s'""])|\bid_(rsa|dsa|ecdsa|ed25519)\b(?!\.pub)|\.(pem|key|p12|pfx|jks|kdbx|keystore)\b|(^|[\s/'""=])\.env(\.[\w-]+)?\b|\bwp-config\.php\b|\bdatabase\.yml\b|\bsecrets?\.(ya?ml|json|toml)\b|\bcredentials(\.json)?\b|\.(bash|zsh|mysql|psql|python|node_repl)_history\b|\.pgpass\b|\.my\.cnf\b|\.netrc\b|\.git-credentials\b|\.aws/credentials\b|\.kube/config\b|/proc/(\d+|self)/environ\b|(^|\s)/root(/|\s|$))",
+        @"(/etc/g?shadow-?\b|/etc/sudoers|\.htpasswd\b|\bdebian\.cnf\b|/etc/ssl/private\b|/etc/letsencrypt/(live|archive)\b|\.npmrc\b|\.pypirc\b|\.docker/config\.json\b|/\.ssh/(?!known_hosts\b)[^\s'""]*(?<!\.pub)(?=$|[\s'""])|\bid_(rsa|dsa|ecdsa|ed25519)\b(?!\.pub)|\.(pem|key|p12|pfx|jks|kdbx|keystore)\b|(^|[\s/'""=])\.env(\.[\w-]+)?\b|\bwp-config\.php\b|\bdatabase\.yml\b|\bsecrets?\.(ya?ml|json|toml)\b|\bcredentials(\.json)?\b|\.(bash|zsh|mysql|psql|python|node_repl)_history\b|\.pgpass\b|\.my\.cnf\b|\.netrc\b|\.git-credentials\b|\.aws/credentials\b|\.kube/config\b|/proc/(\d+|self)/environ\b|(^|\s)/root(/|\s|$))",
         RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
     private static readonly HashSet<string> SensitivePrograms = ["env", "printenv", "history", "mysqldump", "mariadb-dump", "pg_dump", "pg_dumpall", "mongodump", "mongoexport", "redis-cli"];
@@ -144,83 +183,226 @@ internal static class AgentPolicy
     }
 
     /// <summary>Klasifikasi satu perintah (boleh berantai). Bila ragu, hasilnya kelas yang lebih ketat.</summary>
-    public static AgentVerdict Classify(string command)
+    public static AgentVerdict Classify(string command) => Classify(command, 0);
+
+    private const int MaxDepth = 3;
+
+    private static AgentVerdict Classify(string command, int depth)
     {
         var cmd = (command ?? "").Replace("\r\n", "\n").Trim();
         if (cmd.Length == 0) return new(AgentClass.Normal, "perintah kosong");
 
         // 1) Berbahaya: aturan bersama CommandSafety + tambahan khusus agen
-        if (CommandSafety.DangerReason(cmd) is { } why) return new(AgentClass.Dangerous, why);
-        foreach (var (re, w) in DangerExtra)
-            if (re.IsMatch(cmd)) return new(AgentClass.Dangerous, $"Perintah ini {w}.");
+        if (DangerOf(cmd) is { } why) return new(AgentClass.Dangerous, why);
 
         var segments = Split(cmd, out var hasRedirect, out var hasSubstitution, out var unbalanced);
         AgentVerdict? worst = null;
         foreach (var seg in segments)
         {
-            var v = ClassifySegment(seg);
+            var v = ClassifySegment(seg, depth);
             if (v.Class == AgentClass.Interactive) return v;
-            if (worst == null || Rank(v.Class) > Rank(worst.Class)) worst = v;
+            worst = Worse(worst, v);
         }
         worst ??= new(AgentClass.Normal, null);
+        if (worst.Class == AgentClass.Dangerous) return worst;
 
-        // 2) Sensitif: path rahasia di mana pun dalam perintah
+        // 2) Tidak pasti: teks dialirkan ke shell/interpreter
+        if (Rank(worst.Class) < Rank(AgentClass.Uncertain))
+            foreach (var (re, w) in UncertainRaw)
+                if (re.IsMatch(cmd)) { worst = Uncertain($"Perintah ini {w}"); break; }
+
+        // 3) Sensitif: path rahasia di mana pun dalam perintah
         if (Rank(worst.Class) < Rank(AgentClass.Sensitive) && SensitivePath.Match(cmd) is { Success: true } m)
             worst = new(AgentClass.Sensitive, $"Membaca/menyentuh data rahasia ({m.Value.Trim()}) — isinya akan dikirim ke penyedia AI.");
 
-        // 3) Baca-saja hanya bila tanpa redirect/tee/substitusi dan teks bisa diurai dengan yakin
+        // 4) Baca-saja hanya bila tanpa redirect/tee/substitusi dan teks bisa diurai dengan yakin
         if (worst.Class == AgentClass.ReadOnly && (hasRedirect || hasSubstitution || unbalanced || cmd.Contains("<<")))
             worst = new(AgentClass.Normal, hasRedirect ? "menulis ke berkas (redirect)" : hasSubstitution ? "memakai substitusi perintah" : "susunan perintah rumit");
         return worst;
     }
+
+    private static string? DangerOf(string cmd)
+    {
+        if (CommandSafety.DangerReason(cmd) is { } why) return why;
+        foreach (var (re, w) in DangerExtra)
+            if (re.IsMatch(cmd)) return $"Perintah ini {w}.";
+        return null;
+    }
+
+    private static AgentVerdict Uncertain(string why) =>
+        new(AgentClass.Uncertain, why.TrimEnd('.') + " — GoShell tidak bisa memastikan apa yang sebenarnya dijalankan; baca dengan teliti.");
+
+    private static AgentVerdict Worse(AgentVerdict? a, AgentVerdict b) => a == null || Rank(b.Class) > Rank(a.Class) ? b : a;
 
     private static int Rank(AgentClass c) => c switch
     {
         AgentClass.ReadOnly => 0,
         AgentClass.Normal => 1,
         AgentClass.Sensitive => 2,
-        AgentClass.Dangerous => 3,
-        _ => 4,
+        AgentClass.Uncertain => 3,
+        AgentClass.Dangerous => 4,
+        _ => 5,
     };
 
-    private static AgentVerdict ClassifySegment(string[] tokens)
+    private static AgentVerdict ClassifySegment(string[] tokens, int depth)
     {
         var t = tokens.ToList();
-        // Lewati penetapan variabel (FOO=bar cmd) dan prefiks yang tidak mengubah sifat perintah
-        while (t.Count > 0 && (Regex.IsMatch(t[0], @"^[A-Za-z_][A-Za-z0-9_]*=") || t[0] is "time" or "nice" or "ionice" or "command" or "builtin" or "exec" or "nohup" or "stdbuf"))
-            t.RemoveAt(0);
-        if (t.Count == 0) return new(AgentClass.ReadOnly, null);
-
         var sudo = false;
-        if (t[0] is "sudo" or "doas")
+        while (true)
         {
-            sudo = true;
-            t.RemoveAt(0);
-            // Opsi sudo (sebagian butuh argumen)
-            while (t.Count > 0 && t[0].StartsWith('-'))
+            // Lewati penetapan variabel (FOO=bar cmd) dan prefiks yang tidak mengubah sifat perintah
+            while (t.Count > 0 && (Regex.IsMatch(t[0], @"^[A-Za-z_][A-Za-z0-9_]*=") || t[0] is "time" or "nice" or "ionice" or "command" or "builtin" or "exec" or "nohup" or "stdbuf"))
+                t.RemoveAt(0);
+            if (t.Count == 0) return sudo ? new(AgentClass.Normal, "memakai sudo") : new(AgentClass.ReadOnly, null);
+
+            if (t[0] is "sudo" or "doas")
             {
-                var o = t[0]; t.RemoveAt(0);
-                if (o is "-i" or "-s" or "--login" or "--shell") return new(AgentClass.Interactive, "Membuka shell root interaktif. Jalankan perintahnya langsung dengan sudo (mis. sudo systemctl status nginx).");
-                if (o is "-u" or "-g" or "-C" or "-D" or "-h" or "-p" or "-r" or "-t" or "-U" && t.Count > 0) t.RemoveAt(0);
+                sudo = true;
+                t.RemoveAt(0);
+                // Opsi sudo (sebagian butuh argumen)
+                while (t.Count > 0 && t[0].StartsWith('-'))
+                {
+                    var o = t[0]; t.RemoveAt(0);
+                    if (o is "-i" or "-s" or "--login" or "--shell") return new(AgentClass.Interactive, "Membuka shell root interaktif. Jalankan perintahnya langsung dengan sudo (mis. sudo systemctl status nginx).");
+                    if (o is "-u" or "-g" or "-C" or "-D" or "-h" or "-p" or "-r" or "-t" or "-U" && t.Count > 0) t.RemoveAt(0);
+                }
+                if (t.Count == 0) return new(AgentClass.Normal, null);
+                continue;
             }
-            if (t.Count == 0) return new(AgentClass.Normal, null);
+            if (t[0] == "timeout")
+            {
+                t.RemoveAt(0);
+                while (t.Count > 0 && t[0].StartsWith('-'))
+                {
+                    var o = t[0]; t.RemoveAt(0);
+                    if (o is "-s" or "-k" or "--signal" or "--kill-after" && t.Count > 0) t.RemoveAt(0);
+                }
+                if (t.Count > 0) t.RemoveAt(0); // durasi
+                continue;
+            }
+            if (t[0] == "env")
+            {
+                // env [opsi] [VAR=nilai…] perintah → yang dinilai perintahnya; env saja → menampilkan lingkungan
+                var j = 1;
+                while (j < t.Count && (t[j].StartsWith('-') || t[j].Contains('=')))
+                {
+                    if (t[j] is "-u" or "--unset" or "-C" or "--chdir") j++;
+                    j++;
+                }
+                if (j >= t.Count) break;
+                t.RemoveRange(0, j);
+                continue;
+            }
+            break;
         }
 
         var prog = t[0];
         var slash = prog.LastIndexOf('/');
         if (slash >= 0 && slash < prog.Length - 1) prog = prog[(slash + 1)..];
         var args = t.Skip(1).ToArray();
+        AgentVerdict Done(AgentVerdict v) => sudo && Rank(v.Class) < Rank(AgentClass.Normal) ? new(AgentClass.Normal, "memakai sudo") : v;
+
+        // Nama program yang disamarkan dengan kutip/backslash (r''m, \rm, "rm") hilang saat diurai → periksa ulang
+        // bentuk ternormalisasi. Program pengolah teks dilewati: argumennya pola/teks, bukan perintah.
+        if (!TextPrograms.Contains(prog) && DangerOf(string.Join(' ', t)) is { } why) return new(AgentClass.Dangerous, why);
 
         if (Interactive(prog, args) is { } hint) return new(AgentClass.Interactive, hint);
+        if (prog.Length > 0 && (prog[0] is '$' or '`' || prog.Contains("$(")))
+            return Uncertain("Nama program berasal dari variabel atau substitusi perintah");
+        if (prog == "eval") return Uncertain("eval menjalankan teks yang baru disusun saat perintah berjalan");
+        if (prog is "source" or "." && args.Length > 0) return Uncertain($"Menjalankan skrip {args[0]} di shell aktif tanpa diperiksa");
+
+        // sh -c '…' / su -c '…' → nilai perintah di dalamnya
+        if (Shells.Contains(prog) || prog == "su")
+        {
+            var ci = Array.FindIndex(args, a => a is "-c" or "--command" || Regex.IsMatch(a, "^-[a-zA-Z]*c$"));
+            if (ci >= 0 && ci + 1 < args.Length)
+            {
+                if (depth >= MaxDepth) return Uncertain("Perintah bersarang terlalu dalam");
+                var inner = Classify(args[ci + 1], depth + 1);
+                if (prog == "su" && Rank(inner.Class) < Rank(AgentClass.Normal)) inner = new(AgentClass.Normal, "memakai su");
+                return Done(inner);
+            }
+        }
+        // xargs perintah → nilai perintahnya
+        if (prog == "xargs")
+        {
+            var i = 0;
+            while (i < args.Length && args[i].StartsWith('-'))
+            {
+                if (args[i] is "-I" or "-n" or "-P" or "-d" or "-L" or "-s" or "-a" or "-E" or "--delimiter" or "--max-args" or "--max-procs" or "--arg-file" or "--replace") i++;
+                i++;
+            }
+            if (i >= args.Length) return Done(new(AgentClass.ReadOnly, null)); // xargs tanpa perintah = echo
+            if (depth >= MaxDepth) return Uncertain("Perintah bersarang terlalu dalam");
+            return Done(ClassifySegment(args[i..], depth + 1));
+        }
+        // find … -exec perintah {} ; → nilai perintahnya (minimal normal)
+        if (prog == "find")
+        {
+            AgentVerdict? w = null;
+            for (var i = 0; i < args.Length; i++)
+            {
+                if (args[i] is not ("-exec" or "-execdir" or "-ok" or "-okdir")) continue;
+                var end = Array.FindIndex(args, i + 1, a => a is ";" or "+");
+                var inner = args[(i + 1)..(end < 0 ? args.Length : end)];
+                if (inner.Length > 0) w = Worse(w, depth >= MaxDepth ? Uncertain("Perintah bersarang terlalu dalam") : ClassifySegment(inner, depth + 1));
+            }
+            if (w != null)
+            {
+                if (w.Class == AgentClass.Interactive) return w;
+                return Done(Worse(new(AgentClass.Normal, "find -exec menjalankan perintah untuk tiap berkas"), w));
+            }
+        }
+        // Kode interpreter sebaris: python -c, perl -e, node -e, php -r, ruby -e …
+        if (Interpreters.IsMatch(prog) && args.Any(a => InlineCodeFlag.IsMatch(a)))
+            return Uncertain($"Menjalankan kode {prog} langsung dari baris perintah — isinya tidak dianalisis");
+        if (prog is "awk" or "gawk" or "mawk" or "nawk" && AwkScript(args) is { } awk && AwkRisky.IsMatch(awk))
+            return Uncertain("Skrip awk menjalankan perintah lain atau menulis berkas");
+        if (prog == "sed" && SedScripts(args).Any(s => SedRisky.IsMatch(s)))
+            return Uncertain("Skrip sed menulis berkas lain (perintah w) atau menjalankan perintah (perintah e)");
+
         if (prog is "set" or "export" or "declare" && args.Length == 0)
             return new(AgentClass.Sensitive, "Menampilkan variabel lingkungan (bisa berisi token/kata sandi) — isinya akan dikirim ke penyedia AI.");
-        if (prog == "env" && args.Length > 0 && !args[0].StartsWith('-') && !args.All(x => x.Contains('=')))
-            return new(AgentClass.Normal, null); // env VAR=x perintah → menjalankan perintah, bukan menampilkan lingkungan
         if (SensitivePrograms.Contains(prog) && !(prog == "redis-cli" && args.Length > 0 && !args.Any(a => a.Equals("config", StringComparison.OrdinalIgnoreCase) || a.Equals("keys", StringComparison.OrdinalIgnoreCase) || a.Equals("get", StringComparison.OrdinalIgnoreCase))))
             return new(AgentClass.Sensitive, prog is "env" or "printenv" ? "Menampilkan variabel lingkungan (bisa berisi token/kata sandi) — isinya akan dikirim ke penyedia AI." : $"Mengambil data/riwayat ({prog}) — isinya akan dikirim ke penyedia AI.");
         if (prog == "docker" && Sub(args) == "inspect") return new(AgentClass.Sensitive, "docker inspect memuat variabel lingkungan container (bisa berisi rahasia).");
+        if (GrepPrograms.Contains(prog) && args.Any(a => SecretWord.IsMatch(a)))
+            return new(AgentClass.Sensitive, "Mencari kata sandi/token/kunci — hasilnya (hanya disaring sebagian) akan dikirim ke penyedia AI.");
         if (sudo) return new(AgentClass.Normal, "memakai sudo");
         return ReadOnlyPrograms.TryGetValue(prog, out var ok) && ok(args) ? new(AgentClass.ReadOnly, null) : new(AgentClass.Normal, null);
+    }
+
+    /// <summary>Skrip awk (argumen bukan-opsi pertama), atau null bila memakai -f berkas.</summary>
+    private static string? AwkScript(string[] a)
+    {
+        for (var i = 0; i < a.Length; i++)
+        {
+            if (a[i] is "-f" or "--file") return null;
+            if (a[i] is "-v" or "-F" or "--assign" or "--field-separator") { i++; continue; }
+            if (a[i].StartsWith('-')) continue;
+            return a[i];
+        }
+        return null;
+    }
+
+    /// <summary>Skrip sed: nilai -e/--expression, atau argumen bukan-opsi pertama bila tanpa -e/-f.</summary>
+    private static IEnumerable<string> SedScripts(string[] a)
+    {
+        var list = new List<string>();
+        var explicitScript = false;
+        string? firstPlain = null;
+        for (var i = 0; i < a.Length; i++)
+        {
+            if (a[i] is "-e" or "--expression") { explicitScript = true; if (i + 1 < a.Length) list.Add(a[++i]); continue; }
+            if (a[i].StartsWith("--expression=")) { explicitScript = true; list.Add(a[i]["--expression=".Length..]); continue; }
+            if (a[i] is "-f" or "--file") { explicitScript = true; i++; continue; }
+            if (a[i] is "-l" or "--line-length") { i++; continue; }
+            if (a[i].StartsWith('-')) continue;
+            firstPlain ??= a[i];
+        }
+        if (!explicitScript && firstPlain != null) list.Add(firstPlain);
+        return list;
     }
 
     private static string? Interactive(string prog, string[] a)

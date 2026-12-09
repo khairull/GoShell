@@ -94,6 +94,9 @@ internal static class AgentLauncher
         "claude" => OpenClaude(model),
         "codex" => OpenCodex(model),
         "antigravity" => OpenAntigravity(model),
+#if DEBUG
+        "demo-shell" => OpenDemoShell(model),
+#endif
         _ => $"Agen tidak dikenal: {agent}",
     };
 
@@ -124,18 +127,33 @@ internal static class AgentLauncher
     }
 
     /// <summary>Jalankan program agen di tab lokal (.cmd lewat cmd.exe) lalu tautkan tab ke konteks agen.</summary>
-    private static void Launch(AppModel model, AgentHub.Ctx ctx, string exe, string args, string work, Dictionary<string, string> env)
+    private static void Launch(AppModel model, AgentHub.Ctx ctx, string exe, string args, string work, Dictionary<string, string> env, string? run = null)
     {
         var id = "agent-" + ctx.Agent;
         var shell = exe.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase)
             ? new LocalShell(id, ctx.Label, Path.Combine(Environment.SystemDirectory, "cmd.exe"), $"/d /s /c \"{SshCommand.Quote(exe)} {args}\"")
             : new LocalShell(id, ctx.Label, exe, args);
         shell = shell with { Env = env, WorkDir = work };
-        model.OpenLocalTerminal(shell);
+        model.OpenLocalTerminal(shell, run);
         ctx.AgentTab = model.Sessions.LastOrDefault();
         model.Audit("ai.agent.start", ctx.Label, $"pipe {AgentHub.PipeName}");
         model.SessionStatusChanged();
     }
+
+#if DEBUG
+    /// <summary>
+    /// Uji otomatis (Debug + vault demo): "agen" berupa cmd.exe dengan env bridge, menjalankan GOSHELL_DEMO_RUN
+    /// (mis. skrip berisi goshell-bridge call …) — bridge-nya turunan tab agen seperti pada agen sungguhan.
+    /// </summary>
+    private static string? OpenDemoShell(AppModel model)
+    {
+        if (Environment.GetEnvironmentVariable("GOSHELL_DEMO") != "1") return "demo-shell hanya untuk vault demo";
+        if (Prepare(model, "demo-shell", "Demo shell", [], out var err) is not { } p) return err;
+        p.Env["GOSHELL_BRIDGE_EXE"] = p.Bridge;
+        Launch(model, p.Ctx, Path.Combine(Environment.SystemDirectory, "cmd.exe"), "/d /k", p.Work, p.Env, Environment.GetEnvironmentVariable("GOSHELL_DEMO_RUN"));
+        return null;
+    }
+#endif
 
     // ------------------------------------------------------------------ Claude Code
 
@@ -193,14 +211,20 @@ internal static class AgentLauncher
             return "Antigravity CLI (agy) belum terpasang. Pasang dari situs resmi Google Antigravity, lalu buka tab ini lagi.";
         if (AgentHub.HasActive("antigravity"))
             return "Tab Agen AI Antigravity sudah terbuka. Tutup atau hentikan dulu (konfigurasi MCP Antigravity bersifat global).";
+        if (AgyEntryOwner() is { } owner && owner != Environment.ProcessId && IsLiveGoShell(owner))
+            return "Antigravity sedang dipakai jendela GoShell lain (konfigurasi MCP Antigravity bersifat global). Tutup tab Agen AI di sana dulu.";
         if (Prepare(model, "antigravity", "Antigravity", ["AGENTS.md", "GEMINI.md"], out var err) is not { } p) return err;
         try
         {
-            EditAgyConfig(servers => servers[AgyServerName] = new JsonObject
+            EditAgyConfig(servers =>
             {
-                ["command"] = p.Bridge,
-                ["args"] = new JsonArray("mcp"),
-                ["env"] = new JsonObject(p.Env.Select(kv => KeyValuePair.Create(kv.Key, (JsonNode?)kv.Value))),
+                servers[AgyServerName] = new JsonObject
+                {
+                    ["command"] = p.Bridge,
+                    ["args"] = new JsonArray("mcp"),
+                    ["env"] = new JsonObject(p.Env.Select(kv => KeyValuePair.Create(kv.Key, (JsonNode?)kv.Value))),
+                };
+                return true;
             });
         }
         catch (Exception e)
@@ -208,28 +232,78 @@ internal static class AgentLauncher
             AgentHub.Stop(p.Ctx, closing: true);
             return "Gagal menulis konfigurasi MCP Antigravity: " + e.Message;
         }
-        p.Ctx.OnStop = RemoveAgyEntry;
+        var token = p.Ctx.Token;
+        p.Ctx.OnStop = () => RemoveAgyEntry(token);
         Launch(model, p.Ctx, agy, "", p.Work, p.Env);
         return null;
     }
 
-    /// <summary>Cabut entri "goshell" dari konfigurasi MCP global Antigravity (hanya bila memang buatan GoShell).</summary>
-    public static void RemoveAgyEntry()
+    /// <summary>
+    /// Cabut entri "goshell" dari konfigurasi MCP global Antigravity — hanya bila memang buatan GoShell dan (bila
+    /// <paramref name="token"/> diisi) milik agen ini, supaya tidak mencabut entri jendela GoShell lain.
+    /// </summary>
+    public static void RemoveAgyEntry(string? token = null)
     {
         try
         {
             if (!File.Exists(AgyMcpConfig)) return;
             EditAgyConfig(servers =>
             {
-                if (servers[AgyServerName]?["command"]?.GetValue<string>() is { } cmd &&
-                    cmd.EndsWith("goshell-bridge.exe", StringComparison.OrdinalIgnoreCase))
-                    servers.Remove(AgyServerName);
+                if (servers[AgyServerName] is not JsonObject entry || !IsGoShellEntry(entry)) return false;
+                if (token != null && EnvOf(entry, "GOSHELL_BRIDGE_TOKEN") != token) return false;
+                servers.Remove(AgyServerName);
+                return true;
             });
         }
         catch (Exception e) { AgentHub.LogError("hapus entri MCP Antigravity", e); }
     }
 
-    private static void EditAgyConfig(Action<JsonObject> edit)
+    /// <summary>
+    /// Saat aplikasi mulai: cabut entri "goshell" sisa GoShell yang tertutup tidak wajar (crash) — tokennya sudah tidak
+    /// berlaku, tapi entri itu membuat Antigravity (CLI/IDE) terus mencoba menjalankan bridge.
+    /// </summary>
+    public static void CleanupStaleAgyEntry()
+    {
+        try
+        {
+            if (!File.Exists(AgyMcpConfig)) return;
+            var owner = AgyEntryOwner();
+            if (owner == null || owner == Environment.ProcessId || IsLiveGoShell(owner.Value)) return;
+            RemoveAgyEntry();
+        }
+        catch (Exception e) { AgentHub.LogError("bersihkan entri MCP Antigravity", e); }
+    }
+
+    private static bool IsGoShellEntry(JsonObject entry) =>
+        entry["command"] is JsonValue v && v.TryGetValue<string>(out var cmd) && cmd.EndsWith("goshell-bridge.exe", StringComparison.OrdinalIgnoreCase);
+
+    private static string? EnvOf(JsonObject entry, string key) =>
+        entry["env"] is JsonObject env && env[key] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
+
+    /// <summary>PID GoShell yang menulis entri "goshell" (dari nama pipe goshell-bridge-&lt;pid&gt;-…), atau null.</summary>
+    private static int? AgyEntryOwner()
+    {
+        try
+        {
+            if (!File.Exists(AgyMcpConfig) || JsonNode.Parse(File.ReadAllText(AgyMcpConfig)) is not JsonObject root) return null;
+            if (root["mcpServers"]?[AgyServerName] is not JsonObject entry || !IsGoShellEntry(entry)) return null;
+            var m = System.Text.RegularExpressions.Regex.Match(EnvOf(entry, "GOSHELL_BRIDGE_PIPE") ?? "", @"^goshell-bridge-(\d+)-");
+            return m.Success && int.TryParse(m.Groups[1].Value, out var pid) ? pid : 0;
+        }
+        catch { return null; }
+    }
+
+    private static bool IsLiveGoShell(int pid)
+    {
+        try
+        {
+            using var p = System.Diagnostics.Process.GetProcessById(pid);
+            return !p.HasExited && p.ProcessName.Equals(System.Diagnostics.Process.GetCurrentProcess().ProcessName, StringComparison.OrdinalIgnoreCase);
+        }
+        catch { return false; }
+    }
+
+    private static void EditAgyConfig(Func<JsonObject, bool> edit)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(AgyMcpConfig)!);
         var root = File.Exists(AgyMcpConfig) && File.ReadAllText(AgyMcpConfig) is { Length: > 0 } text
@@ -240,7 +314,7 @@ internal static class AgentLauncher
             servers = new JsonObject();
             root["mcpServers"] = servers;
         }
-        edit(servers);
+        if (!edit(servers)) return;
         var tmp = AgyMcpConfig + ".goshell.tmp";
         File.WriteAllText(tmp, root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
         File.Move(tmp, AgyMcpConfig, overwrite: true);

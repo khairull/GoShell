@@ -22,6 +22,9 @@ internal sealed class PtyProcess : ITerminalBackend
     private bool _disposed;
     private readonly object _lock = new();
 
+    /// <summary>PID proses yang dijalankan di ConPTY (0 sebelum diluncurkan).</summary>
+    public int ProcessId { get; private set; }
+
     public static PtyProcess Start(string commandLine, IDictionary<string, string> env, int cols, int rows, string? workingDir = null)
     {
         var p = new PtyProcess();
@@ -63,6 +66,7 @@ internal sealed class PtyProcess : ITerminalBackend
                 throw new Win32Exception();
             _process = pi.hProcess;
             _thread = pi.hThread;
+            ProcessId = pi.dwProcessId; // AGEN-AI: verifikasi proses bridge (AgentProcessTree)
         }
         finally { Marshal.FreeHGlobal(envBlock); }
 
