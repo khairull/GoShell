@@ -2,6 +2,8 @@
 
 Dokumen ini menjelaskan struktur kode, pemisahan tanggung jawab, desain keamanan, dan alur build **GoShell Linux (`v0.8.3`)**.
 
+> **Evaluasi tiga platform (2026-12-10):** saran prioritas & rancangan lintas platform beserta tindakan khusus Linux ada di [SARAN-PRIORITAS-RANCANGAN.md](SARAN-PRIORITAS-RANCANGAN.md).
+
 ---
 
 ## 1. Struktur Repositori
