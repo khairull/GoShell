@@ -13,6 +13,38 @@ Seluruh perubahan penting untuk **GoShell Linux** (`id.my.elkhair.goshell`) dica
 - **Verifikasi (2026-12-10, Windows, Node 26):** `npm ci` bersih, `npm test` 27/27 lolos (lewat `npm` maupun `sh`),
   `npm run check` (svelte-check) 0 error/0 peringatan.
 
+### Tes — perilaku core yang menjadi standar lintas platform (Tahap 2, L1)
+Tidak ada perubahan perilaku; tes baru mengunci perilaku yang sudah ada agar tidak mundur saat core disatukan.
+- `vault::tests::audit_key_dari_remote_disimpan_dan_sama_antarperangkat` — `audit_key` dari perangkat lain menandai
+  `local_changed`, ditulis ke berkas, dan `recording_key()` sama di kedua perangkat setelah vault dibuka ulang.
+- `vault::tests::merge_gagal_simpan_tidak_mengubah_memori` — pola `staged` di `merge_data`: bila simpan gagal, host dari remote
+  tidak masuk ke memori; setelah berkas pulih, merge yang sama berhasil.
+- `vault::tests::simpan_atomik_tanpa_sisa_dan_izin_ketat` — tidak ada sisa `<vault>.<uuid>.tmp`; di Unix berkas vault dan `.bak1`
+  berizin 0600, foldernya 0700. Tes `failed_persist_does_not_commit_a_host_in_memory` kini juga memastikan berkas sementara dihapus
+  bila rename gagal.
+- `sync::drive::wire_tests::sync_menggabung_semua_snapshot_drive_bersamaan` — dua perangkat mengunggah snapshot Drive bersamaan
+  (dua *head*); `Vault::sync` di perangkat ketiga mengunduh keduanya (`download_all`), menggabungkan host dari keduanya, lalu
+  mengunggah satu snapshot gabungan yang menutup kedua cabang. Server Drive tiruan dipindah ke helper `mock_drive()`, dan tes Drive
+  dijalankan berurutan karena `TEST_BASE` dipakai bersama.
+- **Verifikasi (2026-12-10):** `cargo test -p goshell-core --lib` 68/68 lolos di Windows; tes `vault::` dan `sync::` 24/24 lolos di
+  WSL `goshell-ubuntu` (termasuk pemeriksaan izin 0600/0700 yang hanya berjalan di Unix).
+
+### Uji kompatibilitas vault (Tahap 2, L3)
+- `scripts\uji-kompat-vault.ps1` (repo Windows, `windows@9fb7274`) dijalankan 2026-12-10 terhadap core Linux working tree
+  (`linux@718e81b` + tes di atas): **identik dengan referensi Windows 0.8.7 di semua skenario**, termasuk
+  `gabung-tanpa-audit-a` (`L=1`) dan penolakan schema 4 (`VaultTooNew`).
+- Skrip keluar dengan kode 1 karena 6 masalah yang **semuanya di Android**: Android HEAD (1.1.1) kehilangan `db_meta_json`,
+  `db_meta_updated_at`, `api_shared_at`, `missing_share_syncs`, `pending_removals`, dan `remove_requests`; Android HEAD dan
+  working tree (1.1.2) belum menyimpan `audit_key` dari remote (`L=0`). Tidak ada tindakan di Linux.
+- `api_store.rs` Linux masih identik dengan `goshell/core/src/api_store.rs`.
+- Catatan menjalankan: work folder bawaan (`%TEMP%\goshell-kompat-vault`) berisi cache build `libsqlite3-sys` yang rusak
+  (`bindgen.rs` tidak ditemukan); jalankan dengan `-DirKerja <folder baru>` bila terjadi.
+
+### Ditemukan, belum diperbaiki
+- Dua penulisan berkas masih memakai nama sementara tetap (`<berkas>.tmp`) tanpa izin khusus, berbeda dari standar penyimpanan vault:
+  `Vault::export_known_hosts_file` (`vault.rs`) dan ekspor CSV audit (`audit.rs`). Dua proses yang menulis bersamaan bisa saling
+  menimpa berkas sementara, dan CSV audit dibuat dengan izin bawaan (umumnya 0644 di Linux).
+
 ---
 
 ## [0.8.3-linux] — 2026-12-07

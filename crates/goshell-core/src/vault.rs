@@ -1413,7 +1413,7 @@ fn merge_records<T: Record>(local: &mut Vec<T>, remote: Vec<T>) -> (bool, bool) 
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::model::AuthMethod;
 
@@ -1425,7 +1425,7 @@ mod tests {
         p.to_string_lossy().into_owned()
     }
 
-    fn sample() -> Host {
+    pub(crate) fn sample() -> Host {
         Host {
             id: String::new(),
             label: "prod".into(),
@@ -2000,10 +2000,119 @@ mod tests {
         fs::create_dir(&path).unwrap();
         assert!(vault.upsert_host(sample()).is_err());
         assert!(vault.hosts().is_empty());
+        assert!(
+            tmp_leftovers(&path).is_empty(),
+            "berkas sementara harus dihapus bila rename gagal"
+        );
         fs::remove_dir(&path).unwrap();
         fs::write(&path, baseline).unwrap();
         drop(vault);
         let _ = fs::remove_file(path);
+    }
+
+    /// Berkas `<vault>.<uuid>.tmp` yang tertinggal di folder vault.
+    fn tmp_leftovers(vault_path: &str) -> Vec<PathBuf> {
+        let p = Path::new(vault_path);
+        let stem = p.file_stem().unwrap().to_string_lossy().into_owned();
+        fs::read_dir(p.parent().unwrap())
+            .unwrap()
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|f| {
+                let n = f.file_name().unwrap().to_string_lossy();
+                n.starts_with(&stem) && n.ends_with(".tmp")
+            })
+            .collect()
+    }
+
+    /// L1(a): `audit_key` yang datang dari perangkat lain ditulis ke disk (`local_changed`),
+    /// sehingga kunci audit & `recording_key()` sama di semua perangkat dan tetap sama setelah dibuka ulang.
+    #[test]
+    fn audit_key_dari_remote_disimpan_dan_sama_antarperangkat() {
+        let (pa, pb) = (tmp_path("ak-a"), tmp_path("ak-b"));
+        let a = Vault::create(pa.clone(), "rahasia-panjang-1".into()).unwrap();
+        fs::copy(&pa, &pb).unwrap();
+        let b = Vault::unlock(pb.clone(), "rahasia-panjang-1".into()).unwrap();
+        assert!(b.data.lock().unwrap().audit_key.is_none());
+
+        let key_a = a.recording_key().unwrap(); // membuat audit_key di A
+        let out = b.merge_remote(a.encrypted_blob().unwrap()).unwrap();
+        assert!(
+            out.local_changed,
+            "audit_key baru dari remote harus menandai local_changed"
+        );
+        assert_eq!(b.recording_key().unwrap(), key_a);
+        drop(b);
+        let b = Vault::unlock(pb.clone(), "rahasia-panjang-1".into()).unwrap();
+        assert_eq!(
+            b.recording_key().unwrap(),
+            key_a,
+            "audit_key harus sudah tertulis di berkas B"
+        );
+
+        // Sync ulang tanpa perubahan apa pun tidak lagi menandai local_changed
+        assert!(!b.merge_remote(a.encrypted_blob().unwrap()).unwrap().local_changed);
+        drop((a, b));
+        for p in [pa, pb] {
+            fs::remove_file(p).ok();
+        }
+    }
+
+    /// L1(b): `merge_data` bekerja pada salinan (`staged`); bila `persist` gagal, data di memori tidak berubah.
+    #[test]
+    fn merge_gagal_simpan_tidak_mengubah_memori() {
+        let (pa, pb) = (tmp_path("stg-a"), tmp_path("stg-b"));
+        let a = Vault::create(pa.clone(), "rahasia-panjang-1".into()).unwrap();
+        fs::copy(&pa, &pb).unwrap();
+        let b = Vault::unlock(pb.clone(), "rahasia-panjang-1".into()).unwrap();
+        let host = b.upsert_host(sample()).unwrap();
+        let remote = b.encrypted_blob().unwrap();
+
+        let baseline = fs::read(&pa).unwrap();
+        fs::remove_file(&pa).unwrap();
+        fs::create_dir(&pa).unwrap(); // rename ke folder → persist gagal
+        assert!(a.merge_remote(remote.clone()).is_err());
+        assert!(
+            a.hosts().is_empty(),
+            "host dari remote tidak boleh masuk memori bila gagal disimpan"
+        );
+        assert!(tmp_leftovers(&pa).is_empty());
+
+        fs::remove_dir(&pa).unwrap();
+        fs::write(&pa, baseline).unwrap();
+        assert!(a.merge_remote(remote).unwrap().local_changed);
+        assert_eq!(a.hosts(), vec![host]);
+        drop((a, b));
+        for p in [pa, pb] {
+            fs::remove_file(p).ok();
+        }
+    }
+
+    /// L1(c): penyimpanan atomik lewat berkas sementara unik; tidak ada sisa `.tmp`;
+    /// di Unix berkas vault & cadangannya 0600 dan foldernya 0700.
+    #[test]
+    fn simpan_atomik_tanpa_sisa_dan_izin_ketat() {
+        let dir = std::env::temp_dir().join(format!("goshell-perm-{}", uuid::Uuid::new_v4()));
+        let path = dir.join("vault.goshell").to_string_lossy().into_owned();
+        let v = Vault::create(path.clone(), "rahasia-panjang-1".into()).unwrap();
+        for i in 0..5 {
+            let mut h = sample();
+            h.label = format!("h{i}");
+            v.upsert_host(h).unwrap();
+        }
+        assert_eq!(v.hosts().len(), 5);
+        assert!(tmp_leftovers(&path).is_empty(), "{:?}", tmp_leftovers(&path));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode(Path::new(&path)), 0o600);
+            assert_eq!(mode(&dir), 0o700);
+            let bak = dir.join("vault.goshell.bak1");
+            assert!(bak.exists(), "cadangan dibuat saat menimpa vault");
+            assert_eq!(mode(&bak), 0o600);
+        }
+        drop(v);
+        fs::remove_dir_all(dir).ok();
     }
 }
 

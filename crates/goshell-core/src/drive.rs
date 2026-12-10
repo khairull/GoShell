@@ -219,20 +219,116 @@ mod wire_tests {
     use super::*;
     use std::sync::{Arc, Mutex};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    /// `TEST_BASE` dipakai bersama: tes Drive dijalankan satu per satu.
+    static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+    struct Mock {
+        server: tokio::task::JoinHandle<()>,
+    }
+    impl Drop for Mock {
+        fn drop(&mut self) {
+            self.server.abort();
+            *TEST_BASE.lock().unwrap() = None;
+        }
+    }
+
     #[tokio::test]
     async fn drive_appends_concurrent_snapshots_and_prunes_only_ancestors() {
+        let _serial = SERIAL.lock().await;
+        let _mock = mock_drive().await;
+        upload("dummy-token", b"a".to_vec(), &[]).await.unwrap();
+        let parent = find("dummy-token").await.unwrap();
+        upload("dummy-token", b"b".to_vec(), &parent).await.unwrap();
+        upload("dummy-token", b"c".to_vec(), &parent).await.unwrap();
+        let siblings = find("dummy-token").await.unwrap();
+        assert_eq!(siblings.len(), 2);
+        let mut contents = vec![];
+        for n in &siblings {
+            contents.push(download("dummy-token", n).await.unwrap());
+        }
+        contents.sort();
+        assert_eq!(contents, [b"b".to_vec(), b"c".to_vec()]);
+        upload("dummy-token", b"combined".to_vec(), &siblings)
+            .await
+            .unwrap();
+        assert_eq!(find("dummy-token").await.unwrap().len(), 1);
+        assert_eq!(prune("dummy-token").await.unwrap(), 3);
+        let heads = find("dummy-token").await.unwrap();
+        assert_eq!(
+            download("dummy-token", &heads[0]).await.unwrap(),
+            b"combined"
+        );
+    }
+
+    /// L1(d): dua perangkat mengunggah snapshot bersamaan (dua *head*). Sync berikutnya harus mengunduh
+    /// **semua** head (`download_all`), menggabungkan isinya, lalu mengunggah satu snapshot gabungan.
+    #[tokio::test]
+    async fn sync_menggabung_semua_snapshot_drive_bersamaan() {
+        use crate::sync::CloudProvider;
+        use crate::vault::Vault;
+        let _serial = SERIAL.lock().await;
+        let _mock = mock_drive().await;
+        let dir = std::env::temp_dir().join(format!("goshell-drive-sync-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = |n: &str| dir.join(n).to_string_lossy().into_owned();
+        let pw = || "rahasia-panjang-1".to_string();
+        let drive = || {
+            vec![CloudProvider::GoogleDrive {
+                access_token: "dummy-token".into(),
+            }]
+        };
+
+        let a = Vault::create(p("a.goshell"), pw()).unwrap();
+        a.clone().sync(drive()).await.unwrap(); // snapshot awal
+        let base = find("dummy-token").await.unwrap();
+        assert_eq!(base.len(), 1);
+        std::fs::copy(p("a.goshell"), p("b.goshell")).unwrap();
+        std::fs::copy(p("a.goshell"), p("c.goshell")).unwrap();
+        let b = Vault::unlock(p("b.goshell"), pw()).unwrap();
+        let c = Vault::unlock(p("c.goshell"), pw()).unwrap();
+
+        // A dan B masing-masing menambah host lalu mengunggah dari snapshot yang sama → dua head
+        let host = |label: &str| crate::model::Host {
+            label: label.into(),
+            ..crate::vault::tests::sample()
+        };
+        a.upsert_host(host("dari-a")).unwrap();
+        b.upsert_host(host("dari-b")).unwrap();
+        upload("dummy-token", a.encrypted_blob().unwrap(), &base)
+            .await
+            .unwrap();
+        upload("dummy-token", b.encrypted_blob().unwrap(), &base)
+            .await
+            .unwrap();
+        assert_eq!(find("dummy-token").await.unwrap().len(), 2);
+
+        // C sync: kedua head diunduh & digabung, lalu satu snapshot gabungan diunggah
+        let report = c.clone().sync(drive()).await.unwrap();
+        assert!(report.local_changed);
+        assert_eq!(report.pushed, vec!["Google Drive".to_string()]);
+        let mut labels: Vec<String> = c.hosts().into_iter().map(|h| h.label).collect();
+        labels.sort();
+        assert_eq!(labels, ["dari-a", "dari-b"]);
+        let heads = find("dummy-token").await.unwrap();
+        assert_eq!(heads.len(), 1, "snapshot gabungan menutup kedua cabang");
+
+        // Snapshot gabungan berisi data kedua perangkat
+        let merged = download("dummy-token", &heads[0]).await.unwrap();
+        std::fs::write(p("d.goshell"), merged).unwrap();
+        let d = Vault::unlock(p("d.goshell"), pw()).unwrap();
+        assert_eq!(d.hosts().len(), 2);
+
+        drop((a, b, c, d));
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    async fn mock_drive() -> Mock {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         *TEST_BASE.lock().unwrap() = Some(format!(
             "http://127.0.0.1:{}",
             listener.local_addr().unwrap().port()
         ));
-        struct Reset;
-        impl Drop for Reset {
-            fn drop(&mut self) {
-                *TEST_BASE.lock().unwrap() = None;
-            }
-        }
-        let _reset = Reset;
         let store = Arc::new(Mutex::new(Vec::<(Value, Vec<u8>)>::new()));
         let backend = store.clone();
         let server = tokio::spawn(async move {
@@ -330,29 +426,7 @@ mod wire_tests {
                 });
             }
         });
-        upload("dummy-token", b"a".to_vec(), &[]).await.unwrap();
-        let parent = find("dummy-token").await.unwrap();
-        upload("dummy-token", b"b".to_vec(), &parent).await.unwrap();
-        upload("dummy-token", b"c".to_vec(), &parent).await.unwrap();
-        let siblings = find("dummy-token").await.unwrap();
-        assert_eq!(siblings.len(), 2);
-        let mut contents = vec![];
-        for n in &siblings {
-            contents.push(download("dummy-token", n).await.unwrap());
-        }
-        contents.sort();
-        assert_eq!(contents, [b"b".to_vec(), b"c".to_vec()]);
-        upload("dummy-token", b"combined".to_vec(), &siblings)
-            .await
-            .unwrap();
-        assert_eq!(find("dummy-token").await.unwrap().len(), 1);
-        assert_eq!(prune("dummy-token").await.unwrap(), 3);
-        let heads = find("dummy-token").await.unwrap();
-        assert_eq!(
-            download("dummy-token", &heads[0]).await.unwrap(),
-            b"combined"
-        );
-        server.abort();
+        Mock { server }
     }
 }
 #[cfg(test)]
