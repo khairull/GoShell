@@ -166,14 +166,102 @@ fn karakterisasi_field_tak_dikenal_dibuang() {
     );
 }
 
+/// Schema 4 fase A (doc `VAULT_SCHEMA`): vault `schema` 4 dibuka & digabung tanpa kehilangan data, dan nilai 4
+/// dipertahankan (merge = maksimum). Sebelum fase A fixture ini ditolak `VaultTooNew {4, 3}`.
 #[test]
-fn schema_lebih_baru_ditolak() {
+fn schema_4_diterima_fase_a() {
     let p = local_copy("schema-4");
-    assert!(matches!(Vault::unlock(p, raw::PASSWORD.into()), Err(CoreError::VaultTooNew { found: 4, supported: 3 })));
+    let v = Vault::unlock(p.clone(), raw::PASSWORD.into()).unwrap();
+    assert_eq!(v.hosts().len(), 3, "host aktif (tombstone tidak dihitung)");
+    assert_eq!(v.db_meta().as_deref(), sumber("schema-4")["db_meta_json"].as_str());
+    v.set_account_email(v.account_email()).unwrap();
+    let d = raw::diff(&sumber("schema-4"), &read_raw(&p));
+    assert!(d.is_empty(), "buka-simpan vault schema 4 mengubah isi: {d:#?}");
+
     let p = local_copy("a");
     let v = Vault::unlock(p.clone(), raw::PASSWORD.into()).unwrap();
-    assert!(matches!(v.merge_remote(blob("schema-4")), Err(CoreError::VaultTooNew { .. })));
-    assert!(raw::diff(&sumber("a"), &read_raw(&p)).is_empty(), "vault lokal berubah setelah merge ditolak");
+    let o = v.merge_remote(blob("schema-4")).unwrap();
+    assert!(o.local_changed && !o.remote_outdated, "{o:?}");
+    let d = raw::diff(&sumber("schema-4"), &read_raw(&p));
+    assert!(d.is_empty(), "gabung a + schema-4 harus = schema-4 (data a utuh, schema 4): {d:#?}");
+    // tulis berikutnya tidak menurunkan schema
+    v.set_db_meta("{}".into()).unwrap();
+    assert_eq!(read_raw(&p)["schema"], 4);
+    // arah sebaliknya: lokal schema 4, remote schema 3 → lokal tetap 4, remote dianggap usang
+    let p = local_copy("schema-4");
+    let v = Vault::unlock(p.clone(), raw::PASSWORD.into()).unwrap();
+    let o = v.merge_remote(blob("a")).unwrap();
+    assert!(!o.local_changed && o.remote_outdated, "{o:?}");
+    assert!(raw::diff(&sumber("schema-4"), &read_raw(&p)).is_empty());
+}
+
+/// Vault `schema` = `VAULT_SCHEMA + 1` (5) tetap ditolak `VaultTooNew` tanpa mengubah berkas lokal. Blob dibuat saat
+/// uji dari `sumber/a.json` (header fixture yang sama), jadi tidak perlu fixture `.goshell` baru.
+#[test]
+fn schema_lebih_baru_ditolak() {
+    let mut s5 = sumber("a");
+    s5["schema"] = json!(5);
+    let blob5 = raw::seal(serde_json::to_string(&s5).unwrap().as_bytes());
+    let p = tmp("schema-5");
+    fs::write(&p, &blob5).unwrap();
+    let p = p.to_string_lossy().into_owned();
+    assert!(matches!(Vault::unlock(p.clone(), raw::PASSWORD.into()), Err(CoreError::VaultTooNew { found: 5, supported: 4 })));
+    assert_eq!(fs::read(&p).unwrap(), blob5, "unlock yang ditolak tidak boleh menulis berkas");
+    for lokal in ["a", "kosong", "schema-4"] {
+        let p = local_copy(lokal);
+        let v = Vault::unlock(p.clone(), raw::PASSWORD.into()).unwrap();
+        assert!(matches!(v.merge_remote(blob5.clone()), Err(CoreError::VaultTooNew { found: 5, supported: 4 })));
+        assert_eq!(fs::read(&p).unwrap(), blob(lokal), "vault lokal {lokal} berubah setelah merge ditolak");
+    }
+}
+
+/// Penjaga regresi fase A lewat API publik, dibaca MENTAH dari berkas: fixture schema 0 (`kosong` = vault baru) /
+/// 3 (`a`, `b`, `a-tanpa-audit`) setelah operasi tulis umum tidak pernah bertuliskan `schema` > 3. (Tingkat tiap
+/// titik tulis & operasi Team diuji di tes unit `fase_a_*` vault.rs/team.rs.)
+#[test]
+fn fase_a_tulis_tidak_pernah_menulis_schema_4() {
+    let a = sumber("a");
+    let tanpa_id = |x: &Value| {
+        let mut x = x.clone();
+        x["id"] = json!("");
+        x
+    };
+    // `kosong` = vault baru (semua default, schema 0) dengan header fixture, sehingga bisa di-merge dengan fixture
+    // lain; vault dari `Vault::create` (header acak) diuji di tes unit vault.rs.
+    for nama in ["kosong", "a", "b", "a-tanpa-audit"] {
+        let p = local_copy(nama);
+        let awal = read_raw(&p)["schema"].as_u64().unwrap_or(0);
+        let v = Vault::unlock(p.clone(), raw::PASSWORD.into()).unwrap();
+        let mut sebelum = awal;
+        let mut cek = |op: &str| {
+            let s = read_raw(&p)["schema"].as_u64().unwrap_or(0);
+            assert!(s <= 3, "{nama} / {op}: schema berkas {s} > 3 (fase A tidak boleh menulis 4)");
+            assert!(s >= sebelum, "{nama} / {op}: schema turun {sebelum} → {s}");
+            sebelum = s;
+        };
+        v.upsert_host(serde_json::from_value(tanpa_id(find(&a, "hosts", "h-1"))).unwrap()).unwrap();
+        cek("upsert_host");
+        v.upsert_snippet(serde_json::from_value(tanpa_id(&a["snippets"][0])).unwrap()).unwrap();
+        cek("upsert_snippet");
+        v.upsert_database(serde_json::from_value(tanpa_id(&a["databases"][0])).unwrap()).unwrap();
+        cek("upsert_database");
+        v.set_api_store(a["api_store_json"].as_str().unwrap().into()).unwrap();
+        cek("set_api_store");
+        v.set_db_meta(a["db_meta_json"].as_str().unwrap().into()).unwrap();
+        cek("set_db_meta");
+        let key = v.generate_key("fase-a".into()).unwrap();
+        let kh = tmp("known_hosts");
+        fs::write(&kh, format!("fase-a.example.test {}\n", key.public_key)).unwrap();
+        assert_eq!(v.import_known_hosts_file(kh.to_string_lossy().into_owned()).unwrap(), 1);
+        cek("import_known_hosts_file");
+        v.merge_remote(blob("b")).unwrap();
+        cek("merge_remote b");
+        v.merge_remote(blob("a")).unwrap();
+        cek("merge_remote a");
+        v.set_account_email(Some("fase-a@example.test".into())).unwrap();
+        cek("set_account_email");
+        assert_eq!(sebelum, 3, "{nama}: known host & merge dengan a/b (schema 3) → 3");
+    }
 }
 
 /// `audit_key` dari remote menandai `local_changed` dan langsung ditulis ke berkas, walau itu satu-satunya perubahan

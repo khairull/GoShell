@@ -21,6 +21,9 @@ scripts\uji-kompat-vault.ps1 -BuatFixture      # enkripsi ulang fixture setelah 
   `git archive HEAD core`. Build pertama memakan puluhan menit (empat core penuh), berikutnya hanya probe (detik–menit).
 - Hasil: `%TEMP%\goshell-kompat-vault\hasil\ringkasan.md` (+ isi vault hasil per skenario `hasil\<label>\*.json`).
   Kode keluar 1 bila ada field hilang atau hasil merge berbeda dari referensi Windows.
+- **Ruang disk:** folder `target` bersama tumbuh ±3,5 GB. Pada 2026-12-10 folder ini memenuhi drive C: (0 MB tersisa).
+  Bila C: sempit, arahkan ke drive lain: `scripts\uji-kompat-vault.ps1 -DirKerja D:\claude\shell\goshell-kompat-vault-kerja`
+  (di luar repo). Folder kerja aman dihapus kapan saja; build berikutnya membuatnya lagi.
 
 Berkas:
 
@@ -30,7 +33,7 @@ Berkas:
 | `core/tests/fixtures/vault_kompat/*.goshell` | Fixture terenkripsi, password uji `uji-kompat-vault-2026`, salt tetap (semua fixture berheader sama agar bisa di-`merge_remote`), Argon2id 19 MiB/2 iterasi |
 | `core/tests/compat/raw.rs` | Baca/tulis `GOSH` v2 mentah + pembanding JSON (tanpa struct `VaultData` core mana pun) |
 | `core/tests/compat/probe.rs` | Program probe per core: `buat-fixture`, `jalankan`, `banding` |
-| `core/tests/compat_vault.rs` | 8 tes core Windows: fixture = sumber, cakupan field, buka-simpan, aturan merge, schema 4 ditolak, karakterisasi |
+| `core/tests/compat_vault.rs` | 11 tes core Windows: fixture = sumber, cakupan field, buka-simpan, aturan merge, schema 4 diterima (fase A) tetapi tidak pernah ditulis, schema 5 ditolak tanpa mengubah vault lokal, karakterisasi |
 | `scripts/uji-kompat-vault.ps1` | Penggerak lintas core |
 
 Semua rahasia di fixture (password, kunci, token) adalah **nilai palsu** untuk uji.
@@ -77,6 +80,29 @@ Sel: `L`/`R` = `local_changed`/`remote_outdated` hasil `merge_remote`; lalu seli
 
 Ringkasan API setelah membuka `a` sama di keempat core (3 host aktif, 1 key, 1 snippet, 2 forward, 1 log, 2 DB,
 1 known host, email, `api_store` 238 byte), kecuali `android-head` tidak punya API `db_meta()`.
+
+### Hasil ulang 2026-12-10 — Windows core 1.2.0 (schema 4 fase A)
+
+`-DirKerja D:\claude\shell\goshell-kompat-vault-kerja`. `windows` = working tree core 1.2.0 (di atas `2f7a929`); core lain
+sama dengan tabel di atas (Android HEAD `c77bfd5`, Android working tree 1.1.2, Linux 0.8.3 `a64a0e3` + working tree).
+Skenario baru `buka-schema-5` dan `gabung-a-schema-5` (blob schema 5 dibuat saat probe berjalan dari `sumber/a.json`).
+
+| Skenario | windows | android-head | android-wt | linux |
+|---|---|---|---|---|
+| `buka-simpan-a` | identik | **6 hilang** | identik | identik |
+| `gabung-kosong-a` / `gabung-a-b` / `gabung-b-a` | L=1 R=0 / L=1 R=1 / L=1 R=1 | sama, **6 hilang** | identik | identik |
+| `buka-simpan-masa-depan` | 4 hilang | 10 hilang | 4 hilang | 4 hilang |
+| `gabung-a-masa-depan` | L=0 R=0 | identik | identik | identik |
+| `gabung-tanpa-audit-a` | **L=1** R=0 (audit_key ditulis, W3) | L=0, 1 beda (audit_key tidak ditulis) | L=0, 1 beda | identik |
+| `buka-schema-4` | **identik** (diterima, fase A) | `VaultTooNew {4, 3}` | sama | sama |
+| `gabung-a-schema-4` | L=1 R=0, lokal jadi schema 4 | `VaultTooNew {4, 3}`, lokal utuh (1 beda = schema tetap 3) | sama | sama |
+| `buka-schema-5` | `VaultTooNew {5, 4}` | `VaultTooNew {5, 3}` | sama | sama |
+| `gabung-a-schema-5` | `VaultTooNew {5, 4}`, lokal identik | `VaultTooNew {5, 3}`, lokal identik | sama | sama |
+
+Skrip keluar 1 dengan **9 masalah**, semuanya sudah diketahui: 6 field hilang di Android 1.1.1 ter-commit (T1),
+`audit_key` belum ditulis Android (A3), dan core lain belum menerima schema 4 (fase A belum di-port ke Android & Linux).
+Tidak ada core yang menulis schema 4: vault schema 4 hanya muncul bila memang sudah ada di data. Setelah Android dan
+Linux menerapkan fase A dan W3, kolom mereka seharusnya identik dengan `windows`.
 
 ## 3. Temuan
 
@@ -162,8 +188,9 @@ Android ≤ 1.1.1 merusak data diagram DB & Team bila dipakai bersama Windows �
 1. ✅ (2026-12-10, doc `VAULT_SCHEMA` & CLAUDE.md) Aturan tertulis di `model.rs`/CLAUDE.md: setiap field baru di `VaultData` atau record tersinkron → naikkan
    `VAULT_SCHEMA` **dan** naikkan `d.schema` di titik tulis data itu; tambahkan field ke
    `tests/fixtures/vault_kompat/sumber/a.json` (tes `fixture_mencakup_semua_field_vault` sudah menjaga bagian ini).
-2. Terapkan schema 4 sesuai §4 bersama Android & Linux; tambahkan tes "Android 1.1.1 menolak vault schema 4" ke probe
-   (sudah tercakup oleh skenario `buka-schema-4` bila fixture diperbarui).
+2. ✅ Fase A (2026-12-10, core 1.2.0): `VAULT_SCHEMA = 4`, titik tulis memakai `SCHEMA_KNOWN_HOSTS`/`SCHEMA_TEAM` (= 3),
+   tes `fase_a_*` (vault.rs, team.rs) + `schema_4_diterima_fase_a`/`fase_a_tulis_tidak_pernah_menulis_schema_4`
+   (compat_vault.rs), probe `buka-schema-5`/`gabung-a-schema-5`. Fase B menyusul setelah fase A tersebar di ketiga platform.
 3. ✅ (2026-12-10) `merge_data`: penyalinan `audit_key` dihitung sebagai `local_changed` (sama dengan Linux); tes
    karakterisasi lama diganti `audit_key_dari_remote_langsung_disimpan` + `audit_key_lokal_bertahan`.
 4. ✅ (2026-12-10) Pola `staged` Linux untuk `mutate`/`merge_data`/`adopt_remote` dan semua penulisan langsung di

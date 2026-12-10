@@ -1721,7 +1721,7 @@ dependencies = [
 
 [[package]]
 name = "goshell-core"
-version = "0.8.7"
+version = "1.2.0"
 dependencies = [
  "argon2",
  "base64 0.22.1",

@@ -53,8 +53,10 @@ fn write_json(p: &Path, v: &Value) {
 // ---------------------------------------------------------------- buat-fixture
 
 /// `masa-depan` = `a` + field yang belum dikenal core mana pun (meniru vault dari versi lebih baru yang lupa menaikkan
-/// `schema`). `schema-4` = `a` dengan `schema` 4 (harus ditolak semua core). `a-tanpa-audit` = `a` tanpa `audit_key`
-/// (perangkat yang belum pernah mengaktifkan audit).
+/// `schema`). `schema-4` = `a` dengan `schema` 4 (fase A: core yang sudah `VAULT_SCHEMA = 4` harus membukanya tanpa
+/// kehilangan data; core lama menolak `VaultTooNew`). `a-tanpa-audit` = `a` tanpa `audit_key` (perangkat yang belum
+/// pernah mengaktifkan audit). `schema-5` (harus ditolak semua core) tidak disimpan sebagai fixture: dibuat saat
+/// `jalankan` dari `sumber/a.json`, lihat [`buat_turunan_saat_jalan`].
 fn turunan(a: &Value) -> (Value, Value, Value) {
     let mut md = a.clone();
     md["fitur_masa_depan_json"] = json!("{\"contoh\":true}");
@@ -96,7 +98,8 @@ struct Ctx {
 
 impl Ctx {
     fn fixture(&self, name: &str) -> PathBuf {
-        self.fixtures.join(format!("{name}.goshell"))
+        let turunan = self.work.join("turunan").join(format!("{name}.goshell"));
+        if turunan.exists() { turunan } else { self.fixtures.join(format!("{name}.goshell")) }
     }
     /// Salin fixture ke folder kerja (vault lokal yang akan diubah core).
     fn local(&self, scenario: &str, from: &str) -> String {
@@ -104,6 +107,16 @@ impl Ctx {
         fs::copy(self.fixture(from), &p).expect("salin fixture");
         p.to_string_lossy().into_owned()
     }
+}
+
+/// Fixture turunan yang dibuat saat uji (tidak di-commit): `schema-5` = `a` dengan `schema` 5, lebih tinggi dari
+/// `VAULT_SCHEMA` semua core (fase A = 4) sehingga harus ditolak di mana pun tanpa mengubah vault lokal.
+fn buat_turunan_saat_jalan(ctx: &Ctx) {
+    let dir = ctx.work.join("turunan");
+    fs::create_dir_all(&dir).unwrap();
+    let mut s5 = read_json(&ctx.fixtures.join("sumber").join("a.json"));
+    s5["schema"] = json!(5);
+    fs::write(dir.join("schema-5.goshell"), raw::seal(serde_json::to_string(&s5).unwrap().as_bytes())).unwrap();
 }
 
 fn galat(e: impl std::fmt::Debug) -> String {
@@ -184,6 +197,7 @@ fn jalankan(fixtures: &Path, out_root: &Path, label: &str, ket: &str) -> i32 {
     fs::create_dir_all(&work).unwrap();
     let ctx = Ctx { fixtures: fixtures.to_path_buf(), work, out: out.clone() };
     println!("[{label}] {ket}");
+    buat_turunan_saat_jalan(&ctx);
     let skenario = vec![
         buka_simpan(&ctx, "buka-simpan-a", "a"),
         gabung(&ctx, "gabung-kosong-a", "kosong", "a"),
@@ -194,6 +208,8 @@ fn jalankan(fixtures: &Path, out_root: &Path, label: &str, ket: &str) -> i32 {
         gabung(&ctx, "gabung-tanpa-audit-a", "a-tanpa-audit", "a"),
         buka_simpan(&ctx, "buka-schema-4", "schema-4"),
         gabung(&ctx, "gabung-a-schema-4", "a", "schema-4"),
+        buka_simpan(&ctx, "buka-schema-5", "schema-5"),
+        gabung(&ctx, "gabung-a-schema-5", "a", "schema-5"),
     ];
     let lap = json!({
         "label": label,
@@ -214,6 +230,10 @@ fn pembanding(scenario: &str) -> Option<&'static str> {
     match scenario {
         "buka-simpan-a" => Some("a"),
         "buka-simpan-masa-depan" => Some("masa-depan"),
+        // Fase A schema 4: core yang menerima schema 4 tidak boleh kehilangan apa pun (core lama: galat VaultTooNew)
+        "buka-schema-4" => Some("schema-4"),
+        // Selalu ditolak: vault lokal harus tetap sama dengan sumber `a`
+        "gabung-a-schema-5" => Some("a"),
         _ => None,
     }
 }
@@ -280,7 +300,8 @@ fn banding(fixtures: &Path, out_root: &Path, ref_label: &str) -> i32 {
                 let d = raw::diff(&b, &h);
                 cell.push_str(&d.ringkas());
                 // Kehilangan saat buka-simpan `a` (format saat ini) atau beda dengan referensi = masalah.
-                let fatal = (sc == "buka-simpan-a" && !d.is_empty()) || (pembanding(sc).is_none() && !d.is_empty());
+                let wajib_utuh = matches!(sc.as_str(), "buka-simpan-a" | "buka-schema-4" | "gabung-a-schema-5");
+                let fatal = (wajib_utuh && !d.is_empty()) || (pembanding(sc).is_none() && !d.is_empty());
                 if fatal {
                     masalah += 1;
                 }
@@ -294,6 +315,11 @@ fn banding(fixtures: &Path, out_root: &Path, ref_label: &str) -> i32 {
                 }
             } else if rep["galat"].is_null() && i > 0 && hasil(l, sc).is_none() && hasil(ref_label, sc).is_some() {
                 cell.push_str("tidak ada hasil");
+                masalah += 1;
+            }
+            // schema-5 wajib ditolak semua core
+            if sc.ends_with("schema-5") && rep["galat"].is_null() {
+                cell.push_str(" DITERIMA (harus VaultTooNew)");
                 masalah += 1;
             }
             row.push_str(&format!(" {} |", cell.trim()));

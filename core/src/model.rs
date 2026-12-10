@@ -303,7 +303,23 @@ pub struct VaultData {
     pub schema: u32,
 }
 
-/// Skema data tertinggi yang dipahami (boleh **dibaca**) core ini. Riwayat: 2 = `known_hosts`, 3 = fitur `Team`.
+/// Skema data tertinggi yang dipahami (boleh **dibaca**) core ini. Riwayat: 2 = `known_hosts`, 3 = fitur `Team`,
+/// 4 = field yang ditambahkan tanpa kenaikan schema (`db_meta_*`, `TeamMembership::pending_removals`/
+/// `missing_share_syncs`/`api_shared_at`, `TeamBundle::remove_requests` — docs/UJI-KOMPAT-VAULT.md §4).
+///
+/// # Status schema 4: fase A aktif (core Windows 1.2.0)
+///
+/// Core ini **menerima** vault `schema` 4 (unlock & merge, nilai 4 dipertahankan lewat merge maksimum), tetapi
+/// **tidak pernah menulis** 4: titik tulis memakai konstanta tingkat fiturnya sendiri, bukan konstanta ini —
+/// [`SCHEMA_KNOWN_HOSTS`] (`push_known_host` di vault.rs) dan [`SCHEMA_TEAM`] (`ensure_identity` di team.rs), keduanya
+/// 3 seperti yang ditulis ketiga core sejak Windows v0.2.2. Dengan begitu Android 1.1.1 / Linux 0.8.3 (hanya kenal
+/// schema 3) tidak terkunci oleh vault yang ditulis Windows. Penjaga regresi: tes `fase_a_*` di vault.rs & team.rs,
+/// `schema_4_diterima_fase_a` / `fase_a_tulis_tidak_pernah_menulis_schema_4` di tests/compat_vault.rs.
+///
+/// **Fase B** (titik tulis mulai menulis `max(d.schema, 4)` di `set_db_meta`, penulisan `pending_removals`/
+/// `missing_share_syncs`/`api_shared_at`, dan `remove_requests`) baru boleh dikerjakan setelah rilis fase A tersebar
+/// di ketiga platform (Store, APK, .deb) dan dipakai sebagian besar pengguna (docs/SARAN-PRIORITAS-RANCANGAN.md §3.1).
+/// Saat fase B, tambahkan konstanta tingkat fitur baru bernilai 4 untuk titik tulis tersebut dan sesuaikan tes `fase_a_*`.
 ///
 /// # Aturan schema (berlaku di core Windows, Android & Linux — docs/SARAN-PRIORITAS-RANCANGAN.md §3.1)
 ///
@@ -321,14 +337,28 @@ pub struct VaultData {
 ///    pertama kali mengisi field tersebut (contoh: `push_known_host` di vault.rs, `ensure_identity` di team.rs).
 ///    Konstanta saja tidak melindungi apa pun — `schema` di data hanya naik di titik tulis atau lewat merge (maksimum).
 /// 3. Naikkan dalam **dua fase** agar pengguna tidak terkunci mendadak: fase A — konstanta dinaikkan di ketiga core
-///    (vault baru bisa dibaca) dan dirilis lebih dulu; fase B — titik tulis mulai menulis `N`. Karena titik tulis
-///    lama memakai `max(VAULT_SCHEMA)`, saat fase A ubah titik tulis itu ke tingkat fiturnya sendiri (mis. 2/3) agar
-///    tidak ikut menulis `N` terlalu dini.
+///    (vault baru bisa dibaca) dan dirilis lebih dulu; fase B — titik tulis mulai menulis `N`. Titik tulis **tidak
+///    pernah** memakai `max(VAULT_SCHEMA)` (dulu begitu, sehingga ikut menulis `N` terlalu dini saat fase A); pakai
+///    konstanta tingkat fiturnya sendiri seperti [`SCHEMA_KNOWN_HOSTS`] / [`SCHEMA_TEAM`].
 /// 4. Jangan memakai `deny_unknown_fields`, jangan mengganti arti/tipe field lama (tambahkan field baru), dan
 ///    jangan mengubah aturan merge tanpa memperbarui fixture & uji lintas core.
 /// 5. Sebelum rilis yang menyentuh `model.rs`, `vault.rs`, `team.rs` atau `sync.rs`: `cargo test --test compat_vault`
 ///    dan `scripts\uji-kompat-vault.ps1` (lintas core). Catat kenaikan schema di docs/STATUS.md ketiga platform.
-pub const VAULT_SCHEMA: u32 = 3;
+pub const VAULT_SCHEMA: u32 = 4;
+
+/// Tingkat schema yang ditulis saat known host ditambahkan (`push_known_host`).
+///
+/// `known_hosts` diperkenalkan pada schema 2 (commit 1df5653), tetapi sejak v0.2.2 (045dac4) titik tulisnya memakai
+/// `max(VAULT_SCHEMA)` sehingga ketiga core menulis **3**. Nilai 3 dipertahankan: perilaku tulis tidak berubah, seragam
+/// lintas core, dan core schema 2 (pra-Team) tetap menolak vault ini alih-alih membuang field yang ditambahkan setelah
+/// schema 2 tanpa kenaikan schema (mis. `api_store_json`).
+pub const SCHEMA_KNOWN_HOSTS: u32 = 3;
+
+/// Tingkat schema yang ditulis saat data Team pertama kali dibuat (`ensure_identity` di team.rs).
+pub const SCHEMA_TEAM: u32 = 3;
+
+// Titik tulis tidak boleh menulis schema yang tidak bisa dibaca core ini sendiri.
+const _: () = assert!(SCHEMA_KNOWN_HOSTS <= VAULT_SCHEMA && SCHEMA_TEAM <= VAULT_SCHEMA);
 
 /// Satu kunci host tepercaya (setara satu baris known_hosts OpenSSH).
 ///
