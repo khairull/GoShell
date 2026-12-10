@@ -50,6 +50,11 @@ internal sealed class ShellPage : Grid
     private readonly Border _inspector = new() { Width = 392 };
     private readonly Border _serverPanel = new() { Visibility = Visibility.Collapsed };
     private readonly Border _dictPanel = new() { Visibility = Visibility.Collapsed };
+    /// <summary>Banner pembaruan Microsoft Store (Core/StoreUpdate.cs), di bawah strip tab.</summary>
+    private readonly Border _updateBanner = new() { Visibility = Visibility.Collapsed };
+    private ProgressBar? _updateBar;
+    private TextBlock? _updateDetail;
+    private string? _updateKey;
     private CliDictionaryView? _dictView;
     private ServerStats? _shownStats;
     private readonly Border _toast = new()
@@ -79,7 +84,7 @@ internal sealed class ShellPage : Grid
         SetColumnSpan(_content, 3);
         SetColumn(_serverPanel, 1);
         SetColumn(_dictPanel, 2);
-        var main = Ui.Rows("Auto,*", 0, _tabStrip, body);
+        var main = Ui.Rows("Auto,Auto,*", 0, _tabStrip, _updateBanner, body);
         SetColumn(main, 1);
         SetColumn(_inspector, 2);
         Children.Add(_sidebar);
@@ -98,6 +103,7 @@ internal sealed class ShellPage : Grid
         };
         Retheme();
         SyncTerminals();
+        StoreUpdate.Start(); // versi Store: cek pembaruan beberapa detik setelah shell tampil, lalu tiap 6 jam
     }
 
     public void Detach()
@@ -124,6 +130,7 @@ internal sealed class ShellPage : Grid
         RenderTabs();
         RenderContent();
         RenderInspector();
+        RenderUpdateBanner(force: true);
         foreach (var s in M.Sessions) if (s.ThemeId == null) s.PushTheme();
     }
 
@@ -141,6 +148,7 @@ internal sealed class ShellPage : Grid
             case "session": RenderTabs(); break;
             case "editing": RenderInspector(); break;
             case "toast": RenderToast(); break;
+            case StoreUpdate.ChangedEvent: RenderUpdateBanner(); break;
             case "db": if (M.Section == Section.Database) { _shownSection = null; RenderContent(); } break;
         }
     }
@@ -775,6 +783,78 @@ internal sealed class ShellPage : Grid
             _inspector.Child = null;
             _inspector.Visibility = Visibility.Collapsed;
         }
+    }
+
+    /// <summary>
+    /// Banner "GoShell x.y.z tersedia — Perbarui sekarang / Nanti". Pembaruan wajib berwarna merah dan "Nanti" hanya
+    /// menyembunyikan sementara. Saat mengunduh/memasang, tombol diganti progres. Wadah dibuat ulang bila tahapnya
+    /// berubah; selama progres berjalan hanya nilai bilah & teks yang diperbarui.
+    /// </summary>
+    private void RenderUpdateBanner(bool force = false)
+    {
+        if (!StoreUpdate.BannerVisible || StoreUpdate.Info is not { } info)
+        {
+            _updateBanner.Child = null;
+            _updateBanner.Visibility = Visibility.Collapsed;
+            _updateKey = null;
+            return;
+        }
+        var stage = StoreUpdate.Stage;
+        var key = $"{stage}|{info}|{StoreUpdate.Progress <= 0}";
+        if (!force && key == _updateKey && _updateBar != null && _updateDetail != null)
+        {
+            _updateBar.Value = StoreUpdate.Progress;
+            _updateDetail.Text = StoreUpdateLogic.BannerDetail(info, stage, StoreUpdate.Progress, StoreUpdate.Error);
+            return;
+        }
+        _updateKey = key;
+        _updateBar = null;
+        var alarm = info.Mandatory || stage == StoreUpdateStage.Failed;
+        var tint = alarm ? Theme.Red : Theme.Accent;
+        var icon = Ui.Icon(alarm ? G.Warning : G.Download, 16, Theme.Brush(tint));
+        var title = Ui.Text(StoreUpdateLogic.BannerTitle(info), 13, FontWeights.SemiBold, info.Mandatory ? Theme.Brush(Theme.Red) : Theme.Text);
+        var detail = Ui.Text(StoreUpdateLogic.BannerDetail(info, stage, StoreUpdate.Progress, StoreUpdate.Error), 11.5, fg: Theme.Text2)
+            .With(t => t.TextTrimming = TextTrimming.CharacterEllipsis);
+        UIElement? actions = null;
+        if (stage is StoreUpdateStage.Downloading or StoreUpdateStage.Installing)
+        {
+            var bar = _updateBar = new ProgressBar
+            {
+                Width = 220, Minimum = 0, Maximum = 1, Value = StoreUpdate.Progress, VerticalAlignment = VerticalAlignment.Center,
+                IsIndeterminate = StoreUpdate.Progress <= 0, Foreground = Theme.Brush(tint)
+            };
+            var label = Ui.Text(stage == StoreUpdateStage.Installing ? "Memasang" : "Mengunduh", 11.5, FontWeights.Medium, Theme.Brush(tint));
+            actions = Ui.Row(10, label, bar);
+        }
+        else if (stage != StoreUpdateStage.Installed)
+        {
+            var installText = stage == StoreUpdateStage.Failed ? "Coba lagi" : "Perbarui sekarang";
+            Button install;
+            if (info.Mandatory)
+            {
+                install = Ui.Secondary(installText, G.Download, StoreUpdate.Install, Theme.Brush(Theme.Red));
+                install.BorderBrush = Theme.Brush(Theme.Red, 0.55);
+                install.Background = Theme.Brush(Theme.Red, 0.12);
+            }
+            else install = Ui.Primary(installText, G.Download, StoreUpdate.Install);
+            install.IsEnabled = stage != StoreUpdateStage.Checking;
+            var later = Ui.Secondary(StoreUpdateLogic.LaterLabel(info), null, StoreUpdate.Later);
+            ToolTipService.SetToolTip(later, info.Mandatory
+                ? $"Pembaruan wajib — banner muncul lagi dalam {(int)StoreUpdateLogic.MandatorySnooze.TotalMinutes} menit"
+                : "Sembunyikan untuk versi ini. Bisa dipasang kapan saja dari halaman Tentang.");
+            actions = Ui.Row(8, install, later);
+        }
+        _updateDetail = detail;
+        var row = Ui.Columns("Auto,*,Auto", 12, icon, Ui.Col(1, title, detail), actions);
+        row.VerticalAlignment = VerticalAlignment.Center;
+        var wasHidden = _updateBanner.Visibility == Visibility.Collapsed;
+        _updateBanner.Child = row;
+        _updateBanner.Padding = new Thickness(16, 8, 12, 8);
+        _updateBanner.Background = Theme.Brush(tint, Theme.Dark ? 0.12 : 0.10);
+        _updateBanner.BorderBrush = Theme.Brush(tint, alarm ? 0.5 : 0.3);
+        _updateBanner.BorderThickness = new Thickness(0, 0, 0, 1);
+        _updateBanner.Visibility = Visibility.Visible;
+        if (wasHidden) Ui.StaggerIn(_updateBanner, 0);
     }
 
     private void RenderToast()

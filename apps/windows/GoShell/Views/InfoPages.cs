@@ -436,6 +436,23 @@ internal sealed class AccountPage : PageBase
             autoLockRow, Ui.Divider(), revealRow, Ui.Divider(), sessionLockRow, Ui.Divider(), antiCaptureRow, Ui.Divider(), termReconnRow, Ui.Divider(), tunnelReconnRow, Ui.Divider(),
             historyRow, backupNote, buttons), 18, 14));
 
+        // Pembaruan aplikasi (hanya versi Microsoft Store; mode demo Debug ikut menampilkan untuk uji)
+        if (Config.IsStoreBuild || StoreUpdate.IsDemo)
+        {
+            var onCloseSw = new ToggleSwitch { IsOn = Settings.Bool(Settings.StoreInstallOnClose, false), OnContent = "", OffContent = "", MinWidth = 0 };
+            onCloseSw.Toggled += (_, _) =>
+            {
+                Settings.Set(Settings.StoreInstallOnClose, onCloseSw.IsOn);
+                M.Audit("settings.update", "installOnClose", onCloseSw.IsOn ? "aktif" : "mati");
+            };
+            var onCloseRow = Row(G.Download, "Pasang pembaruan saat GoShell ditutup",
+                $"Bila Microsoft Store punya versi baru, GoShell mengunduh dan memasangnya diam-diam setelah jendela ditutup (paling lama {(int)StoreUpdateLogic.InstallOnCloseLimit.TotalMinutes} menit, GoShell tidak dibuka ulang).", onCloseSw);
+            var checkBtn = Ui.Secondary("Periksa pembaruan", G.Sync, () => StoreUpdate.Check(true));
+            checkBtn.IsEnabled = StoreUpdate.Enabled;
+            _body.Children.Add(Ui.Card(Ui.Col(12, Ui.Text("Pembaruan aplikasi", 15, FontWeights.SemiBold),
+                onCloseRow, Ui.Columns("Auto,*", 10, checkBtn, Ui.Secondary(Config.UpdateHint, 11.5, true).With(t => t.VerticalAlignment = VerticalAlignment.Center))), 18, 14));
+        }
+
         // Keluar
         var outCol = Ui.Col(10, Ui.Text("Keluar", 15, FontWeights.SemiBold),
             Ui.Secondary("Keluar memutus sync dan mengunci vault. Pilih hapus jika PC ini bukan milikmu.", 12.5, true),
@@ -534,9 +551,43 @@ internal sealed class AccountPage : PageBase
 /// <summary>Tentang GoShell.</summary>
 internal sealed class AboutPage : PageBase
 {
-    public AboutPage() : base("data")
+    /// <summary>Wadah status pembaruan; dibuat ulang tiap Render (elemen tidak boleh pindah induk).</summary>
+    private Border _updateBox = new();
+
+    public AboutPage() : base("data", StoreUpdate.ChangedEvent)
     {
         Render();
+    }
+
+    // Progres pembaruan sering berubah: perbarui bagian status saja, tanpa menggambar ulang (dan menganimasikan) halaman
+    protected override void OnModelChanged(string what)
+    {
+        if (what == StoreUpdate.ChangedEvent) RenderUpdate();
+        else Render();
+    }
+
+    private void RenderUpdate()
+    {
+        if (!StoreUpdate.Enabled)
+        {
+            _updateBox.Child = Ui.Row(10, Ui.Icon(G.Sparkle, 14, Theme.AccentBrush), Ui.Text(Config.UpdateHint, 13));
+            return;
+        }
+        var stage = StoreUpdate.Stage;
+        var info = StoreUpdate.Info;
+        var alarm = stage == StoreUpdateStage.Failed || info?.Mandatory == true && StoreUpdate.CanInstall;
+        var status = Ui.Text(StoreUpdateLogic.StatusText(stage, info, StoreUpdate.LastCheck, DateTimeOffset.Now, StoreUpdate.Progress, StoreUpdate.Error),
+            13, fg: alarm ? Theme.Brush(Theme.Red) : null, wrap: true).With(t => { t.TextAlignment = TextAlignment.Center; t.MaxWidth = 540; });
+        var head = Ui.Row(10, Ui.Icon(alarm ? G.Warning : G.Download, 14, alarm ? Theme.Brush(Theme.Red) : Theme.AccentBrush), status)
+            .With(r => r.HorizontalAlignment = HorizontalAlignment.Center);
+        var check = Ui.Secondary(stage == StoreUpdateStage.Checking ? "Memeriksa…" : "Periksa pembaruan", G.Sync, () => StoreUpdate.Check(true));
+        check.IsEnabled = !StoreUpdate.Busy;
+        var buttons = Ui.Row(8, check).With(r => r.HorizontalAlignment = HorizontalAlignment.Center);
+        if (StoreUpdate.CanInstall) buttons.Children.Add(Ui.Primary(stage == StoreUpdateStage.Failed ? "Coba lagi" : "Perbarui sekarang", G.Download, StoreUpdate.Install));
+        var col = Ui.Col(10, head, buttons);
+        if (stage is StoreUpdateStage.Downloading or StoreUpdateStage.Installing)
+            col.Children.Add(new ProgressBar { Width = 320, Minimum = 0, Maximum = 1, Value = StoreUpdate.Progress, IsIndeterminate = StoreUpdate.Progress <= 0 });
+        _updateBox.Child = col;
     }
 
     protected override void Render()
@@ -547,11 +598,12 @@ internal sealed class AboutPage : PageBase
         var tagline = Ui.Text("Semua servermu, satu terminal.", 14, fg: Theme.Text2, mono: true).With(t => t.HorizontalAlignment = HorizontalAlignment.Center);
         var badges = Ui.Row(8, Ui.Badge($"VERSI {Config.Version}"), Ui.Badge($"CORE {uniffi.goshell_core.GoshellCoreMethods.CoreVersion()}", Theme.Accent2), Ui.Badge("MIT", Theme.Accent3));
         badges.HorizontalAlignment = HorizontalAlignment.Center;
-        var desc = Ui.Secondary("SSH client native untuk Windows & macOS — gratis, tanpa iklan, tanpa server. Host, SSH key, dan snippet dienkripsi di perangkatmu dan tersinkron lewat GoCloud/Nextcloud dan/atau Google Drive milikmu sendiri.", 13.5, true)
+        var desc = Ui.Secondary("SSH client native untuk Windows (juga tersedia untuk Android & Linux) — gratis, tanpa iklan, tanpa server. Host, SSH key, dan snippet dienkripsi di perangkatmu dan tersinkron lewat GoCloud/Nextcloud dan/atau Google Drive milikmu sendiri.", 13.5, true)
             .With(t => { t.TextAlignment = TextAlignment.Center; t.MaxWidth = 540; t.HorizontalAlignment = HorizontalAlignment.Center; });
 
-        UIElement update = Ui.Row(10, Ui.Icon(G.Sparkle, 14, Theme.AccentBrush), Ui.Text(Config.UpdateHint, 13));
-        if (update is FrameworkElement fu) fu.HorizontalAlignment = HorizontalAlignment.Center;
+        _updateBox = new Border { HorizontalAlignment = HorizontalAlignment.Center };
+        RenderUpdate();
+        var update = _updateBox;
 
         var info = Ui.Col(0,
             InfoRow("Antarmuka", "WinUI 3 (native Windows)"),

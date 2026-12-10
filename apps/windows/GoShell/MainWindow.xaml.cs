@@ -15,6 +15,7 @@ public sealed partial class MainWindow : Window
 {
     private FrameworkElement? _current;
     private Phase? _shownPhase;
+    private bool _closingForUpdate;
 
     public MainWindow()
     {
@@ -38,6 +39,22 @@ public sealed partial class MainWindow : Window
         AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Standard;
         ApplyCaptureProtection();
         InstallSecurityWatchers();
+        // Versi Store + opsi "Pasang pembaruan saat GoShell ditutup": sembunyikan jendela, kunci vault (sesi & tunnel
+        // ditutup), pasang diam-diam dengan batas waktu, lalu tutup sungguhan. Tanpa pembaruan tertunda: tutup biasa.
+        AppWindow.Closing += async (_, e) =>
+        {
+            if (_closingForUpdate || !StoreUpdate.ShouldInstallOnClose) return;
+            e.Cancel = true;
+            _closingForUpdate = true;
+            try
+            {
+                AppWindow.Hide();
+                if (App.Model.Phase == Phase.Main) App.Model.Lock();
+                await StoreUpdate.InstallOnCloseAsync();
+            }
+            catch (Exception ex) { StoreUpdate.LogError("tutup-jendela", ex); }
+            try { Close(); } catch (Exception ex) { StoreUpdate.LogError("tutup-jendela", ex); }
+        };
         Closed += (_, _) =>
         {
             _idleTimer?.Stop();

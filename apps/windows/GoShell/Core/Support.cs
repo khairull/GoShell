@@ -38,9 +38,9 @@ internal static class Config
 #else
         false;
 #endif
-    /// <summary>Cara mendapatkan versi baru (tidak ada updater di dalam app).</summary>
+    /// <summary>Cara mendapatkan versi baru. Versi Store punya pembaruan in-app (Core/StoreUpdate.cs); installer tidak.</summary>
     public static string UpdateHint => IsStoreBuild
-        ? "Diperbarui otomatis lewat Microsoft Store"
+        ? "Diperbarui lewat Microsoft Store — klik \"Periksa pembaruan\" untuk mengecek versi baru"
         : "Unduh installer terbaru secara manual, atau pasang lewat Microsoft Store";
 
     /// <summary>Data tersinkron (vault) di %APPDATA%\GoShell.</summary>
@@ -150,6 +150,8 @@ internal static class Settings
     public const string HideFromCapture = "security.hideFromCapture";    // sembunyikan jendela dari tangkapan layar / screen-share
     public const string TunnelAutoReconnect = "tunnels.autoReconnect";   // sambung ulang otomatis port forwarding bila putus
     public const string TerminalAutoReconnect = "terminal.autoReconnect";// sambung ulang otomatis sesi SSH bila terputus (default aktif)
+    public const string StoreInstallOnClose = "store.installOnClose";    // versi Store: pasang pembaruan diam-diam saat jendela ditutup (default mati)
+    public const string StoreDismissedVersion = "store.dismissedVersion";// versi Store: versi pembaruan (tidak wajib) yang banner-nya dipilih "Nanti"
 }
 
 /// <summary>Pesan error dari goshell-core dalam bahasa Indonesia (binding C# tidak membawa pesannya).</summary>
