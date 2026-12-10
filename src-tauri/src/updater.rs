@@ -17,6 +17,32 @@ pub struct Settings {
     pub public_key: String,
     pub auto_hours: u64,
     pub last_checked: u64,
+    /// Pengguna mengatur sumber sendiri; sumber bawaan build diabaikan.
+    #[serde(default)]
+    pub manual: bool,
+}
+/// Alamat manifest rilis bawaan (`latest-linux.json`), diisi saat build lewat `GOSHELL_UPDATE_URL`.
+const BUILTIN_URL: Option<&str> = option_env!("GOSHELL_UPDATE_URL");
+/// Kunci publik rilis Linux (bukan rahasia). Kunci privatnya disimpan penerbit di luar repo.
+const BUILTIN_KEY: &str = include_str!("../release-public-key.pub");
+/// Interval pemeriksaan otomatis bawaan, sama dengan versi Windows (Store).
+const BUILTIN_HOURS: u64 = 6;
+fn builtin() -> Option<(&'static str, &'static str)> {
+    let url = BUILTIN_URL.map(str::trim).filter(|u| !u.is_empty())?;
+    let key = BUILTIN_KEY.trim();
+    (!key.is_empty()).then_some((url, key))
+}
+/// Pengaturan yang berlaku: sumber bawaan build bila pengguna belum mengatur sendiri.
+fn load_settings(data_dir: &std::path::Path) -> ApiResult<Settings> {
+    let mut s: Settings = config::load(data_dir, "updater")?;
+    if !s.manual
+        && let Some((url, key)) = builtin()
+    {
+        s.url = url.into();
+        s.public_key = key.into();
+        s.auto_hours = BUILTIN_HOURS;
+    }
+    Ok(s)
 }
 #[derive(Serialize, Deserialize)]
 pub struct Manifest {
@@ -135,9 +161,9 @@ fn http(redirects: bool) -> ApiResult<reqwest::Client> {
 #[tauri::command]
 pub fn update_settings(state: State<'_, Runtime>) -> ApiResult<Value> {
     state.work()?;
-    let s: Settings = config::load(&state.data_dir, "updater")?;
+    let s: Settings = load_settings(&state.data_dir)?;
     Ok(
-        json!({"url":s.url,"publicKey":s.public_key,"autoHours":s.auto_hours,"lastChecked":s.last_checked}),
+        json!({"url":s.url,"publicKey":s.public_key,"autoHours":s.auto_hours,"lastChecked":s.last_checked,"builtin":builtin().is_some(),"manual":s.manual}),
     )
 }
 #[tauri::command]
@@ -169,13 +195,31 @@ pub fn update_configure(
             public_key,
             auto_hours,
             last_checked: 0,
+            manual: true,
         },
     )
+}
+/// Kembali ke sumber rilis bawaan build (alamat + kunci publik + cek tiap 6 jam).
+#[tauri::command]
+pub fn update_use_builtin(state: State<'_, Runtime>) -> ApiResult<()> {
+    state.work()?;
+    if builtin().is_none() {
+        return Err(err("Build ini tidak memiliki sumber rilis bawaan"));
+    }
+    if let Some(p) = state.update.lock().unwrap().take() {
+        p.cancel.cancel();
+    }
+    config::save(&state.data_dir, "updater", &Settings::default())
+}
+/// Mulai ulang aplikasi setelah paket baru terpasang.
+#[tauri::command]
+pub fn update_restart(app: tauri::AppHandle) {
+    app.restart();
 }
 #[tauri::command]
 pub async fn update_check(state: State<'_, Runtime>, automatic: Option<bool>) -> ApiResult<Value> {
     let w = state.work()?;
-    let s: Settings = config::load(&state.data_dir, "updater")?;
+    let s: Settings = load_settings(&state.data_dir)?;
     if s.url.is_empty() || s.public_key.is_empty() {
         return Ok(json!({"available":false,"configured":false}));
     }
@@ -209,7 +253,7 @@ pub async fn update_check(state: State<'_, Runtime>, automatic: Option<bool>) ->
     let current = semver::Version::parse(env!("CARGO_PKG_VERSION"))
         .map_err(|_| err("Versi aplikasi tidak valid"))?;
     let newest = semver::Version::parse(&m.version).map_err(|_| err("Versi rilis tidak valid"))?;
-    let mut latest: Settings = config::load(&state.data_dir, "updater")?;
+    let mut latest: Settings = load_settings(&state.data_dir)?;
     if key(&latest) != key(&s) {
         return Err(err("Sumber rilis berubah; periksa kembali"));
     }
@@ -280,7 +324,7 @@ pub async fn update_download(state: State<'_, Runtime>, id: String) -> ApiResult
     let tmp = dir.join(format!("{}.part", uuid::Uuid::new_v4()));
     let final_path = dir.join(format!("goshell_{}_{}.deb", p.version, arch()));
     let operation = async {
-        let settings: Settings = config::load(&state.data_dir, "updater")?;
+        let settings: Settings = load_settings(&state.data_dir)?;
         if key(&settings) != p.config_hash {
             return Err(err("Kepercayaan sumber rilis berubah"));
         }
@@ -331,7 +375,7 @@ pub async fn update_download(state: State<'_, Runtime>, id: String) -> ApiResult
         let check = tokio::fs::read(&tmp).await?;
         verify_installer_bytes(&check, &p.payload)?;
         w.check()?;
-        if key(&config::load::<Settings>(&state.data_dir, "updater")?) != p.config_hash {
+        if key(&load_settings(&state.data_dir)?) != p.config_hash {
             return Err(err("Sumber rilis berubah"));
         }
         tokio::fs::rename(&tmp, &final_path).await?;
@@ -369,7 +413,7 @@ pub async fn update_install(
     app: tauri::AppHandle,
     state: State<'_, Runtime>,
     id: String,
-) -> ApiResult<()> {
+) -> ApiResult<Value> {
     let _life = state.lifecycle.lock().await;
     let w = state.work()?;
     if !w.opening.lock().unwrap().is_empty()
@@ -392,7 +436,7 @@ pub async fn update_install(
         .filter(|p| p.id == id && p.state == "ready")
         .cloned()
         .ok_or_else(|| err("Unduh dan verifikasi paket dahulu"))?;
-    let settings: Settings = config::load(&state.data_dir, "updater")?;
+    let settings: Settings = load_settings(&state.data_dir)?;
     if key(&settings) != p.config_hash {
         return Err(err("Kepercayaan sumber berubah; periksa ulang pembaruan"));
     }
@@ -408,11 +452,45 @@ pub async fn update_install(
     }
     verify_installer_bytes(&bytes, &p.payload)?;
     let _ = app;
-    // Buka pengelola paket / folder unduhan .deb secara aman lewat xdg-open
-    if let Some(parent) = path.parent() {
-        let _ = std::process::Command::new("xdg-open").arg(parent).spawn();
+    // Terpasang dari paket .deb (/usr/bin/goshell) dan pkexec tersedia: pasang lewat apt-get dengan otorisasi
+    // administrator sistem (polkit). Selain itu (AppImage, build pengembang): buka folder paket seperti sebelumnya.
+    let Some((pkexec, apt)) = system_install_tools() else {
+        if let Some(parent) = path.parent() {
+            let _ = std::process::Command::new("xdg-open").arg(parent).spawn();
+        }
+        return Ok(json!({"installed": false}));
+    };
+    let status = tokio::process::Command::new(pkexec)
+        .arg(apt)
+        .args(["install", "-y", "--no-install-recommends"])
+        .arg(&path)
+        .env("DEBIAN_FRONTEND", "noninteractive")
+        .stdin(std::process::Stdio::null())
+        .status()
+        .await
+        .map_err(|_| err("pkexec tidak dapat dijalankan"))?;
+    match status.code() {
+        Some(0) => {
+            let _ = std::fs::remove_file(&path);
+            if let Some(p) = state.update.lock().unwrap().as_mut() {
+                p.state = "installed".into();
+            }
+            Ok(json!({"installed": true}))
+        }
+        // 126: pengguna menutup/menolak dialog otorisasi; 127: otorisasi gagal
+        Some(126) | Some(127) => Err(err("Pemasangan dibatalkan: otorisasi administrator tidak diberikan")),
+        _ => Err(err("apt-get gagal memasang paket. Coba pasang manual dari folder unduhan.")),
     }
-    Ok(())
+}
+/// `pkexec` dan `apt-get` bila aplikasi berjalan dari paket .deb terpasang.
+fn system_install_tools() -> Option<(&'static str, &'static str)> {
+    let exe = std::env::current_exe().ok()?;
+    if std::env::var_os("APPIMAGE").is_some() || exe != std::path::Path::new("/usr/bin/goshell") {
+        return None;
+    }
+    let pkexec = ["/usr/bin/pkexec", "/bin/pkexec"].into_iter().find(|p| std::path::Path::new(p).exists())?;
+    let apt = ["/usr/bin/apt-get", "/bin/apt-get"].into_iter().find(|p| std::path::Path::new(p).exists())?;
+    Some((pkexec, apt))
 }
 #[tauri::command]
 pub async fn release_config_export(state: State<'_, Runtime>, config: Value) -> ApiResult<bool> {
@@ -526,5 +604,39 @@ mod payload_tests {
         verify_installer_bytes(&bytes, &payload).unwrap();
         bytes[1000] ^= 1;
         assert!(verify_installer_bytes(&bytes, &payload).is_err());
+    }
+}
+
+#[cfg(test)]
+mod builtin_tests {
+    use super::*;
+    /// Kunci publik rilis yang ikut di-build harus kunci OpenSSH Ed25519 yang valid.
+    #[test]
+    fn kunci_publik_rilis_bawaan_valid() {
+        assert!(goshell_core::release_public_key_fingerprint(BUILTIN_KEY.trim()).is_ok());
+    }
+    /// Sumber yang diatur pengguna (`manual`) tidak pernah ditimpa sumber bawaan build.
+    #[test]
+    fn sumber_manual_tidak_ditimpa_bawaan() {
+        let dir = std::env::temp_dir().join(format!("goshell-upd-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mine = Settings {
+            url: "https://contoh.test/milikku.json".into(),
+            public_key: "ssh-ed25519 AAAA".into(),
+            auto_hours: 24,
+            last_checked: 0,
+            manual: true,
+        };
+        config::save(&dir, "updater", &mine).unwrap();
+        let s = load_settings(&dir).unwrap();
+        assert_eq!((s.url.as_str(), s.auto_hours), ("https://contoh.test/milikku.json", 24));
+        // Belum diatur: bawaan berlaku hanya bila build punya GOSHELL_UPDATE_URL
+        config::save(&dir, "updater", &Settings::default()).unwrap();
+        let s = load_settings(&dir).unwrap();
+        assert_eq!(s.url.is_empty(), builtin().is_none());
+        if builtin().is_some() {
+            assert_eq!(s.auto_hours, BUILTIN_HOURS);
+        }
+        std::fs::remove_dir_all(dir).ok();
     }
 }

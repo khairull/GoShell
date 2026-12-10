@@ -37,6 +37,20 @@ fi
 echo "=== Membangun paket portabel AppImage (.AppImage) pada Ubuntu 22.04 LTS ==="
 # AGEN-AI: goshell-bridge ikut dipaket di samping biner aplikasi
 bash scripts/siapkan-bridge.sh
+# Sumber pembaruan bawaan: alamat manifest latest-linux.json (kunci publiknya ada di src-tauri/release-public-key.pub).
+# Diambil dari GOSHELL_UPDATE_URL atau berkas di luar repo /mnt/d/claude/shell/goshell-linux-release.env.
+RELEASE_ENV="/mnt/d/claude/shell/goshell-linux-release.env"
+if [ -z "${GOSHELL_UPDATE_URL:-}" ] && [ -f "$RELEASE_ENV" ]; then
+  v="$(grep -E '^[[:space:]]*(export[[:space:]]+)?GOSHELL_UPDATE_URL=' "$RELEASE_ENV" | tail -n 1 | cut -d= -f2- | tr -d '\r\"'\'' ' || true)"
+  [ -n "$v" ] && export GOSHELL_UPDATE_URL="$v"
+fi
+if [ -n "${GOSHELL_UPDATE_URL:-}" ]; then
+  case "$GOSHELL_UPDATE_URL" in https://*) ;; *) echo "ERROR: GOSHELL_UPDATE_URL harus HTTPS" >&2; exit 1 ;; esac
+  echo "=== Pembaruan otomatis aktif: $GOSHELL_UPDATE_URL ==="
+else
+  echo "PERINGATAN: GOSHELL_UPDATE_URL kosong; build ini tanpa sumber pembaruan bawaan"
+fi
+
 NO_STRIP=true npx tauri build --bundles appimage --config '{"bundle":{"externalBin":["binaries/goshell-bridge"]}}'
 
 APP_DIR="$CARGO_TARGET_DIR/release/bundle/appimage"

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-update-use-builtin"
+description = "Enables the update_use_builtin command without any pre-configured scope."
+commands.allow = ["update_use_builtin"]
+
+[[permission]]
+identifier = "deny-update-use-builtin"
+description = "Denies the update_use_builtin command without any pre-configured scope."
+commands.deny = ["update_use_builtin"]

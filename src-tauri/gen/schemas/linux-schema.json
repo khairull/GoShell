@@ -915,6 +915,12 @@
           "markdownDescription": "Enables the update_install command without any pre-configured scope."
         },
         {
+          "description": "Enables the update_restart command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-update-restart",
+          "markdownDescription": "Enables the update_restart command without any pre-configured scope."
+        },
+        {
           "description": "Enables the update_settings command without any pre-configured scope.",
           "type": "string",
           "const": "allow-update-settings",
@@ -925,6 +931,12 @@
           "type": "string",
           "const": "allow-update-status",
           "markdownDescription": "Enables the update_status command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the update_use_builtin command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-update-use-builtin",
+          "markdownDescription": "Enables the update_use_builtin command without any pre-configured scope."
         },
         {
           "description": "Enables the vault_backup command without any pre-configured scope.",
@@ -1707,6 +1719,12 @@
           "markdownDescription": "Denies the update_install command without any pre-configured scope."
         },
         {
+          "description": "Denies the update_restart command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-update-restart",
+          "markdownDescription": "Denies the update_restart command without any pre-configured scope."
+        },
+        {
           "description": "Denies the update_settings command without any pre-configured scope.",
           "type": "string",
           "const": "deny-update-settings",
@@ -1717,6 +1735,12 @@
           "type": "string",
           "const": "deny-update-status",
           "markdownDescription": "Denies the update_status command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the update_use_builtin command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-update-use-builtin",
+          "markdownDescription": "Denies the update_use_builtin command without any pre-configured scope."
         },
         {
           "description": "Denies the vault_backup command without any pre-configured scope.",

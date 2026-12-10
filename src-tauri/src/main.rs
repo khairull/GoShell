@@ -175,6 +175,8 @@ fn main() {
             updater::update_download,
             updater::update_cancel,
             updater::update_install,
+            updater::update_use_builtin,
+            updater::update_restart,
             updater::release_config_export,
             google::google_settings,
             google::google_configure,

@@ -6,6 +6,17 @@ Seluruh perubahan penting untuk **GoShell Linux** (`id.my.elkhair.goshell`) dica
 
 ## [Belum dirilis]
 
+### Ditambahkan — pembaruan otomatis dari sumber rilis sendiri
+- Kunci rilis Ed25519 Linux dibuat; kunci privatnya disimpan di luar repo. Kunci publiknya ikut di-build
+  (`src-tauri/release-public-key.pub`).
+- Alamat manifest `latest-linux.json` bawaan diisi saat build lewat `GOSHELL_UPDATE_URL` atau berkas
+  `../goshell-linux-release.env` (`wsl-build-deb.sh`, `wsl-build-appimage.sh`).
+- Selama pengguna belum mengatur sumber sendiri, sumber bawaan dipakai dan diperiksa otomatis tiap 6 jam. Sumber yang
+  diatur pengguna tidak ditimpa, dan bisa dikembalikan ke bawaan (`update_use_builtin`).
+- "Pasang pembaruan" kini memasang paket .deb terverifikasi lewat `pkexec apt-get install`, lalu menawarkan mulai ulang
+  (`update_restart`). Untuk AppImage dan build pengembang, folder paket tetap dibuka untuk dipasang manual.
+- Tes: kunci publik bawaan valid; sumber manual tidak ditimpa bawaan (dengan dan tanpa `GOSHELL_UPDATE_URL`).
+
 ### Diperbaiki — sinkronisasi Google Drive dengan Windows/Android
 - Sebelumnya Linux hanya menulis snapshot `goshell-vault-<uuid>.goshell`, sedangkan Windows/Android hanya membaca dan
   menimpa `vault.goshell`.

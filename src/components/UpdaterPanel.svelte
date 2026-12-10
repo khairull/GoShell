@@ -15,6 +15,9 @@
   let url = $state('');
   let publicKey = $state('');
   let autoHours = $state(0);
+  let builtin = $state(false);
+  let manual = $state(false);
+  let installed = $state(false);
   let busy = $state(false);
   let message = $state('');
   let status = $state<any>({ state: 'idle' });
@@ -28,6 +31,8 @@
       url = s.url;
       publicKey = s.publicKey;
       autoHours = s.autoHours;
+      builtin = s.builtin;
+      manual = s.manual;
       await poll();
     } catch (e) {
       onerror(errorText(e));
@@ -46,7 +51,21 @@
     try {
       await invoke('update_configure', { urlValue: url, publicKey, autoHours: Number(autoHours) });
       message = 'Kepercayaan sumber rilis disimpan.';
+      manual = true;
       await poll();
+    } catch (e) {
+      onerror(errorText(e));
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function useBuiltin() {
+    busy = true;
+    try {
+      await invoke('update_use_builtin');
+      await load();
+      message = 'Sumber rilis bawaan GoShell dipakai kembali.';
     } catch (e) {
       onerror(errorText(e));
     } finally {
@@ -86,17 +105,26 @@
   async function install() {
     if (
       !(await confirm(
-        'Buka paket .deb terverifikasi?',
-        'Tutup semua sesi dan transfer dahulu. Folder paket .deb yang telah diverifikasi tanda tangan Ed25519 dan SHA-256 akan dibuka untuk dipasang melalui apt/dpkg.'
+        'Pasang pembaruan GoShell?',
+        'Tutup semua sesi dan transfer dahulu. Paket .deb yang sudah diverifikasi (tanda tangan Ed25519 dan SHA-256) dipasang lewat apt-get; sistem akan meminta password administrator. Bila aplikasi tidak terpasang dari .deb, folder paket dibuka untuk dipasang manual.'
       ))
     )
       return;
     try {
-      await invoke('update_install', { id: status.id });
-      message = 'Folder paket .deb terverifikasi telah dibuka.';
+      const r = await invoke<any>('update_install', { id: status.id });
+      installed = r.installed;
+      message = r.installed
+        ? 'Pembaruan terpasang. Mulai ulang GoShell untuk memakai versi baru.'
+        : 'Folder paket .deb terverifikasi telah dibuka untuk dipasang manual.';
+      await poll();
     } catch (e) {
       onerror(errorText(e));
     }
+  }
+
+  async function restart() {
+    if (!(await confirm('Mulai ulang GoShell?', 'Vault akan terkunci dan aplikasi dibuka kembali dengan versi baru.'))) return;
+    await invoke('update_restart');
   }
 
   async function exportConfig() {
@@ -126,6 +154,16 @@
 <section class="panel settings-card">
   <div class="section-heading"><h3><ShieldCheck size={17} />Pembaruan aplikasi (.deb)</h3></div>
   <form class="form-body" onsubmit={save}>
+    {#if builtin}
+      <p class="field-hint">
+        {#if manual}
+          Memakai sumber rilis yang Anda atur sendiri.
+          <button class="button secondary small" type="button" disabled={busy} onclick={useBuiltin}>Pakai sumber bawaan GoShell</button>
+        {:else}
+          Memakai sumber rilis bawaan GoShell; pembaruan diperiksa otomatis tiap 6 jam. Mengubah isian di bawah lalu menyimpannya akan mengganti sumber ini.
+        {/if}
+      </p>
+    {/if}
     <label>Alamat manifest rilis HTTPS<input type="url" bind:value={url} placeholder="https://releases.example.org/stable.json" /></label>
     <label>Kunci publik updater (Ed25519)<textarea rows="2" bind:value={publicKey} placeholder="ssh-ed25519 AAAA…"></textarea></label>
     <label>
@@ -155,7 +193,10 @@
         <button class="button secondary small" onclick={() => invoke('update_cancel')}>Batalkan unduhan</button>
       {:else if status.state === 'ready'}
         <span class="badge success">Tanda tangan Ed25519 dan SHA-256 paket .deb terverifikasi</span>
-        <button class="button primary" onclick={install}>Buka paket .deb terverifikasi</button>
+        <button class="button primary" onclick={install}>Pasang pembaruan</button>
+      {:else if status.state === 'installed' || installed}
+        <span class="badge success">Versi {status.version} terpasang</span>
+        <button class="button primary" onclick={restart}>Mulai ulang sekarang</button>
       {:else}
         <button class="button secondary small" disabled={busy} onclick={download}><Download size={14} />Unduh paket .deb terverifikasi</button>
       {/if}

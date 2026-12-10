@@ -101,6 +101,20 @@ goshell-linux/
   dan `latest-linux.json` (envelope `{"manifest","signature"}` untuk updater), dengan kunci Ed25519 dan namespace `goshell-release`
   yang sama dengan `verify_release_signature` di core. Updater (`src-tauri/src/updater.rs`) hanya menawarkan paket dari manifest yang
   tanda tangannya valid untuk kunci publik yang dikonfigurasi pengguna, lalu mencocokkan ukuran dan SHA-256 paket sebelum dipasang.
+- **Pembaruan otomatis (sejak 2026-12-11):**
+  - Kunci publik rilis Linux ada di `src-tauri/release-public-key.pub` (`SHA256:NXsViA0xSYIPoW1qHDo7MdnEK4pPFuWxCdxCJvPBHk0`) dan
+    ikut di-build. Kunci privatnya di luar repo: `D:\claude\shell\goshell-linux-release-key`.
+  - Alamat manifest bawaan diisi saat build lewat `GOSHELL_UPDATE_URL` (HTTPS, menunjuk ke `latest-linux.json`), atau dari berkas
+    di luar repo `../goshell-linux-release.env` berisi `GOSHELL_UPDATE_URL=https://.../latest-linux.json`. Tanpa alamat itu,
+    build berperilaku seperti sebelumnya (pengguna mengisi sumber sendiri).
+  - Selama pengguna belum mengatur sumber sendiri (`manual`), sumber bawaan dipakai dan diperiksa otomatis tiap 6 jam, sama seperti
+    versi Windows (Store). Tombol "Pakai sumber bawaan GoShell" mengembalikannya.
+  - Pemasangan: bila aplikasi berjalan dari `/usr/bin/goshell` (paket .deb) dan `pkexec` tersedia, paket yang sudah diverifikasi
+    dipasang lewat `pkexec apt-get install` (sistem meminta password administrator), lalu aplikasi menawarkan mulai ulang.
+    Selain itu (AppImage, build pengembang) folder paket dibuka untuk dipasang manual.
+  - Alur rilis: (1) `scripts/wsl-build-deb.sh`; (2) `node scripts/rilis-linux.mjs --key ../goshell-linux-release-key --base-url
+    https://.../`; (3) unggah `GoShell_<versi>_amd64.deb`, `SHA256SUMS-linux.txt(.sig)` dan `latest-linux.json` ke alamat itu.
+    Versi di `tauri.conf.json` harus lebih tinggi dari versi terpasang agar ditawarkan.
 - **CI:** `.gitlab-ci.yml` (branch `linux`) hanya menguji (`core:test`, `linux:frontend`, `linux:tauri`); paket dan tanda tangan
   dibuat lokal karena butuh rahasia.
 

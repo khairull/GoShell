@@ -80,6 +80,8 @@ fn main() {
             "update_download",
             "update_cancel",
             "update_install",
+            "update_use_builtin",
+            "update_restart",
             "release_config_export",
             "google_settings",
             "google_configure",
