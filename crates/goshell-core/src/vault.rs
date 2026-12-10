@@ -1287,7 +1287,11 @@ impl Vault {
         let bak1 = bak_path(1);
         if let Ok(meta) = fs::metadata(&bak1) {
             if let Ok(modified) = meta.modified() {
-                if modified.elapsed().map(|d| d.as_secs() < 60).unwrap_or(false) {
+                if modified
+                    .elapsed()
+                    .map(|d| d.as_secs() < 60)
+                    .unwrap_or(false)
+                {
                     return;
                 }
             }
@@ -1469,12 +1473,16 @@ pub(crate) mod tests {
         assert!(got.get("collections").is_none());
 
         // JSON rusak ditolak, isi lama tetap
-        assert!(matches!(v.set_api_store("{rusak".into()), Err(CoreError::Invalid { .. })));
+        assert!(matches!(
+            v.set_api_store("{rusak".into()),
+            Err(CoreError::Invalid { .. })
+        ));
         let v2 = Vault::unlock(path.clone(), "rahasia123".into()).unwrap();
         assert_eq!(v2.api_store(), v.api_store());
 
         // Isi format lama yang sudah tersimpan (mis. datang lewat sync dari Linux lama) dinormalkan saat dibaca
-        v2.data.lock().unwrap().api_store_json = Some(r#"{"collections":[],"environments":[{"id":"e","name":"E","vars":[]}]}"#.into());
+        v2.data.lock().unwrap().api_store_json =
+            Some(r#"{"collections":[],"environments":[{"id":"e","name":"E","vars":[]}]}"#.into());
         let got: serde_json::Value = serde_json::from_str(&v2.api_store().unwrap()).unwrap();
         assert_eq!(got["Environments"][0]["Id"], "e");
         fs::remove_file(path).ok();
@@ -2048,7 +2056,11 @@ pub(crate) mod tests {
         );
 
         // Sync ulang tanpa perubahan apa pun tidak lagi menandai local_changed
-        assert!(!b.merge_remote(a.encrypted_blob().unwrap()).unwrap().local_changed);
+        assert!(
+            !b.merge_remote(a.encrypted_blob().unwrap())
+                .unwrap()
+                .local_changed
+        );
         drop((a, b));
         for p in [pa, pb] {
             fs::remove_file(p).ok();
@@ -2098,7 +2110,11 @@ pub(crate) mod tests {
             v.upsert_host(h).unwrap();
         }
         assert_eq!(v.hosts().len(), 5);
-        assert!(tmp_leftovers(&path).is_empty(), "{:?}", tmp_leftovers(&path));
+        assert!(
+            tmp_leftovers(&path).is_empty(),
+            "{:?}",
+            tmp_leftovers(&path)
+        );
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;

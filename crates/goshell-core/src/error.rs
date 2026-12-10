@@ -58,7 +58,9 @@ pub enum CoreError {
     Db { msg: String },
     #[error("Sesi sync {provider} berakhir. Masuk lagi untuk melanjutkan sync.")]
     CloudAuth { provider: String },
-    #[error("{provider} membatasi permintaan sementara (HTTP 429). Coba lagi dalam {retry_after_secs} detik.")]
+    #[error(
+        "{provider} membatasi permintaan sementara (HTTP 429). Coba lagi dalam {retry_after_secs} detik."
+    )]
     RateLimited {
         provider: String,
         retry_after_secs: u64,

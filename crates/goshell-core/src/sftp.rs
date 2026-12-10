@@ -305,7 +305,8 @@ impl SftpClient {
             .map_err(err)?;
         if meta.permissions.map(|m| m & 0o170000) != Some(0o100000) {
             return Err(CoreError::Invalid {
-                msg: "Hanya berkas biasa (bukan folder/symlink) yang dapat dibuka di Editor SFTP".into(),
+                msg: "Hanya berkas biasa (bukan folder/symlink) yang dapat dibuka di Editor SFTP"
+                    .into(),
             });
         }
         let size = meta.size.unwrap_or(0);
@@ -335,7 +336,8 @@ impl SftpClient {
         }
         if buf.contains(&0) {
             return Err(CoreError::Invalid {
-                msg: "Berkas biner terdeteksi; Editor SFTP hanya mendukung berkas teks UTF-8".into(),
+                msg: "Berkas biner terdeteksi; Editor SFTP hanya mendukung berkas teks UTF-8"
+                    .into(),
             });
         }
         String::from_utf8(buf).map_err(|_| CoreError::Invalid {

@@ -35,6 +35,18 @@ Seluruh perubahan penting untuk **GoShell Linux** (`id.my.elkhair.goshell`) dica
 - **Verifikasi (2026-12-10, Windows, Node 26):** `npm ci` bersih, `npm test` 27/27 lolos (lewat `npm` maupun `sh`),
   `npm run check` (svelte-check) 0 error/0 peringatan.
 
+### Perapian — format core Rust disamakan (Tahap 4, L4 / F0 penyatuan core)
+- `crates/goshell-core/rustfmt.toml` baru (`edition = "2024"`), isinya harus sama di ketiga core (Windows `core/`, Android `core/`).
+- Satu commit **format saja** (`cargo fmt -p goshell-core`): 9 berkas, tanpa perubahan perilaku. Terbesar `team.rs`, `tests/team_nextcloud.rs`,
+  `server_info.rs`, `keys.rs`. Tes core 69/69 tetap lolos di Windows, tes integrasi tetap terkompilasi.
+- **`api_store.rs` sengaja tidak dirapikan:** berkas itu wajib identik byte demi byte dengan `goshell/core/src/api_store.rs`
+  (`ARSITEKTUR-LINUX.md` §5), dan versi Windows belum dirapikan. Jangan jalankan `cargo fmt` yang mengubahnya sebelum Windows ikut
+  dirapikan; setelah itu keduanya akan identik lagi.
+- **Temuan saat mengukur:** dokumen rencana menganggap Windows sudah punya `rustfmt.toml`; ternyata belum, dan core Windows belum
+  di-`cargo fmt`. Selisih Windows↔Linux (semua berkas core kecuali `api_store.rs`): 5.707 baris sebelum; **7.646 setelah hanya Linux
+  dirapikan** (naik sementara); **3.649 bila Windows juga dirapikan** (`vault.rs` 1.575 → 1.057). Manfaatnya baru didapat setelah
+  Windows dan Android memasang `rustfmt.toml` yang sama dan membuat commit format masing-masing.
+
 ### Ditambahkan — CI GitLab untuk branch `linux` (Tahap 3, L8)
 - `.gitlab-ci.yml` baru, satu stage `test`, berjalan untuk push ke `linux`, merge request, dan tag `*-linux`:
   - `core:test` (`rust:1`): `cargo test --locked -p goshell-core --lib`.

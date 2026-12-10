@@ -687,7 +687,12 @@ async fn end_to_end_server_uji() {
     let (socks, http) = (free_port(), free_port());
     let py_bin = ["python3", "python"]
         .into_iter()
-        .find(|b| std::process::Command::new(b).arg("--version").output().is_ok_and(|o| o.status.success()))
+        .find(|b| {
+            std::process::Command::new(b)
+                .arg("--version")
+                .output()
+                .is_ok_and(|o| o.status.success())
+        })
         .unwrap_or("python3");
     let mut py = std::process::Command::new(py_bin)
         .args([

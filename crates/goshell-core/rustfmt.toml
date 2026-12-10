@@ -1,0 +1,2 @@
+# Sama di ketiga core GoShell (Windows core/, Android core/, Linux crates/goshell-core/). Jangan diubah sendiri.
+edition = "2024"

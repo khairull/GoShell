@@ -300,4 +300,12 @@ macro_rules! impl_record {
     )*};
 }
 
-impl_record!(Host, SshKey, Snippet, PortForward, SessionLog, DbConnection, KnownHost);
+impl_record!(
+    Host,
+    SshKey,
+    Snippet,
+    PortForward,
+    SessionLog,
+    DbConnection,
+    KnownHost
+);

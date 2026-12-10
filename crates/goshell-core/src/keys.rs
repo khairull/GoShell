@@ -25,8 +25,8 @@ pub fn import(
     if !text.starts_with("-----BEGIN OPENSSH PRIVATE KEY-----") {
         return import_foreign(label, text, passphrase.as_deref().filter(|p| !p.is_empty()));
     }
-    let private = PrivateKey::from_openssh(text)
-        .map_err(|e| CoreError::InvalidKey { msg: e.to_string() })?;
+    let private =
+        PrivateKey::from_openssh(text).map_err(|e| CoreError::InvalidKey { msg: e.to_string() })?;
     if private.is_encrypted() && passphrase.as_deref().unwrap_or("").is_empty() {
         return Err(CoreError::InvalidKey {
             msg: "key ini memakai passphrase, isi passphrase-nya".into(),
@@ -78,10 +78,15 @@ impl ForeignFormat {
             return Ok(Self::Ppk { encrypted });
         }
         if text.starts_with("PuTTY-User-Key-File") {
-            return Err(invalid("berkas .ppk tidak valid (header PuTTY-User-Key-File tidak lengkap)"));
+            return Err(invalid(
+                "berkas .ppk tidak valid (header PuTTY-User-Key-File tidak lengkap)",
+            ));
         }
         let first = text.lines().next().unwrap_or("").trim();
-        if let Some(label) = first.strip_prefix("-----BEGIN ").and_then(|l| l.strip_suffix("-----")) {
+        if let Some(label) = first
+            .strip_prefix("-----BEGIN ")
+            .and_then(|l| l.strip_suffix("-----"))
+        {
             if text.contains("Proc-Type: 4,ENCRYPTED") || text.contains("DEK-Info:") {
                 return Err(invalid(
                     "kunci PEM terenkripsi gaya lama (Proc-Type: 4,ENCRYPTED) belum didukung. Ubah dulu ke format OpenSSH dengan \
@@ -93,23 +98,35 @@ impl ForeignFormat {
                 "PRIVATE KEY" => Ok(Self::Pkcs8),
                 "ENCRYPTED PRIVATE KEY" => Ok(Self::Pkcs8Encrypted),
                 "EC PRIVATE KEY" => Ok(Self::Sec1Ec),
-                "DSA PRIVATE KEY" => Err(invalid("kunci DSA tidak didukung (sudah dinonaktifkan di OpenSSH modern). Pakai kunci Ed25519, ECDSA, atau RSA.")),
-                "PUBLIC KEY" | "RSA PUBLIC KEY" | "SSH2 PUBLIC KEY" => {
-                    Err(invalid("ini public key. Yang diimport adalah private key (berkas tanpa akhiran .pub)."))
-                }
+                "DSA PRIVATE KEY" => Err(invalid(
+                    "kunci DSA tidak didukung (sudah dinonaktifkan di OpenSSH modern). Pakai kunci Ed25519, ECDSA, atau RSA.",
+                )),
+                "PUBLIC KEY" | "RSA PUBLIC KEY" | "SSH2 PUBLIC KEY" => Err(invalid(
+                    "ini public key. Yang diimport adalah private key (berkas tanpa akhiran .pub).",
+                )),
                 "SSH2 ENCRYPTED PRIVATE KEY" => Err(invalid(
                     "format kunci SSH.com/Tectia belum didukung. Konversi dulu dengan PuTTYgen (Conversions → Import key, lalu Export OpenSSH key).",
                 )),
-                other => Err(invalid(format!("jenis PEM \"{other}\" tidak dikenali sebagai private key SSH. {SUPPORTED}"))),
+                other => Err(invalid(format!(
+                    "jenis PEM \"{other}\" tidak dikenali sebagai private key SSH. {SUPPORTED}"
+                ))),
             };
         }
-        if first.starts_with("---- BEGIN SSH2 PUBLIC KEY") || first.starts_with("ssh-") || first.starts_with("ecdsa-sha2-") || first.starts_with("sk-") {
-            return Err(invalid("ini public key. Yang diimport adalah private key (berkas tanpa akhiran .pub)."));
+        if first.starts_with("---- BEGIN SSH2 PUBLIC KEY")
+            || first.starts_with("ssh-")
+            || first.starts_with("ecdsa-sha2-")
+            || first.starts_with("sk-")
+        {
+            return Err(invalid(
+                "ini public key. Yang diimport adalah private key (berkas tanpa akhiran .pub).",
+            ));
         }
         if text.is_empty() {
             return Err(invalid("isi private key masih kosong"));
         }
-        Err(invalid(format!("format private key tidak dikenali. {SUPPORTED}")))
+        Err(invalid(format!(
+            "format private key tidak dikenali. {SUPPORTED}"
+        )))
     }
 }
 
@@ -119,25 +136,46 @@ fn import_foreign(label: &str, text: &str, passphrase: Option<&str>) -> Result<S
         return Err(invalid("key ini memakai passphrase, isi passphrase-nya"));
     }
     let normalized: String = text.lines().map(str::trim).collect::<Vec<_>>().join("\n");
-    let decoded = std::panic::catch_unwind(|| russh::keys::decode_secret_key(&normalized, passphrase))
-        .map_err(|_| invalid(format!("kunci {} tidak bisa dibaca (isi rusak)", format.name())))?;
+    let decoded =
+        std::panic::catch_unwind(|| russh::keys::decode_secret_key(&normalized, passphrase))
+            .map_err(|_| {
+                invalid(format!(
+                    "kunci {} tidak bisa dibaca (isi rusak)",
+                    format.name()
+                ))
+            })?;
     let foreign = decoded.map_err(|e| {
         let detail = e.to_string();
-        if format.encrypted() && (detail.contains("MAC") || detail.contains("ecrypt") || detail.contains("adding") || detail.contains("Pkcs8")) {
+        if format.encrypted()
+            && (detail.contains("MAC")
+                || detail.contains("ecrypt")
+                || detail.contains("adding")
+                || detail.contains("Pkcs8"))
+        {
             invalid("passphrase salah, atau berkas kunci rusak")
         } else if matches!(format, ForeignFormat::Ppk { .. }) && detail.contains("MAC") {
             invalid("berkas .ppk rusak atau sudah diubah (MAC tidak cocok)")
         } else if format.encrypted() {
-            invalid(format!("passphrase salah, atau kunci {} tidak bisa dibaca ({detail})", format.name()))
+            invalid(format!(
+                "passphrase salah, atau kunci {} tidak bisa dibaca ({detail})",
+                format.name()
+            ))
         } else {
-            invalid(format!("kunci {} tidak bisa dibaca ({detail})", format.name()))
+            invalid(format!(
+                "kunci {} tidak bisa dibaca ({detail})",
+                format.name()
+            ))
         }
     })?;
     if foreign.is_encrypted() {
-        return Err(invalid("kunci masih terenkripsi setelah dibuka, periksa passphrase"));
+        return Err(invalid(
+            "kunci masih terenkripsi setelah dibuka, periksa passphrase",
+        ));
     }
     if matches!(foreign.algorithm(), russh::keys::Algorithm::Dsa) {
-        return Err(invalid("kunci DSA tidak didukung (sudah dinonaktifkan di OpenSSH modern). Pakai kunci Ed25519, ECDSA, atau RSA."));
+        return Err(invalid(
+            "kunci DSA tidak didukung (sudah dinonaktifkan di OpenSSH modern). Pakai kunci Ed25519, ECDSA, atau RSA.",
+        ));
     }
     let openssh = foreign
         .to_openssh(russh::keys::ssh_key::LineEnding::LF)

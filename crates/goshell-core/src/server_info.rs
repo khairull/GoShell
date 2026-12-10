@@ -4,8 +4,8 @@ use std::time::Duration;
 
 use russh::ChannelMsg;
 
-use crate::ssh::{self, SshTarget};
 use crate::CoreError;
+use crate::ssh::{self, SshTarget};
 
 /// Satu partisi / filesystem.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -107,9 +107,17 @@ fi
 
 pub(crate) fn parse_sample(out: &str) -> ServerSample {
     let mut s = ServerSample::default();
-    let num = |v: &str| v.trim().parse::<f64>().ok().map(|x| x.max(0.0)).unwrap_or(0.0);
+    let num = |v: &str| {
+        v.trim()
+            .parse::<f64>()
+            .ok()
+            .map(|x| x.max(0.0))
+            .unwrap_or(0.0)
+    };
     for line in out.lines() {
-        let Some((k, v)) = line.split_once('=') else { continue };
+        let Some((k, v)) = line.split_once('=') else {
+            continue;
+        };
         match k {
             "cpu" => s.cpu_percent = (num(v) / 10.0).min(100.0) as f32,
             "mem_total" => s.mem_total_bytes = num(v) as u64,
@@ -126,9 +134,17 @@ pub(crate) fn parse_sample(out: &str) -> ServerSample {
 /// Ubah keluaran skrip menjadi [`ServerInfo`].
 pub(crate) fn parse(out: &str) -> ServerInfo {
     let mut s = ServerInfo::default();
-    let num = |v: &str| v.trim().parse::<f64>().ok().map(|x| x.max(0.0) as u64).unwrap_or(0);
+    let num = |v: &str| {
+        v.trim()
+            .parse::<f64>()
+            .ok()
+            .map(|x| x.max(0.0) as u64)
+            .unwrap_or(0)
+    };
     for line in out.lines() {
-        let Some((k, v)) = line.split_once('=') else { continue };
+        let Some((k, v)) = line.split_once('=') else {
+            continue;
+        };
         let v = v.trim();
         match k {
             "hostname" => s.hostname = v.into(),
@@ -146,7 +162,11 @@ pub(crate) fn parse(out: &str) -> ServerInfo {
             "disk" => {
                 let p: Vec<&str> = v.rsplitn(3, '|').collect();
                 if p.len() == 3 {
-                    let d = DiskInfo { mount: p[2].into(), total_bytes: num(p[1]), used_bytes: num(p[0]) };
+                    let d = DiskInfo {
+                        mount: p[2].into(),
+                        total_bytes: num(p[1]),
+                        used_bytes: num(p[0]),
+                    };
                     if !s.disks.iter().any(|x| x.mount == d.mount) {
                         s.disks.push(d);
                     }
@@ -156,14 +176,25 @@ pub(crate) fn parse(out: &str) -> ServerInfo {
         }
     }
     // macOS: "/" hanya volume sistem yang disegel; pemakaian sebenarnya ada di volume Data
-    if let Some(data) = s.disks.iter().position(|d| d.mount == "/System/Volumes/Data") {
+    if let Some(data) = s
+        .disks
+        .iter()
+        .position(|d| d.mount == "/System/Volumes/Data")
+    {
         let d = s.disks.remove(data);
         if let Some(root) = s.disks.iter_mut().find(|x| x.mount == "/") {
-            root.used_bytes = root.used_bytes.saturating_add(d.used_bytes).min(root.total_bytes);
+            root.used_bytes = root
+                .used_bytes
+                .saturating_add(d.used_bytes)
+                .min(root.total_bytes);
         }
     }
     // Root dulu, lalu partisi terbesar
-    s.disks.sort_by(|a, b| (b.mount == "/").cmp(&(a.mount == "/")).then(b.total_bytes.cmp(&a.total_bytes)));
+    s.disks.sort_by(|a, b| {
+        (b.mount == "/")
+            .cmp(&(a.mount == "/"))
+            .then(b.total_bytes.cmp(&a.total_bytes))
+    });
     s.disks.truncate(6);
     s
 }
@@ -180,10 +211,19 @@ impl ServerMonitor {
 
     async fn exec_for(&self, script: &str, secs: u64) -> Result<String, CoreError> {
         let guard = self.handle.lock().await;
-        let Some(h) = guard.as_ref() else { return Err(CoreError::Ssh { msg: "koneksi info server sudah ditutup".into() }) };
+        let Some(h) = guard.as_ref() else {
+            return Err(CoreError::Ssh {
+                msg: "koneksi info server sudah ditutup".into(),
+            });
+        };
         let run = async {
-            let mut ch = h.channel_open_session().await.map_err(|e| CoreError::Ssh { msg: e.to_string() })?;
-            ch.exec(true, script).await.map_err(|e| CoreError::Ssh { msg: e.to_string() })?;
+            let mut ch = h
+                .channel_open_session()
+                .await
+                .map_err(|e| CoreError::Ssh { msg: e.to_string() })?;
+            ch.exec(true, script)
+                .await
+                .map_err(|e| CoreError::Ssh { msg: e.to_string() })?;
             let mut out = Vec::new();
             while let Some(msg) = ch.wait().await {
                 match msg {
@@ -196,7 +236,9 @@ impl ServerMonitor {
         };
         tokio::time::timeout(Duration::from_secs(secs), run)
             .await
-            .map_err(|_| CoreError::Ssh { msg: format!("server tidak menjawab ({secs} detik)") })?
+            .map_err(|_| CoreError::Ssh {
+                msg: format!("server tidak menjawab ({secs} detik)"),
+            })?
     }
 }
 
@@ -204,14 +246,18 @@ impl ServerMonitor {
     /// Sambung ke host (password/key/agent/proxy sesuai target).
     pub async fn connect(target: SshTarget) -> Result<std::sync::Arc<Self>, CoreError> {
         let handle = ssh::connect(&target).await?;
-        Ok(std::sync::Arc::new(Self { handle: tokio::sync::Mutex::new(Some(handle)) }))
+        Ok(std::sync::Arc::new(Self {
+            handle: tokio::sync::Mutex::new(Some(handle)),
+        }))
     }
 
     /// Spesifikasi lengkap: OS, CPU, RAM, storage, uptime.
     pub async fn info(&self) -> Result<ServerInfo, CoreError> {
         let info = parse(&self.exec(SCRIPT).await?);
         if info.kernel.is_empty() && info.os.is_empty() {
-            return Err(CoreError::Ssh { msg: "server tidak mengembalikan info (shell bukan POSIX?)".into() });
+            return Err(CoreError::Ssh {
+                msg: "server tidak mengembalikan info (shell bukan POSIX?)".into(),
+            });
         }
         Ok(info)
     }
@@ -223,7 +269,9 @@ impl ServerMonitor {
 
     pub async fn close(&self) {
         if let Some(h) = self.handle.lock().await.take() {
-            let _ = h.disconnect(russh::Disconnect::ByApplication, "", "en").await;
+            let _ = h
+                .disconnect(russh::Disconnect::ByApplication, "", "en")
+                .await;
         }
     }
 }
@@ -373,7 +421,9 @@ pub(crate) fn parse_updates(out: &str) -> ServerUpdateInfo {
     let mut age: Option<i64> = None;
     let mut seen = std::collections::HashSet::new();
     for line in out.lines() {
-        let Some((k, v)) = line.split_once('=') else { continue };
+        let Some((k, v)) = line.split_once('=') else {
+            continue;
+        };
         let v = v.trim();
         match k {
             "mgr" => info.manager = v.into(),
@@ -392,7 +442,11 @@ pub(crate) fn parse_updates(out: &str) -> ServerUpdateInfo {
                     info.security += 1;
                 }
                 if info.packages.len() < 30 {
-                    info.packages.push(if sec { format!("{v} (security)") } else { v.to_string() });
+                    info.packages.push(if sec {
+                        format!("{v} (security)")
+                    } else {
+                        v.to_string()
+                    });
                 }
             }
             _ => {}
@@ -443,8 +497,12 @@ mod tests {
     fn parses_sample_and_macos_data_volume() {
         let s = parse_sample("cpu=473\nmem_total=1000\nmem_used=250\nload=0.42\nrx=123\ntx=456\n");
         assert!((s.cpu_percent - 47.3).abs() < 0.01);
-        assert_eq!((s.mem_used_bytes, s.net_rx_bytes, s.net_tx_bytes), (250, 123, 456));
-        let i = parse("os=macOS 15\nkernel=Darwin\ndisk=/|500|13\ndisk=/System/Volumes/Data|500|400\n");
+        assert_eq!(
+            (s.mem_used_bytes, s.net_rx_bytes, s.net_tx_bytes),
+            (250, 123, 456)
+        );
+        let i =
+            parse("os=macOS 15\nkernel=Darwin\ndisk=/|500|13\ndisk=/System/Volumes/Data|500|400\n");
         assert_eq!(i.disks.len(), 1);
         assert_eq!(i.disks[0].used_bytes, 413);
     }
@@ -455,25 +513,38 @@ mod tests {
         assert_eq!((u.manager.as_str(), u.total, u.security), ("apt", 2, 1));
         assert_eq!(u.cache_age_secs, Some(3600));
         assert!(!u.stale && !u.reboot_required && u.error.is_empty());
-        assert_eq!(u.packages, vec!["openssl (security)".to_string(), "curl".into()]);
+        assert_eq!(
+            u.packages,
+            vec!["openssl (security)".to_string(), "curl".into()]
+        );
     }
 
     #[test]
     fn updates_dnf_security_count_and_reboot_any_source() {
-        let u = parse_updates("mgr=dnf\nage=0\npkg=kernel-core\npkg=openssl-libs\npkg=vim-common\nsecn=2\nreboot=1\nreboot=0\n");
+        let u = parse_updates(
+            "mgr=dnf\nage=0\npkg=kernel-core\npkg=openssl-libs\npkg=vim-common\nsecn=2\nreboot=1\nreboot=0\n",
+        );
         assert_eq!((u.total, u.security), (3, 2));
-        assert!(u.reboot_required, "satu sumber yang menyatakan reboot sudah cukup");
+        assert!(
+            u.reboot_required,
+            "satu sumber yang menyatakan reboot sudah cukup"
+        );
         // secn tidak boleh melebihi jumlah paket
         assert_eq!(parse_updates("mgr=dnf\nage=0\npkg=a\nsecn=9\n").security, 1);
     }
 
     #[test]
     fn updates_error_stale_and_unsupported() {
-        let e = parse_updates("mgr=dnf\nage=0\nerr=Error: Failed to download metadata for repo 'baseos'\nreboot=0\n");
+        let e = parse_updates(
+            "mgr=dnf\nage=0\nerr=Error: Failed to download metadata for repo 'baseos'\nreboot=0\n",
+        );
         assert_eq!(e.total, 0);
         assert!(e.error.starts_with("Error: Failed"));
         let s = parse_updates("mgr=apk\nage=-1\nreboot=0\n");
-        assert!(s.stale && s.cache_age_secs.is_none(), "cache apk tidak ada: hasil 0 tidak bisa dipercaya");
+        assert!(
+            s.stale && s.cache_age_secs.is_none(),
+            "cache apk tidak ada: hasil 0 tidak bisa dipercaya"
+        );
         let old = parse_updates("mgr=pacman\nage=400000\n");
         assert!(old.stale);
         let none = parse_updates("reboot=0\n");
@@ -492,16 +563,34 @@ mod tests {
 python3-very-long-package-name-that-wraps.noarch\n                              1.2.3-4.el9                  appstream\n\
 Security: kernel-core-5.14.0-427.el9.x86_64 is an installed security update\n\
 Obsoleting Packages\ngrub2-tools.x86_64           1:2.06-80.el9                baseos\n";
-        let out = std::process::Command::new("awk").arg(awk).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped())
-            .spawn().and_then(|mut c| { use std::io::Write; c.stdin.take().unwrap().write_all(sample.as_bytes())?; c.wait_with_output() });
+        let out = std::process::Command::new("awk")
+            .arg(awk)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .and_then(|mut c| {
+                use std::io::Write;
+                c.stdin.take().unwrap().write_all(sample.as_bytes())?;
+                c.wait_with_output()
+            });
         let Ok(out) = out else { return }; // awk tidak tersedia
-        let u = parse_updates(&format!("mgr=dnf\nage=0\n{}", String::from_utf8_lossy(&out.stdout)));
-        assert_eq!(u.packages, vec!["kernel".to_string(), "python3-very-long-package-name-that-wraps".into()]);
+        let u = parse_updates(&format!(
+            "mgr=dnf\nage=0\n{}",
+            String::from_utf8_lossy(&out.stdout)
+        ));
+        assert_eq!(
+            u.packages,
+            vec![
+                "kernel".to_string(),
+                "python3-very-long-package-name-that-wraps".into()
+            ]
+        );
     }
 
     #[test]
     fn mount_with_spaces_and_missing_fields() {
-        let s = parse("os=macOS 15.2\nkernel=Darwin 24.2.0\ndisk=/Volumes/Data Disk|100|40\ngarbage\n");
+        let s =
+            parse("os=macOS 15.2\nkernel=Darwin 24.2.0\ndisk=/Volumes/Data Disk|100|40\ngarbage\n");
         assert_eq!(s.disks[0].mount, "/Volumes/Data Disk");
         assert_eq!(s.mem_total_bytes, 0);
         assert_eq!(s.uptime_secs, None);

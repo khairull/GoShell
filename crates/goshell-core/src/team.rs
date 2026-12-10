@@ -30,15 +30,13 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
+use crate::CoreError;
 use crate::audit;
 use crate::crypto::{self, DEFAULT_KDF, Header};
-use crate::model::{
-    DbConnection, Host, PortForward, Record, Snippet, SshKey, VaultData, now_ms,
-};
+use crate::model::{DbConnection, Host, PortForward, Record, Snippet, SshKey, VaultData, now_ms};
 use crate::sync::{NextcloudAccount, enc, nc_req};
 use crate::validate;
 use crate::vault::Vault;
-use crate::CoreError;
 
 type HmacSha256 = Hmac<Sha256>;
 
@@ -46,7 +44,9 @@ const TEAM_ENVELOPE_VER: u32 = 1;
 const INVITE_ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
 fn team_err(e: impl std::fmt::Display) -> CoreError {
-    CoreError::Cloud { msg: format!("Team: {e}") }
+    CoreError::Cloud {
+        msg: format!("Team: {e}"),
+    }
 }
 
 // ---------------------------------------------------------------- Model & State
@@ -125,7 +125,11 @@ impl TeamIdentity {
     pub fn generate() -> Self {
         let ed: [u8; 32] = crypto::random();
         let x: [u8; 32] = crypto::random();
-        Self { ed25519_sk: crypto::hex(&ed), x25519_sk: crypto::hex(&x), created_at: now_ms() }
+        Self {
+            ed25519_sk: crypto::hex(&ed),
+            x25519_sk: crypto::hex(&x),
+            created_at: now_ms(),
+        }
     }
 
     fn signing_key(&self) -> Result<SigningKey, CoreError> {
@@ -276,9 +280,15 @@ pub struct TeamMembership {
 const REVOKE_AFTER_MISSING: u32 = 3;
 
 impl Record for TeamMembership {
-    fn id(&self) -> &str { &self.id }
-    fn ts(&self) -> i64 { self.updated_at }
-    fn set_id(&mut self, id: String) { self.id = id; }
+    fn id(&self) -> &str {
+        &self.id
+    }
+    fn ts(&self) -> i64 {
+        self.updated_at
+    }
+    fn set_id(&mut self, id: String) {
+        self.id = id;
+    }
     fn touch(&mut self, deleted: bool) {
         self.updated_at = now_ms();
         self.deleted = deleted;
@@ -411,12 +421,14 @@ pub struct TeamAssetUpdate {
 
 fn decode_32(hex_str: &str, name: &str) -> Result<[u8; 32], CoreError> {
     let raw = crypto::unhex(hex_str).ok_or_else(|| team_err(format!("{name} bukan hex valid")))?;
-    raw.try_into().map_err(|_| team_err(format!("panjang {name} bukan 32 byte")))
+    raw.try_into()
+        .map_err(|_| team_err(format!("panjang {name} bukan 32 byte")))
 }
 
 fn decode_64(hex_str: &str, name: &str) -> Result<[u8; 64], CoreError> {
     let raw = crypto::unhex(hex_str).ok_or_else(|| team_err(format!("{name} bukan hex valid")))?;
-    raw.try_into().map_err(|_| team_err(format!("panjang {name} bukan 64 byte")))
+    raw.try_into()
+        .map_err(|_| team_err(format!("panjang {name} bukan 64 byte")))
 }
 
 fn pk_fingerprint(ed25519_pk_hex: &str) -> String {
@@ -448,7 +460,10 @@ fn generate_invite_code() -> String {
 }
 
 fn normalize_invite_code(code: &str) -> String {
-    code.chars().filter(|c| c.is_ascii_alphanumeric()).map(|c| c.to_ascii_uppercase()).collect()
+    code.chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .map(|c| c.to_ascii_uppercase())
+        .collect()
 }
 
 /// Kunci MAC untuk membuktikan kepemilikan kode undangan saat member mengirim `join.json`.
@@ -459,7 +474,13 @@ fn derive_join_mac_key(invite_key: &[u8; 32]) -> [u8; 32] {
     h.finalize().into()
 }
 
-fn compute_join_mac(mac_key: &[u8; 32], team_id: &str, login: &str, ed_pk: &str, x_pk: &str) -> String {
+fn compute_join_mac(
+    mac_key: &[u8; 32],
+    team_id: &str,
+    login: &str,
+    ed_pk: &str,
+    x_pk: &str,
+) -> String {
     let mut mac = <HmacSha256 as Mac>::new_from_slice(mac_key).expect("HMAC key");
     mac.update(b"goshell-join-v1\0");
     mac.update(team_id.as_bytes());
@@ -473,7 +494,11 @@ fn compute_join_mac(mac_key: &[u8; 32], team_id: &str, login: &str, ed_pk: &str,
 }
 
 /// Sealed box X25519 + XChaCha20-Poly1305: membungkus `plaintext` (team key 32 B) untuk `recipient_x25519_pk`.
-fn seal_to_x25519(recipient_pk_hex: &str, aad: &[u8], plaintext: &[u8]) -> Result<Vec<u8>, CoreError> {
+fn seal_to_x25519(
+    recipient_pk_hex: &str,
+    aad: &[u8],
+    plaintext: &[u8],
+) -> Result<Vec<u8>, CoreError> {
     let recip_pk = MontgomeryPoint(decode_32(recipient_pk_hex, "recipient_x25519_pk")?);
     let eph_sk: Zeroizing<[u8; 32]> = Zeroizing::new(crypto::random());
     let eph_pk = X25519_BASEPOINT.mul_clamped(*eph_sk);
@@ -484,7 +509,13 @@ fn seal_to_x25519(recipient_pk_hex: &str, aad: &[u8], plaintext: &[u8]) -> Resul
     let wrap_key = derive_wrap_key(shared.as_bytes(), eph_pk.as_bytes(), recip_pk.as_bytes());
     let nonce: [u8; 24] = crypto::random();
     let ct = XChaCha20Poly1305::new((&*wrap_key).into())
-        .encrypt(&XNonce::from(nonce), Payload { msg: plaintext, aad })
+        .encrypt(
+            &XNonce::from(nonce),
+            Payload {
+                msg: plaintext,
+                aad,
+            },
+        )
         .map_err(|_| team_err("gagal membungkus kunci team"))?;
     let mut out = Vec::with_capacity(32 + 24 + ct.len());
     out.extend_from_slice(eph_pk.as_bytes());
@@ -493,7 +524,11 @@ fn seal_to_x25519(recipient_pk_hex: &str, aad: &[u8], plaintext: &[u8]) -> Resul
     Ok(out)
 }
 
-fn open_from_x25519(my_identity: &TeamIdentity, aad: &[u8], sealed: &[u8]) -> Result<Vec<u8>, CoreError> {
+fn open_from_x25519(
+    my_identity: &TeamIdentity,
+    aad: &[u8],
+    sealed: &[u8],
+) -> Result<Vec<u8>, CoreError> {
     if sealed.len() < 32 + 24 + 16 {
         return Err(team_err("paket kunci team rusak"));
     }
@@ -537,7 +572,11 @@ struct TeamEnvelope {
 }
 
 fn envelope_aad(kind: &str, team_id: &str, epoch: u32, sender: &str) -> Vec<u8> {
-    format!("goshell-team-v1:{kind}:{team_id}:{epoch}:{}", sender.to_lowercase()).into_bytes()
+    format!(
+        "goshell-team-v1:{kind}:{team_id}:{epoch}:{}",
+        sender.to_lowercase()
+    )
+    .into_bytes()
 }
 
 fn envelope_sig_msg(aad: &[u8], nonce: &[u8], ct: &[u8]) -> [u8; 32] {
@@ -563,7 +602,13 @@ fn seal_envelope(
     let aad = envelope_aad(kind, team_id, epoch, sender);
     let nonce: [u8; 24] = crypto::random();
     let ct = XChaCha20Poly1305::new((&*key).into())
-        .encrypt(&XNonce::from(nonce), Payload { msg: &plain, aad: &aad })
+        .encrypt(
+            &XNonce::from(nonce),
+            Payload {
+                msg: &plain,
+                aad: &aad,
+            },
+        )
         .map_err(|_| team_err("enkripsi data team gagal"))?;
     let sk = identity.signing_key()?;
     let digest = envelope_sig_msg(&aad, &nonce, &ct);
@@ -589,23 +634,35 @@ fn open_envelope(
     expected_sender_pk_hex: &str,
     keys_by_epoch: &[(u32, String)],
 ) -> Result<(TeamBundle, u32), CoreError> {
-    let env: TeamEnvelope = serde_json::from_slice(blob).map_err(|_| team_err("format berkas team tidak dikenal"))?;
+    let env: TeamEnvelope =
+        serde_json::from_slice(blob).map_err(|_| team_err("format berkas team tidak dikenal"))?;
     if env.v != TEAM_ENVELOPE_VER || env.kind != expected_kind || env.team_id != expected_team_id {
         return Err(team_err("metadata berkas team tidak cocok"));
     }
-    if !env.sender_ed25519_pk.eq_ignore_ascii_case(expected_sender_pk_hex) {
-        return Err(team_err("kunci pengirim data team tidak cocok (kemungkinan dipalsukan)"));
+    if !env
+        .sender_ed25519_pk
+        .eq_ignore_ascii_case(expected_sender_pk_hex)
+    {
+        return Err(team_err(
+            "kunci pengirim data team tidak cocok (kemungkinan dipalsukan)",
+        ));
     }
     let pk_bytes = decode_32(&env.sender_ed25519_pk, "sender_ed25519_pk")?;
-    let vk = VerifyingKey::from_bytes(&pk_bytes).map_err(|_| team_err("kunci publik Ed25519 tidak valid"))?;
+    let vk = VerifyingKey::from_bytes(&pk_bytes)
+        .map_err(|_| team_err("kunci publik Ed25519 tidak valid"))?;
     let sig_bytes = decode_64(&env.signature, "signature")?;
     let sig = Signature::from_bytes(&sig_bytes);
     let nonce_raw = crypto::unhex(&env.nonce).ok_or_else(|| team_err("nonce tidak valid"))?;
-    let nonce: [u8; 24] = nonce_raw.try_into().map_err(|_| team_err("panjang nonce salah"))?;
-    let ct = B64.decode(&env.ciphertext).map_err(|_| team_err("ciphertext tidak valid"))?;
+    let nonce: [u8; 24] = nonce_raw
+        .try_into()
+        .map_err(|_| team_err("panjang nonce salah"))?;
+    let ct = B64
+        .decode(&env.ciphertext)
+        .map_err(|_| team_err("ciphertext tidak valid"))?;
     let aad = envelope_aad(&env.kind, &env.team_id, env.epoch, &env.sender);
     let digest = envelope_sig_msg(&aad, &nonce, &ct);
-    vk.verify(&digest, &sig).map_err(|_| team_err("tanda tangan data team tidak valid"))?;
+    vk.verify(&digest, &sig)
+        .map_err(|_| team_err("tanda tangan data team tidak valid"))?;
 
     let key_hex = keys_by_epoch
         .iter()
@@ -615,7 +672,13 @@ fn open_envelope(
     let key = Zeroizing::new(decode_32(key_hex, "team_key")?);
     let plain = Zeroizing::new(
         XChaCha20Poly1305::new((&*key).into())
-            .decrypt(&XNonce::from(nonce), Payload { msg: &ct, aad: &aad })
+            .decrypt(
+                &XNonce::from(nonce),
+                Payload {
+                    msg: &ct,
+                    aad: &aad,
+                },
+            )
             .map_err(|_| team_err("dekripsi data team gagal"))?,
     );
     let bundle: TeamBundle = serde_json::from_slice(&plain)?;
@@ -670,7 +733,11 @@ fn wrap_key_packet(
     identity: &TeamIdentity,
     recipient_x25519_pk: &str,
 ) -> Result<Vec<u8>, CoreError> {
-    let aad = format!("goshell-keywrap-v1:{}:{}:{}", team.id, team.epoch, recipient_x25519_pk).into_bytes();
+    let aad = format!(
+        "goshell-keywrap-v1:{}:{}:{}",
+        team.id, team.epoch, recipient_x25519_pk
+    )
+    .into_bytes();
     let key = Zeroizing::new(decode_32(&team.team_key, "team_key")?);
     let sealed = seal_to_x25519(recipient_x25519_pk, &aad, &*key)?;
     let sealed_b64 = B64.encode(&sealed);
@@ -697,19 +764,29 @@ fn unwrap_key_packet(
     team: &TeamMembership,
     my_identity: &TeamIdentity,
 ) -> Result<(u32, String), CoreError> {
-    let pkt: WrappedKeyPacket = serde_json::from_slice(blob).map_err(|_| team_err("paket kunci tidak valid"))?;
+    let pkt: WrappedKeyPacket =
+        serde_json::from_slice(blob).map_err(|_| team_err("paket kunci tidak valid"))?;
     if pkt.v != 1 || pkt.team_id != team.id {
         return Err(team_err("paket kunci bukan untuk team ini"));
     }
-    if !pkt.master_ed25519_pk.eq_ignore_ascii_case(&team.master_ed25519_pk) {
+    if !pkt
+        .master_ed25519_pk
+        .eq_ignore_ascii_case(&team.master_ed25519_pk)
+    {
         return Err(team_err("tanda tangan master pada paket kunci tidak cocok"));
     }
     let my_x_pk = my_identity.x25519_pk_hex()?;
     if !pkt.recipient_x25519_pk.eq_ignore_ascii_case(&my_x_pk) {
         return Err(team_err("paket kunci bukan untuk akun ini"));
     }
-    let sealed = B64.decode(&pkt.sealed_b64).map_err(|_| team_err("isi paket kunci rusak"))?;
-    let aad = format!("goshell-keywrap-v1:{}:{}:{}", pkt.team_id, pkt.epoch, pkt.recipient_x25519_pk).into_bytes();
+    let sealed = B64
+        .decode(&pkt.sealed_b64)
+        .map_err(|_| team_err("isi paket kunci rusak"))?;
+    let aad = format!(
+        "goshell-keywrap-v1:{}:{}:{}",
+        pkt.team_id, pkt.epoch, pkt.recipient_x25519_pk
+    )
+    .into_bytes();
     let vk = VerifyingKey::from_bytes(&decode_32(&pkt.master_ed25519_pk, "master_pk")?)
         .map_err(|_| team_err("kunci publik master tidak valid"))?;
     let sig = Signature::from_bytes(&decode_64(&pkt.signature, "signature")?);
@@ -717,7 +794,8 @@ fn unwrap_key_packet(
     h.update(b"goshell-keywrap-sig-v1\0");
     h.update(&aad);
     h.update(&sealed);
-    vk.verify(&h.finalize(), &sig).map_err(|_| team_err("tanda tangan paket kunci tidak valid"))?;
+    vk.verify(&h.finalize(), &sig)
+        .map_err(|_| team_err("tanda tangan paket kunci tidak valid"))?;
 
     let key = Zeroizing::new(open_from_x25519(my_identity, &aad, &sealed)?);
     if key.len() != 32 {
@@ -730,7 +808,9 @@ fn unwrap_key_packet(
 
 fn check_nc_err(r: &reqwest::Response) -> Result<(), CoreError> {
     if r.status() == StatusCode::UNAUTHORIZED {
-        return Err(CoreError::CloudAuth { provider: "GoCloud".into() });
+        return Err(CoreError::CloudAuth {
+            provider: "GoCloud".into(),
+        });
     }
     if r.status() == StatusCode::TOO_MANY_REQUESTS {
         let secs = r
@@ -740,7 +820,10 @@ fn check_nc_err(r: &reqwest::Response) -> Result<(), CoreError> {
             .and_then(|s| s.trim().parse::<u64>().ok())
             .unwrap_or(180)
             .clamp(60, 1800);
-        return Err(CoreError::RateLimited { provider: "GoCloud".into(), retry_after_secs: secs });
+        return Err(CoreError::RateLimited {
+            provider: "GoCloud".into(),
+            retry_after_secs: secs,
+        });
     }
     Ok(())
 }
@@ -753,7 +836,12 @@ fn bundle_hash(b: &TeamBundle) -> String {
 }
 
 fn bundle_is_empty(b: &TeamBundle) -> bool {
-    b.hosts.is_empty() && b.keys.is_empty() && b.snippets.is_empty() && b.forwards.is_empty() && b.databases.is_empty() && b.api_shared_json.is_none()
+    b.hosts.is_empty()
+        && b.keys.is_empty()
+        && b.snippets.is_empty()
+        && b.forwards.is_empty()
+        && b.databases.is_empty()
+        && b.api_shared_json.is_none()
 }
 
 fn dav_base(a: &NextcloudAccount) -> String {
@@ -772,7 +860,11 @@ async fn nc_mkcol_path(a: &NextcloudAccount, segments: &[&str]) -> Result<(), Co
         check_nc_err(&r)?;
         // 201 Created, 405 Method Not Allowed (sudah ada)
         if !r.status().is_success() && r.status() != StatusCode::METHOD_NOT_ALLOWED {
-            return Err(team_err(format!("gagal membuat folder {} (HTTP {})", seg, r.status().as_u16())));
+            return Err(team_err(format!(
+                "gagal membuat folder {} (HTTP {})",
+                seg,
+                r.status().as_u16()
+            )));
         }
     }
     Ok(())
@@ -788,30 +880,45 @@ async fn nc_put(a: &NextcloudAccount, rel_path: &str, body: Vec<u8>) -> Result<(
         .map_err(team_err)?;
     check_nc_err(&r)?;
     if !r.status().is_success() {
-        return Err(team_err(format!("gagal mengunggah {rel_path} (HTTP {})", r.status().as_u16())));
+        return Err(team_err(format!(
+            "gagal mengunggah {rel_path} (HTTP {})",
+            r.status().as_u16()
+        )));
     }
     Ok(())
 }
 
 async fn nc_get(a: &NextcloudAccount, rel_path: &str) -> Result<Option<Vec<u8>>, CoreError> {
     let url = format!("{}/{}", dav_base(a), encode_rel_path(rel_path));
-    let r = nc_req(a, Method::GET, url)?.send().await.map_err(team_err)?;
+    let r = nc_req(a, Method::GET, url)?
+        .send()
+        .await
+        .map_err(team_err)?;
     check_nc_err(&r)?;
     if r.status() == StatusCode::NOT_FOUND {
         return Ok(None);
     }
     if !r.status().is_success() {
-        return Err(team_err(format!("gagal mengunduh {rel_path} (HTTP {})", r.status().as_u16())));
+        return Err(team_err(format!(
+            "gagal mengunduh {rel_path} (HTTP {})",
+            r.status().as_u16()
+        )));
     }
     Ok(Some(r.bytes().await.map_err(team_err)?.to_vec()))
 }
 
 async fn nc_delete(a: &NextcloudAccount, rel_path: &str) -> Result<(), CoreError> {
     let url = format!("{}/{}", dav_base(a), encode_rel_path(rel_path));
-    let r = nc_req(a, Method::DELETE, url)?.send().await.map_err(team_err)?;
+    let r = nc_req(a, Method::DELETE, url)?
+        .send()
+        .await
+        .map_err(team_err)?;
     check_nc_err(&r)?;
     if !r.status().is_success() && r.status() != StatusCode::NOT_FOUND {
-        return Err(team_err(format!("gagal menghapus {rel_path} (HTTP {})", r.status().as_u16())));
+        return Err(team_err(format!(
+            "gagal menghapus {rel_path} (HTTP {})",
+            r.status().as_u16()
+        )));
     }
     Ok(())
 }
@@ -870,7 +977,12 @@ fn percent_decode(s: &str) -> String {
 }
 
 fn encode_rel_path(rel: &str) -> String {
-    rel.trim_start_matches('/').split('/').filter(|s| !s.is_empty()).map(enc).collect::<Vec<_>>().join("/")
+    rel.trim_start_matches('/')
+        .split('/')
+        .filter(|s| !s.is_empty())
+        .map(enc)
+        .collect::<Vec<_>>()
+        .join("/")
 }
 
 #[derive(Debug, Clone)]
@@ -894,24 +1006,36 @@ async fn ocs_resolve_user(a: &NextcloudAccount, query: &str) -> Result<ResolvedU
     let fallback = || ResolvedUser {
         login: q.to_string(),
         display_name: String::new(),
-        email: if looks_email { q.to_string() } else { String::new() },
+        email: if looks_email {
+            q.to_string()
+        } else {
+            String::new()
+        },
     };
     let url = format!(
         "{}/ocs/v2.php/apps/files_sharing/api/v1/sharees?format=json&search={}&itemType=folder&lookup=false&perPage=10",
         a.server,
         enc(q)
     );
-    let r = match nc_req(a, Method::GET, url)?.header("OCS-APIRequest", "true").send().await {
+    let r = match nc_req(a, Method::GET, url)?
+        .header("OCS-APIRequest", "true")
+        .send()
+        .await
+    {
         Ok(r) => r,
         Err(e) => {
             if looks_email {
-                return Err(team_err(format!("gagal mencari akun dengan email '{q}': {e}")));
+                return Err(team_err(format!(
+                    "gagal mencari akun dengan email '{q}': {e}"
+                )));
             }
             return Ok(fallback());
         }
     };
     if r.status() == StatusCode::UNAUTHORIZED {
-        return Err(CoreError::CloudAuth { provider: "GoCloud".into() });
+        return Err(CoreError::CloudAuth {
+            provider: "GoCloud".into(),
+        });
     }
     if !r.status().is_success() {
         if looks_email {
@@ -922,7 +1046,8 @@ async fn ocs_resolve_user(a: &NextcloudAccount, query: &str) -> Result<ResolvedU
         }
         return Ok(fallback());
     }
-    let v: serde_json::Value = serde_json::from_slice(&r.bytes().await.map_err(team_err)?).unwrap_or_default();
+    let v: serde_json::Value =
+        serde_json::from_slice(&r.bytes().await.map_err(team_err)?).unwrap_or_default();
     let mut candidates: Vec<ResolvedUser> = Vec::new();
     let mut push_arr = |arr: Option<&Vec<serde_json::Value>>| {
         let Some(items) = arr else { return };
@@ -930,25 +1055,44 @@ async fn ocs_resolve_user(a: &NextcloudAccount, query: &str) -> Result<ResolvedU
             if it["value"]["shareType"].as_i64() != Some(0) {
                 continue;
             }
-            let Some(sw) = it["value"]["shareWith"].as_str().filter(|s| !s.is_empty()) else { continue };
+            let Some(sw) = it["value"]["shareWith"].as_str().filter(|s| !s.is_empty()) else {
+                continue;
+            };
             if candidates.iter().any(|u| u.login.eq_ignore_ascii_case(sw)) {
                 continue;
             }
             let label = it["label"].as_str().unwrap_or("").trim().to_string();
-            let info = it["value"]["shareWithAdditionalInfo"].as_str().unwrap_or("").trim().to_string();
-            let email = if info.contains('@') { info } else if looks_email { q.to_string() } else { String::new() };
-            let display_name = if !label.is_empty() && !label.eq_ignore_ascii_case(sw) { label } else { String::new() };
-            candidates.push(ResolvedUser { login: sw.to_string(), display_name, email });
+            let info = it["value"]["shareWithAdditionalInfo"]
+                .as_str()
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            let email = if info.contains('@') {
+                info
+            } else if looks_email {
+                q.to_string()
+            } else {
+                String::new()
+            };
+            let display_name = if !label.is_empty() && !label.eq_ignore_ascii_case(sw) {
+                label
+            } else {
+                String::new()
+            };
+            candidates.push(ResolvedUser {
+                login: sw.to_string(),
+                display_name,
+                email,
+            });
         }
     };
     push_arr(v["ocs"]["data"]["exact"]["users"].as_array());
     push_arr(v["ocs"]["data"]["users"].as_array());
 
     // 1. Cocok persis pada username atau email
-    if let Some(u) = candidates
-        .iter()
-        .find(|u| u.login.eq_ignore_ascii_case(q) || (!u.email.is_empty() && u.email.eq_ignore_ascii_case(q)))
-    {
+    if let Some(u) = candidates.iter().find(|u| {
+        u.login.eq_ignore_ascii_case(q) || (!u.email.is_empty() && u.email.eq_ignore_ascii_case(q))
+    }) {
         return Ok(u.clone());
     }
     // 2. Hasil pencarian tunggal
@@ -959,9 +1103,18 @@ async fn ocs_resolve_user(a: &NextcloudAccount, query: &str) -> Result<ResolvedU
         let list: Vec<String> = candidates
             .iter()
             .take(5)
-            .map(|u| format!("{} ({})", u.login, format_user_display(&u.login, &u.display_name, &u.email)))
+            .map(|u| {
+                format!(
+                    "{} ({})",
+                    u.login,
+                    format_user_display(&u.login, &u.display_name, &u.email)
+                )
+            })
             .collect();
-        return Err(team_err(format!("ditemukan lebih dari satu akun untuk '{q}': {}. Gunakan username spesifik.", list.join(", "))));
+        return Err(team_err(format!(
+            "ditemukan lebih dari satu akun untuk '{q}': {}. Gunakan username spesifik.",
+            list.join(", ")
+        )));
     }
     if looks_email {
         return Err(team_err(format!(
@@ -972,8 +1125,15 @@ async fn ocs_resolve_user(a: &NextcloudAccount, query: &str) -> Result<ResolvedU
 }
 
 /// Bagikan folder baca-saja (`permissions=1`, `shareType=0` user) ke `share_with` lewat OCS Share API.
-async fn ocs_share_readonly(a: &NextcloudAccount, folder_path: &str, share_with: &str) -> Result<String, CoreError> {
-    let url = format!("{}/ocs/v2.php/apps/files_sharing/api/v1/shares?format=json", a.server);
+async fn ocs_share_readonly(
+    a: &NextcloudAccount,
+    folder_path: &str,
+    share_with: &str,
+) -> Result<String, CoreError> {
+    let url = format!(
+        "{}/ocs/v2.php/apps/files_sharing/api/v1/shares?format=json",
+        a.server
+    );
     let form = format!(
         "path={}&shareType=0&shareWith={}&permissions=1",
         enc(&format!("/{}", folder_path.trim_start_matches('/'))),
@@ -990,9 +1150,13 @@ async fn ocs_share_readonly(a: &NextcloudAccount, folder_path: &str, share_with:
     let status = r.status();
     let bytes = r.bytes().await.map_err(team_err)?;
     let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap_or_default();
-    let ocs_code = v["ocs"]["meta"]["statuscode"].as_i64().unwrap_or(status.as_u16() as i64);
+    let ocs_code = v["ocs"]["meta"]["statuscode"]
+        .as_i64()
+        .unwrap_or(status.as_u16() as i64);
     if !status.is_success() || (ocs_code != 200 && ocs_code != 100) {
-        let msg = v["ocs"]["meta"]["message"].as_str().unwrap_or("gagal membagikan folder");
+        let msg = v["ocs"]["meta"]["message"]
+            .as_str()
+            .unwrap_or("gagal membagikan folder");
         // Jika folder memang sudah dibagikan ke user yang sama (undang ulang), pakai share ID yang sudah ada
         if msg.to_lowercase().contains("already") || ocs_code == 403 {
             if let Ok(existing) = ocs_find_outgoing_share(a, folder_path, share_with).await {
@@ -1001,7 +1165,10 @@ async fn ocs_share_readonly(a: &NextcloudAccount, folder_path: &str, share_with:
                 }
             }
         }
-        return Err(team_err(format!("OCS share ke {share_with} gagal (HTTP {} / {ocs_code}): {msg}", status.as_u16())));
+        return Err(team_err(format!(
+            "OCS share ke {share_with} gagal (HTTP {} / {ocs_code}): {msg}",
+            status.as_u16()
+        )));
     }
     let id = v["ocs"]["data"]["id"]
         .as_str()
@@ -1011,20 +1178,34 @@ async fn ocs_share_readonly(a: &NextcloudAccount, folder_path: &str, share_with:
     Ok(id)
 }
 
-async fn ocs_find_outgoing_share(a: &NextcloudAccount, folder_path: &str, share_with: &str) -> Result<Option<String>, CoreError> {
+async fn ocs_find_outgoing_share(
+    a: &NextcloudAccount,
+    folder_path: &str,
+    share_with: &str,
+) -> Result<Option<String>, CoreError> {
     let url = format!(
         "{}/ocs/v2.php/apps/files_sharing/api/v1/shares?path={}&format=json",
         a.server,
         enc(&format!("/{}", folder_path.trim_start_matches('/')))
     );
-    let r = nc_req(a, Method::GET, url)?.header("OCS-APIRequest", "true").send().await.map_err(team_err)?;
+    let r = nc_req(a, Method::GET, url)?
+        .header("OCS-APIRequest", "true")
+        .send()
+        .await
+        .map_err(team_err)?;
     if !r.status().is_success() {
         return Ok(None);
     }
-    let v: serde_json::Value = serde_json::from_slice(&r.bytes().await.map_err(team_err)?).unwrap_or_default();
-    let Some(arr) = v["ocs"]["data"].as_array() else { return Ok(None) };
+    let v: serde_json::Value =
+        serde_json::from_slice(&r.bytes().await.map_err(team_err)?).unwrap_or_default();
+    let Some(arr) = v["ocs"]["data"].as_array() else {
+        return Ok(None);
+    };
     for item in arr {
-        if item["share_with"].as_str().is_some_and(|s| s.eq_ignore_ascii_case(share_with)) {
+        if item["share_with"]
+            .as_str()
+            .is_some_and(|s| s.eq_ignore_ascii_case(share_with))
+        {
             let id = item["id"]
                 .as_str()
                 .map(str::to_string)
@@ -1041,35 +1222,52 @@ async fn ocs_delete_share(a: &NextcloudAccount, share_id: &str) -> Result<(), Co
     if share_id.is_empty() {
         return Ok(());
     }
-    let url = format!("{}/ocs/v2.php/apps/files_sharing/api/v1/shares/{}?format=json", a.server, enc(share_id));
+    let url = format!(
+        "{}/ocs/v2.php/apps/files_sharing/api/v1/shares/{}?format=json",
+        a.server,
+        enc(share_id)
+    );
     let r = nc_req(a, Method::DELETE, url)?
         .header("OCS-APIRequest", "true")
         .send()
         .await
         .map_err(team_err)?;
     if r.status() == StatusCode::UNAUTHORIZED {
-        return Err(CoreError::CloudAuth { provider: "GoCloud".into() });
+        return Err(CoreError::CloudAuth {
+            provider: "GoCloud".into(),
+        });
     }
     Ok(())
 }
 
 /// Daftar folder yang dibagikan ke akun ini. `check_pending` hanya dinyalakan saat `team_join` atau saat
 /// ketua memiliki anggota berstatus Pending, agar sync rutin tidak mengirim request ekstra ke server.
-async fn ocs_incoming_shares(a: &NextcloudAccount, check_pending: bool) -> Result<Vec<IncomingShare>, CoreError> {
+async fn ocs_incoming_shares(
+    a: &NextcloudAccount,
+    check_pending: bool,
+) -> Result<Vec<IncomingShare>, CoreError> {
     // 1. Jika Nextcloud mewajibkan persetujuan share, cek endpoint pending lalu terima share GoShell otomatis
     if check_pending {
-        let pending_url = format!("{}/ocs/v2.php/apps/files_sharing/api/v1/shares/pending?format=json", a.server);
+        let pending_url = format!(
+            "{}/ocs/v2.php/apps/files_sharing/api/v1/shares/pending?format=json",
+            a.server
+        );
         if let Ok(req) = nc_req(a, Method::GET, pending_url) {
             if let Ok(pr) = req.header("OCS-APIRequest", "true").send().await {
                 check_nc_err(&pr)?;
                 if pr.status().is_success() {
                     if let Ok(bytes) = pr.bytes().await {
-                        let pv: serde_json::Value = serde_json::from_slice(&bytes).unwrap_or_default();
+                        let pv: serde_json::Value =
+                            serde_json::from_slice(&bytes).unwrap_or_default();
                         if let Some(parr) = pv["ocs"]["data"].as_array() {
                             for item in parr {
                                 let target = item["file_target"].as_str().unwrap_or("");
                                 let path = item["path"].as_str().unwrap_or("");
-                                if !(target.contains("goshell-team-") || target.contains("goshell-out-") || path.contains("goshell-team-") || path.contains("goshell-out-")) {
+                                if !(target.contains("goshell-team-")
+                                    || target.contains("goshell-out-")
+                                    || path.contains("goshell-team-")
+                                    || path.contains("goshell-out-"))
+                                {
                                     continue;
                                 }
                                 let id = item["id"]
@@ -1078,7 +1276,11 @@ async fn ocs_incoming_shares(a: &NextcloudAccount, check_pending: bool) -> Resul
                                     .or_else(|| item["id"].as_i64().map(|n| n.to_string()))
                                     .unwrap_or_default();
                                 if !id.is_empty() {
-                                    let acc_url = format!("{}/ocs/v2.php/apps/files_sharing/api/v1/shares/pending/{}?format=json", a.server, enc(&id));
+                                    let acc_url = format!(
+                                        "{}/ocs/v2.php/apps/files_sharing/api/v1/shares/pending/{}?format=json",
+                                        a.server,
+                                        enc(&id)
+                                    );
                                     if let Ok(areq) = nc_req(a, Method::POST, acc_url) {
                                         let _ = areq.header("OCS-APIRequest", "true").send().await;
                                     }
@@ -1092,7 +1294,10 @@ async fn ocs_incoming_shares(a: &NextcloudAccount, check_pending: bool) -> Resul
     }
 
     // 2. Ambil semua share masuk yang aktif (tanpa &state=all agar kompatibel dengan semua versi Nextcloud)
-    let url = format!("{}/ocs/v2.php/apps/files_sharing/api/v1/shares?shared_with_me=true&format=json", a.server);
+    let url = format!(
+        "{}/ocs/v2.php/apps/files_sharing/api/v1/shares?shared_with_me=true&format=json",
+        a.server
+    );
     let r = nc_req(a, Method::GET, url)?
         .header("OCS-APIRequest", "true")
         .send()
@@ -1100,9 +1305,13 @@ async fn ocs_incoming_shares(a: &NextcloudAccount, check_pending: bool) -> Resul
         .map_err(team_err)?;
     check_nc_err(&r)?;
     if !r.status().is_success() {
-        return Err(team_err(format!("gagal membaca daftar share masuk (HTTP {})", r.status().as_u16())));
+        return Err(team_err(format!(
+            "gagal membaca daftar share masuk (HTTP {})",
+            r.status().as_u16()
+        )));
     }
-    let v: serde_json::Value = serde_json::from_slice(&r.bytes().await.map_err(team_err)?).map_err(team_err)?;
+    let v: serde_json::Value =
+        serde_json::from_slice(&r.bytes().await.map_err(team_err)?).map_err(team_err)?;
     let Some(arr) = v["ocs"]["data"].as_array() else {
         return Ok(Vec::new());
     };
@@ -1116,13 +1325,20 @@ async fn ocs_incoming_shares(a: &NextcloudAccount, check_pending: bool) -> Resul
         let uid_owner = item["uid_owner"].as_str().unwrap_or("").to_string();
         let file_target = item["file_target"].as_str().unwrap_or("").to_string();
         if item["state"].as_i64() == Some(1) && !id.is_empty() {
-            let acc_url = format!("{}/ocs/v2.php/apps/files_sharing/api/v1/shares/pending/{}?format=json", a.server, enc(&id));
+            let acc_url = format!(
+                "{}/ocs/v2.php/apps/files_sharing/api/v1/shares/pending/{}?format=json",
+                a.server,
+                enc(&id)
+            );
             if let Ok(req) = nc_req(a, Method::POST, acc_url) {
                 let _ = req.header("OCS-APIRequest", "true").send().await;
             }
         }
         if !file_target.is_empty() {
-            out.push(IncomingShare { uid_owner, file_target });
+            out.push(IncomingShare {
+                uid_owner,
+                file_target,
+            });
         }
     }
     Ok(out)
@@ -1149,10 +1365,30 @@ fn strip_db_secrets(c: &mut DbConnection) {
 
 fn build_master_bundle(d: &VaultData, team: &TeamMembership) -> TeamBundle {
     let tid = Some(team.id.as_str());
-    let mut hosts: Vec<Host> = d.hosts.iter().filter(|x| x.team_id.as_deref() == tid).cloned().collect();
-    let mut snippets: Vec<Snippet> = d.snippets.iter().filter(|x| x.team_id.as_deref() == tid).cloned().collect();
-    let mut forwards: Vec<PortForward> = d.forwards.iter().filter(|x| x.team_id.as_deref() == tid).cloned().collect();
-    let mut databases: Vec<DbConnection> = d.databases.iter().filter(|x| x.team_id.as_deref() == tid).cloned().collect();
+    let mut hosts: Vec<Host> = d
+        .hosts
+        .iter()
+        .filter(|x| x.team_id.as_deref() == tid)
+        .cloned()
+        .collect();
+    let mut snippets: Vec<Snippet> = d
+        .snippets
+        .iter()
+        .filter(|x| x.team_id.as_deref() == tid)
+        .cloned()
+        .collect();
+    let mut forwards: Vec<PortForward> = d
+        .forwards
+        .iter()
+        .filter(|x| x.team_id.as_deref() == tid)
+        .cloned()
+        .collect();
+    let mut databases: Vec<DbConnection> = d
+        .databases
+        .iter()
+        .filter(|x| x.team_id.as_deref() == tid)
+        .cloned()
+        .collect();
 
     // Otomatis ikut sertakan host dependensi (jump host, host tunnel DB, host port forward) agar login/tunnel
     // di sisi anggota langsung bekerja tanpa harus memilih dependensi satu per satu.
@@ -1194,7 +1430,12 @@ fn build_master_bundle(d: &VaultData, team: &TeamMembership) -> TeamBundle {
         .filter(|x| !x.deleted && !x.strip_secrets)
         .filter_map(|x| x.key_id.clone())
         .collect();
-    let mut keys: Vec<SshKey> = d.keys.iter().filter(|x| x.team_id.as_deref() == tid).cloned().collect();
+    let mut keys: Vec<SshKey> = d
+        .keys
+        .iter()
+        .filter(|x| x.team_id.as_deref() == tid)
+        .cloned()
+        .collect();
     for kid in needed_key_ids {
         if !keys.iter().any(|x| x.id == kid) {
             if let Some(mut dep_k) = d.keys.iter().find(|x| !x.deleted && x.id == kid).cloned() {
@@ -1330,7 +1571,11 @@ fn build_member_proposal_bundle(d: &VaultData, team: &TeamMembership) -> TeamBun
 /// Untuk item `strip_secrets == true`, kredensial lokal yang sudah diisi member dipertahankan.
 /// Record lokal boleh diperbarui oleh data team hanya bila memang milik team itu (atau usulan member ke team itu).
 /// Record pribadi yang kebetulan ber-ID sama tidak boleh tertimpa data team.
-fn owned_by_team(local_team: &Option<String>, local_proposed: &Option<String>, team_id: &str) -> bool {
+fn owned_by_team(
+    local_team: &Option<String>,
+    local_proposed: &Option<String>,
+    team_id: &str,
+) -> bool {
     local_team.as_deref() == Some(team_id) || local_proposed.as_deref() == Some(team_id)
 }
 
@@ -1351,7 +1596,12 @@ fn keep_absent(merge: bool, local_ts: i64, bundle_ts: i64) -> bool {
 
 /// `merge == false`: paket ketua berlaku penuh (anggota biasa, bergabung pertama kali).
 /// `merge == true`: gabung dua arah antar-pengelola (Admin <-> ketua), lihat [`local_is_newer`] & [`keep_absent`].
-fn apply_master_bundle(d: &mut VaultData, team_id: &str, bundle: TeamBundle, merge: bool) -> Result<bool, CoreError> {
+fn apply_master_bundle(
+    d: &mut VaultData,
+    team_id: &str,
+    bundle: TeamBundle,
+    merge: bool,
+) -> Result<bool, CoreError> {
     let mut changed = false;
     let mut skipped = 0u32;
     let bundle_ts = bundle.updated_at;
@@ -1368,7 +1618,10 @@ fn apply_master_bundle(d: &mut VaultData, team_id: &str, bundle: TeamBundle, mer
         h.x11_forwarding = false;
         h.team_id = Some(team_id.to_string());
         h.proposed_team_id = None;
-        if d.hosts.iter().any(|x| x.id == h.id && !owned_by_team(&x.team_id, &x.proposed_team_id, team_id)) {
+        if d.hosts
+            .iter()
+            .any(|x| x.id == h.id && !owned_by_team(&x.team_id, &x.proposed_team_id, team_id))
+        {
             skipped += 1;
             continue;
         }
@@ -1395,7 +1648,12 @@ fn apply_master_bundle(d: &mut VaultData, team_id: &str, bundle: TeamBundle, mer
         }
     }
     // Item yang dicabut master dari team dihapus dari sisi member
-    for h in d.hosts.iter_mut().filter(|x| !x.deleted && x.team_id.as_deref() == Some(team_id) && !incoming_host_ids.contains(&x.id) && !keep_absent(merge, x.updated_at, bundle_ts)) {
+    for h in d.hosts.iter_mut().filter(|x| {
+        !x.deleted
+            && x.team_id.as_deref() == Some(team_id)
+            && !incoming_host_ids.contains(&x.id)
+            && !keep_absent(merge, x.updated_at, bundle_ts)
+    }) {
         h.touch(true);
         changed = true;
     }
@@ -1405,7 +1663,10 @@ fn apply_master_bundle(d: &mut VaultData, team_id: &str, bundle: TeamBundle, mer
     for mut k in bundle.keys {
         k.team_id = Some(team_id.to_string());
         k.proposed_team_id = None;
-        if d.keys.iter().any(|x| x.id == k.id && !owned_by_team(&x.team_id, &x.proposed_team_id, team_id)) {
+        if d.keys
+            .iter()
+            .any(|x| x.id == k.id && !owned_by_team(&x.team_id, &x.proposed_team_id, team_id))
+        {
             skipped += 1;
             continue;
         }
@@ -1426,7 +1687,12 @@ fn apply_master_bundle(d: &mut VaultData, team_id: &str, bundle: TeamBundle, mer
             changed = true;
         }
     }
-    for k in d.keys.iter_mut().filter(|x| !x.deleted && x.team_id.as_deref() == Some(team_id) && !incoming_key_ids.contains(&x.id) && !keep_absent(merge, x.updated_at, bundle_ts)) {
+    for k in d.keys.iter_mut().filter(|x| {
+        !x.deleted
+            && x.team_id.as_deref() == Some(team_id)
+            && !incoming_key_ids.contains(&x.id)
+            && !keep_absent(merge, x.updated_at, bundle_ts)
+    }) {
         k.touch(true);
         changed = true;
     }
@@ -1436,7 +1702,10 @@ fn apply_master_bundle(d: &mut VaultData, team_id: &str, bundle: TeamBundle, mer
     for mut s in bundle.snippets {
         s.team_id = Some(team_id.to_string());
         s.proposed_team_id = None;
-        if d.snippets.iter().any(|x| x.id == s.id && !owned_by_team(&x.team_id, &x.proposed_team_id, team_id)) {
+        if d.snippets
+            .iter()
+            .any(|x| x.id == s.id && !owned_by_team(&x.team_id, &x.proposed_team_id, team_id))
+        {
             skipped += 1;
             continue;
         }
@@ -1453,7 +1722,12 @@ fn apply_master_bundle(d: &mut VaultData, team_id: &str, bundle: TeamBundle, mer
             changed = true;
         }
     }
-    for s in d.snippets.iter_mut().filter(|x| !x.deleted && x.team_id.as_deref() == Some(team_id) && !incoming_snip_ids.contains(&x.id) && !keep_absent(merge, x.updated_at, bundle_ts)) {
+    for s in d.snippets.iter_mut().filter(|x| {
+        !x.deleted
+            && x.team_id.as_deref() == Some(team_id)
+            && !incoming_snip_ids.contains(&x.id)
+            && !keep_absent(merge, x.updated_at, bundle_ts)
+    }) {
         s.touch(true);
         changed = true;
     }
@@ -1471,7 +1745,10 @@ fn apply_master_bundle(d: &mut VaultData, team_id: &str, bundle: TeamBundle, mer
         }
         f.team_id = Some(team_id.to_string());
         f.proposed_team_id = None;
-        if d.forwards.iter().any(|x| x.id == f.id && !owned_by_team(&x.team_id, &x.proposed_team_id, team_id)) {
+        if d.forwards
+            .iter()
+            .any(|x| x.id == f.id && !owned_by_team(&x.team_id, &x.proposed_team_id, team_id))
+        {
             skipped += 1;
             continue;
         }
@@ -1488,7 +1765,12 @@ fn apply_master_bundle(d: &mut VaultData, team_id: &str, bundle: TeamBundle, mer
             changed = true;
         }
     }
-    for f in d.forwards.iter_mut().filter(|x| !x.deleted && x.team_id.as_deref() == Some(team_id) && !incoming_fwd_ids.contains(&x.id) && !keep_absent(merge, x.updated_at, bundle_ts)) {
+    for f in d.forwards.iter_mut().filter(|x| {
+        !x.deleted
+            && x.team_id.as_deref() == Some(team_id)
+            && !incoming_fwd_ids.contains(&x.id)
+            && !keep_absent(merge, x.updated_at, bundle_ts)
+    }) {
         f.touch(true);
         changed = true;
     }
@@ -1501,7 +1783,10 @@ fn apply_master_bundle(d: &mut VaultData, team_id: &str, bundle: TeamBundle, mer
         }
         c.team_id = Some(team_id.to_string());
         c.proposed_team_id = None;
-        if d.databases.iter().any(|x| x.id == c.id && !owned_by_team(&x.team_id, &x.proposed_team_id, team_id)) {
+        if d.databases
+            .iter()
+            .any(|x| x.id == c.id && !owned_by_team(&x.team_id, &x.proposed_team_id, team_id))
+        {
             skipped += 1;
             continue;
         }
@@ -1521,7 +1806,12 @@ fn apply_master_bundle(d: &mut VaultData, team_id: &str, bundle: TeamBundle, mer
             changed = true;
         }
     }
-    for c in d.databases.iter_mut().filter(|x| !x.deleted && x.team_id.as_deref() == Some(team_id) && !incoming_db_ids.contains(&x.id) && !keep_absent(merge, x.updated_at, bundle_ts)) {
+    for c in d.databases.iter_mut().filter(|x| {
+        !x.deleted
+            && x.team_id.as_deref() == Some(team_id)
+            && !incoming_db_ids.contains(&x.id)
+            && !keep_absent(merge, x.updated_at, bundle_ts)
+    }) {
         c.touch(true);
         changed = true;
     }
@@ -1543,8 +1833,15 @@ fn apply_master_bundle(d: &mut VaultData, team_id: &str, bundle: TeamBundle, mer
         if t.role != TeamRole::Master {
             let my_login = t.member_login_id.clone().unwrap_or_default();
             let is_admin = !my_login.is_empty()
-                && bundle.admin_logins.iter().any(|l| l.eq_ignore_ascii_case(&my_login));
-            let next_role = if is_admin { TeamRole::Admin } else { TeamRole::Member };
+                && bundle
+                    .admin_logins
+                    .iter()
+                    .any(|l| l.eq_ignore_ascii_case(&my_login));
+            let next_role = if is_admin {
+                TeamRole::Admin
+            } else {
+                TeamRole::Member
+            };
             if t.role != next_role {
                 t.role = next_role;
                 meta_changed = true;
@@ -1570,10 +1867,15 @@ fn apply_master_bundle(d: &mut VaultData, team_id: &str, bundle: TeamBundle, mer
                 // Admin: anggota yang sudah ia keluarkan tetap tampil "dikeluarkan" sampai Ketua mengeksekusinya
                 let mut next_members = next_members;
                 t.pending_removals.retain(|l| {
-                    next_members.iter().any(|m| m.login.eq_ignore_ascii_case(l) && m.status != TeamMemberStatus::Removed)
+                    next_members.iter().any(|m| {
+                        m.login.eq_ignore_ascii_case(l) && m.status != TeamMemberStatus::Removed
+                    })
                 });
                 for m in next_members.iter_mut() {
-                    if t.pending_removals.iter().any(|l| l.eq_ignore_ascii_case(&m.login)) {
+                    if t.pending_removals
+                        .iter()
+                        .any(|l| l.eq_ignore_ascii_case(&m.login))
+                    {
                         m.status = TeamMemberStatus::Removed;
                     }
                 }
@@ -1590,7 +1892,12 @@ fn apply_master_bundle(d: &mut VaultData, team_id: &str, bundle: TeamBundle, mer
     }
 
     if skipped > 0 {
-        crate::audit::record("team.skip_conflict", team_id, &format!("{skipped} item team dilewati: ID sama dengan data pribadi"), false);
+        crate::audit::record(
+            "team.skip_conflict",
+            team_id,
+            &format!("{skipped} item team dilewati: ID sama dengan data pribadi"),
+            false,
+        );
     }
     Ok(changed)
 }
@@ -1601,7 +1908,9 @@ fn collect_proposals(team: &TeamMembership) -> Vec<TeamProposalItem> {
     let review_of = |member: &str, kind: TeamRecordKind, id: &str| -> TeamReviewDecision {
         team.reviews
             .iter()
-            .filter(|r| r.member_login.eq_ignore_ascii_case(member) && r.kind == kind && r.record_id == id)
+            .filter(|r| {
+                r.member_login.eq_ignore_ascii_case(member) && r.kind == kind && r.record_id == id
+            })
             .max_by_key(|r| r.decided_at)
             .map(|r| r.decision)
             .unwrap_or(TeamReviewDecision::Pending)
@@ -1615,9 +1924,15 @@ fn collect_proposals(team: &TeamMembership) -> Vec<TeamProposalItem> {
                 member_login: m.clone(),
                 kind: TeamRecordKind::Host,
                 record_id: h.id.clone(),
-                label: if h.label.is_empty() { h.hostname.clone() } else { h.label.clone() },
+                label: if h.label.is_empty() {
+                    h.hostname.clone()
+                } else {
+                    h.label.clone()
+                },
                 summary: format!("{}@{}:{}", h.username, h.hostname, h.port),
-                has_secrets: h.password.is_some() || h.key_id.is_some() || h.proxy.as_ref().is_some_and(|p| p.password.is_some()),
+                has_secrets: h.password.is_some()
+                    || h.key_id.is_some()
+                    || h.proxy.as_ref().is_some_and(|p| p.password.is_some()),
                 updated_at: h.updated_at,
                 decision: dec,
             });
@@ -1658,7 +1973,10 @@ fn collect_proposals(team: &TeamMembership) -> Vec<TeamProposalItem> {
                 kind: TeamRecordKind::PortForward,
                 record_id: f.id.clone(),
                 label: f.label.clone(),
-                summary: format!("{}:{} → {}:{}", f.bind_address, f.bind_port, f.dest_host, f.dest_port),
+                summary: format!(
+                    "{}:{} → {}:{}",
+                    f.bind_address, f.bind_port, f.dest_host, f.dest_port
+                ),
                 has_secrets: false,
                 updated_at: f.updated_at,
                 decision: dec,
@@ -1685,9 +2003,19 @@ fn collect_proposals(team: &TeamMembership) -> Vec<TeamProposalItem> {
 
 fn summarize_team(t: &TeamMembership) -> TeamSummary {
     let props = collect_proposals(t);
-    let pending = props.iter().filter(|p| p.decision == TeamReviewDecision::Pending).count() as u32;
-    let kept = props.iter().filter(|p| p.decision == TeamReviewDecision::KeepMember).count() as u32;
-    let member_count = t.members.iter().filter(|m| m.status != TeamMemberStatus::Removed).count() as u32;
+    let pending = props
+        .iter()
+        .filter(|p| p.decision == TeamReviewDecision::Pending)
+        .count() as u32;
+    let kept = props
+        .iter()
+        .filter(|p| p.decision == TeamReviewDecision::KeepMember)
+        .count() as u32;
+    let member_count = t
+        .members
+        .iter()
+        .filter(|m| m.status != TeamMemberStatus::Removed)
+        .count() as u32;
     TeamSummary {
         id: t.id.clone(),
         name: t.name.clone(),
@@ -1695,7 +2023,11 @@ fn summarize_team(t: &TeamMembership) -> TeamSummary {
         provider: t.provider.clone(),
         server: t.server.clone(),
         master_login: t.master_login.clone(),
-        master_display: if t.master_display.is_empty() { t.master_login.clone() } else { t.master_display.clone() },
+        master_display: if t.master_display.is_empty() {
+            t.master_login.clone()
+        } else {
+            t.master_display.clone()
+        },
         epoch: t.epoch,
         member_count,
         pending_proposals: pending,
@@ -1706,7 +2038,9 @@ fn summarize_team(t: &TeamMembership) -> TeamSummary {
 /// Cek apakah record ini adalah data team yang bersifat baca-saja untuk akun ini (peran Member).
 pub(crate) fn is_member_readonly(d: &VaultData, team_id: Option<&str>) -> bool {
     let Some(tid) = team_id else { return false };
-    d.teams.iter().any(|t| !t.deleted && t.id == tid && t.role == TeamRole::Member)
+    d.teams
+        .iter()
+        .any(|t| !t.deleted && t.id == tid && t.role == TeamRole::Member)
 }
 
 fn ensure_identity(d: &mut VaultData) -> TeamIdentity {
@@ -1726,7 +2060,11 @@ fn exposed_credentials(d: &VaultData, team: &TeamMembership) -> Vec<String> {
     let mut list = Vec::new();
     for h in b.hosts.iter().filter(|x| !x.deleted) {
         if h.password.is_some() || h.proxy.as_ref().is_some_and(|p| p.password.is_some()) {
-            let name = if h.label.is_empty() { &h.hostname } else { &h.label };
+            let name = if h.label.is_empty() {
+                &h.hostname
+            } else {
+                &h.label
+            };
             list.push(format!("Host: {name} ({}@{})", h.username, h.hostname));
         }
     }
@@ -1785,7 +2123,12 @@ impl Vault {
     /// Daftar semua team aktif (sebagai master maupun member).
     pub fn teams(&self) -> Vec<TeamSummary> {
         self.read_data(|d| {
-            let mut v: Vec<TeamSummary> = d.teams.iter().filter(|t| !t.deleted).map(summarize_team).collect();
+            let mut v: Vec<TeamSummary> = d
+                .teams
+                .iter()
+                .filter(|t| !t.deleted)
+                .map(summarize_team)
+                .collect();
             v.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
             v
         })
@@ -1818,23 +2161,37 @@ impl Vault {
     }
 
     /// Tetapkan peran anggota (Admin ↔ Anggota). **Hanya Ketua Tim (Master)** yang berwenang.
-    pub fn team_set_member_role(&self, team_id: String, member_login: String, role: TeamRole) -> Result<(), CoreError> {
+    pub fn team_set_member_role(
+        &self,
+        team_id: String,
+        member_login: String,
+        role: TeamRole,
+    ) -> Result<(), CoreError> {
         if role == TeamRole::Master {
-            return Err(CoreError::Invalid { msg: "Peran Ketua Tim tidak dapat ditetapkan lewat ubah peran".into() });
+            return Err(CoreError::Invalid {
+                msg: "Peran Ketua Tim tidak dapat ditetapkan lewat ubah peran".into(),
+            });
         }
         self.mutate(|d| {
             let t = d
                 .teams
                 .iter_mut()
                 .find(|x| !x.deleted && x.id == team_id && x.role == TeamRole::Master)
-                .ok_or_else(|| CoreError::Invalid { msg: "Hanya Ketua Tim yang dapat menetapkan peran Admin".into() })?;
+                .ok_or_else(|| CoreError::Invalid {
+                    msg: "Hanya Ketua Tim yang dapat menetapkan peran Admin".into(),
+                })?;
             let m = t
                 .members
                 .iter_mut()
-                .find(|m| m.login.eq_ignore_ascii_case(&member_login) && m.status != TeamMemberStatus::Removed)
+                .find(|m| {
+                    m.login.eq_ignore_ascii_case(&member_login)
+                        && m.status != TeamMemberStatus::Removed
+                })
                 .ok_or(CoreError::NotFound)?;
             if m.status != TeamMemberStatus::Active {
-                return Err(CoreError::Invalid { msg: "Anggota harus berstatus Aktif sebelum dijadikan Admin".into() });
+                return Err(CoreError::Invalid {
+                    msg: "Anggota harus berstatus Aktif sebelum dijadikan Admin".into(),
+                });
             }
             m.role = role;
             t.last_pushed_hash = None;
@@ -1844,7 +2201,14 @@ impl Vault {
         audit::record(
             "team.role",
             &member_login,
-            &format!("team={team_id} role={}", if role == TeamRole::Admin { "admin" } else { "member" }),
+            &format!(
+                "team={team_id} role={}",
+                if role == TeamRole::Admin {
+                    "admin"
+                } else {
+                    "member"
+                }
+            ),
             true,
         );
         Ok(())
@@ -1875,15 +2239,26 @@ impl Vault {
     ) -> Result<(), CoreError> {
         self.mutate(|d| {
             if let Some(tid) = &team_id {
-                let can_manage = d.teams.iter().any(|t| !t.deleted && t.id == *tid && t.role.can_manage());
+                let can_manage = d
+                    .teams
+                    .iter()
+                    .any(|t| !t.deleted && t.id == *tid && t.role.can_manage());
                 if !can_manage {
-                    return Err(CoreError::Invalid { msg: "Hanya Ketua Tim atau Admin yang dapat memasukkan item ke data team".into() });
+                    return Err(CoreError::Invalid {
+                        msg: "Hanya Ketua Tim atau Admin yang dapat memasukkan item ke data team"
+                            .into(),
+                    });
                 }
             }
             if let Some(pid) = &proposed_team_id {
-                let is_member = d.teams.iter().any(|t| !t.deleted && t.id == *pid && t.role == TeamRole::Member);
+                let is_member = d
+                    .teams
+                    .iter()
+                    .any(|t| !t.deleted && t.id == *pid && t.role == TeamRole::Member);
                 if !is_member {
-                    return Err(CoreError::Invalid { msg: "Hanya anggota team yang dapat mengusulkan item ke team".into() });
+                    return Err(CoreError::Invalid {
+                        msg: "Hanya anggota team yang dapat mengusulkan item ke team".into(),
+                    });
                 }
             }
             macro_rules! apply_scope {
@@ -1895,11 +2270,20 @@ impl Vault {
                         .team_id
                         .clone();
                     if is_member_readonly(d, cur_tid.as_deref()) {
-                        return Err(CoreError::Invalid { msg: "Item milik team bersifat baca-saja untuk anggota".into() });
+                        return Err(CoreError::Invalid {
+                            msg: "Item milik team bersifat baca-saja untuk anggota".into(),
+                        });
                     }
-                    let item = $list.iter_mut().find(|x| !x.deleted && x.id == record_id).ok_or(CoreError::NotFound)?;
+                    let item = $list
+                        .iter_mut()
+                        .find(|x| !x.deleted && x.id == record_id)
+                        .ok_or(CoreError::NotFound)?;
                     item.team_id = team_id;
-                    item.proposed_team_id = if item.team_id.is_some() { None } else { proposed_team_id };
+                    item.proposed_team_id = if item.team_id.is_some() {
+                        None
+                    } else {
+                        proposed_team_id
+                    };
                     item.strip_secrets = strip_secrets;
                     item.touch(false);
                 }};
@@ -1916,22 +2300,40 @@ impl Vault {
     }
 
     /// Terapkan perubahan aset team secara massal dalam satu kali penyimpanan vault (khusus ketua team).
-    pub fn team_apply_asset_updates(&self, team_id: String, updates: Vec<TeamAssetUpdate>) -> Result<u32, CoreError> {
+    pub fn team_apply_asset_updates(
+        &self,
+        team_id: String,
+        updates: Vec<TeamAssetUpdate>,
+    ) -> Result<u32, CoreError> {
         let count = self.mutate(|d| {
-            let can_manage = d.teams.iter().any(|t| !t.deleted && t.id == team_id && t.role.can_manage());
+            let can_manage = d
+                .teams
+                .iter()
+                .any(|t| !t.deleted && t.id == team_id && t.role.can_manage());
             if !can_manage {
-                return Err(CoreError::Invalid { msg: "Hanya Ketua Tim atau Admin yang dapat mengelola aset team".into() });
+                return Err(CoreError::Invalid {
+                    msg: "Hanya Ketua Tim atau Admin yang dapat mengelola aset team".into(),
+                });
             }
             let mut changed = 0u32;
             for u in updates {
-                let new_tid = if u.in_team { Some(team_id.clone()) } else { None };
+                let new_tid = if u.in_team {
+                    Some(team_id.clone())
+                } else {
+                    None
+                };
                 macro_rules! apply_one {
                     ($list:expr) => {{
-                        let cur_tid = $list.iter().find(|x| !x.deleted && x.id == u.record_id).and_then(|x| x.team_id.clone());
+                        let cur_tid = $list
+                            .iter()
+                            .find(|x| !x.deleted && x.id == u.record_id)
+                            .and_then(|x| x.team_id.clone());
                         if is_member_readonly(d, cur_tid.as_deref()) {
                             continue;
                         }
-                        if let Some(item) = $list.iter_mut().find(|x| !x.deleted && x.id == u.record_id) {
+                        if let Some(item) =
+                            $list.iter_mut().find(|x| !x.deleted && x.id == u.record_id)
+                        {
                             let new_strip = if u.in_team { u.strip_secrets } else { false };
                             if item.team_id != new_tid || item.strip_secrets != new_strip {
                                 item.team_id = new_tid;
@@ -1956,18 +2358,31 @@ impl Vault {
             Ok(changed)
         })?;
         if count > 0 {
-            audit::record("team.assets", &team_id, &format!("{count} aset diperbarui"), true);
+            audit::record(
+                "team.assets",
+                &team_id,
+                &format!("{count} aset diperbarui"),
+                true,
+            );
         }
         Ok(count)
     }
 
     /// Duplikat satu record team menjadi salinan pribadi (agar member dapat memodifikasi versinya sendiri).
-    pub fn team_duplicate_as_personal(&self, kind: TeamRecordKind, record_id: String) -> Result<String, CoreError> {
+    pub fn team_duplicate_as_personal(
+        &self,
+        kind: TeamRecordKind,
+        record_id: String,
+    ) -> Result<String, CoreError> {
         self.mutate(|d| {
             let new_id = uuid::Uuid::new_v4().to_string();
             macro_rules! dup {
                 ($list:expr) => {{
-                    let mut copy = $list.iter().find(|x| !x.deleted && x.id == record_id).ok_or(CoreError::NotFound)?.clone();
+                    let mut copy = $list
+                        .iter()
+                        .find(|x| !x.deleted && x.id == record_id)
+                        .ok_or(CoreError::NotFound)?
+                        .clone();
                     copy.id = new_id.clone();
                     copy.team_id = None;
                     copy.proposed_team_id = None;
@@ -2019,13 +2434,25 @@ impl Vault {
             if integrate {
                 match kind {
                     TeamRecordKind::Host => {
-                        let mut h = snap.bundle.hosts.iter().find(|x| x.id == record_id).ok_or(CoreError::NotFound)?.clone();
+                        let mut h = snap
+                            .bundle
+                            .hosts
+                            .iter()
+                            .find(|x| x.id == record_id)
+                            .ok_or(CoreError::NotFound)?
+                            .clone();
                         validate::validate_host(h.clone())?;
-                        item_label = if h.label.is_empty() { h.hostname.clone() } else { h.label.clone() };
+                        item_label = if h.label.is_empty() {
+                            h.hostname.clone()
+                        } else {
+                            h.label.clone()
+                        };
                         rec_updated = h.updated_at;
                         // Ikut integrasikan SSH key yang dipakai host ini bila ada di snapshot member
                         if let Some(kid) = h.key_id.clone() {
-                            if let Some(mut k) = snap.bundle.keys.iter().find(|x| x.id == kid).cloned() {
+                            if let Some(mut k) =
+                                snap.bundle.keys.iter().find(|x| x.id == kid).cloned()
+                            {
                                 k.team_id = Some(team_id.clone());
                                 k.proposed_team_id = None;
                                 k.origin = Some(member_login.clone());
@@ -2042,7 +2469,13 @@ impl Vault {
                         upsert_by_id(&mut d.hosts, h);
                     }
                     TeamRecordKind::SshKey => {
-                        let mut k = snap.bundle.keys.iter().find(|x| x.id == record_id).ok_or(CoreError::NotFound)?.clone();
+                        let mut k = snap
+                            .bundle
+                            .keys
+                            .iter()
+                            .find(|x| x.id == record_id)
+                            .ok_or(CoreError::NotFound)?
+                            .clone();
                         item_label = k.label.clone();
                         rec_updated = k.updated_at;
                         k.team_id = Some(team_id.clone());
@@ -2053,7 +2486,13 @@ impl Vault {
                         upsert_by_id(&mut d.keys, k);
                     }
                     TeamRecordKind::Snippet => {
-                        let mut s = snap.bundle.snippets.iter().find(|x| x.id == record_id).ok_or(CoreError::NotFound)?.clone();
+                        let mut s = snap
+                            .bundle
+                            .snippets
+                            .iter()
+                            .find(|x| x.id == record_id)
+                            .ok_or(CoreError::NotFound)?
+                            .clone();
                         item_label = s.label.clone();
                         rec_updated = s.updated_at;
                         s.team_id = Some(team_id.clone());
@@ -2063,11 +2502,19 @@ impl Vault {
                         upsert_by_id(&mut d.snippets, s);
                     }
                     TeamRecordKind::PortForward => {
-                        let mut f = snap.bundle.forwards.iter().find(|x| x.id == record_id).ok_or(CoreError::NotFound)?.clone();
+                        let mut f = snap
+                            .bundle
+                            .forwards
+                            .iter()
+                            .find(|x| x.id == record_id)
+                            .ok_or(CoreError::NotFound)?
+                            .clone();
                         if !f.bind_address.trim().is_empty() {
                             validate::check_hostname("bind_address", &f.bind_address)?;
                         }
-                        if f.kind != crate::model::ForwardKind::Dynamic && !f.dest_host.trim().is_empty() {
+                        if f.kind != crate::model::ForwardKind::Dynamic
+                            && !f.dest_host.trim().is_empty()
+                        {
                             validate::check_hostname("dest_host", &f.dest_host)?;
                         }
                         item_label = f.label.clone();
@@ -2079,7 +2526,13 @@ impl Vault {
                         upsert_by_id(&mut d.forwards, f);
                     }
                     TeamRecordKind::Database => {
-                        let mut c = snap.bundle.databases.iter().find(|x| x.id == record_id).ok_or(CoreError::NotFound)?.clone();
+                        let mut c = snap
+                            .bundle
+                            .databases
+                            .iter()
+                            .find(|x| x.id == record_id)
+                            .ok_or(CoreError::NotFound)?
+                            .clone();
                         if c.engine != crate::model::DbEngine::Sqlite && !c.host.trim().is_empty() {
                             validate::check_hostname("host database", &c.host)?;
                         }
@@ -2096,29 +2549,66 @@ impl Vault {
             } else {
                 // Ambil label & updated_at untuk dicatat di review
                 match kind {
-                    TeamRecordKind::Host => if let Some(x) = snap.bundle.hosts.iter().find(|x| x.id == record_id) { item_label = x.label.clone(); rec_updated = x.updated_at; },
-                    TeamRecordKind::SshKey => if let Some(x) = snap.bundle.keys.iter().find(|x| x.id == record_id) { item_label = x.label.clone(); rec_updated = x.updated_at; },
-                    TeamRecordKind::Snippet => if let Some(x) = snap.bundle.snippets.iter().find(|x| x.id == record_id) { item_label = x.label.clone(); rec_updated = x.updated_at; },
-                    TeamRecordKind::PortForward => if let Some(x) = snap.bundle.forwards.iter().find(|x| x.id == record_id) { item_label = x.label.clone(); rec_updated = x.updated_at; },
-                    TeamRecordKind::Database => if let Some(x) = snap.bundle.databases.iter().find(|x| x.id == record_id) { item_label = x.label.clone(); rec_updated = x.updated_at; },
+                    TeamRecordKind::Host => {
+                        if let Some(x) = snap.bundle.hosts.iter().find(|x| x.id == record_id) {
+                            item_label = x.label.clone();
+                            rec_updated = x.updated_at;
+                        }
+                    }
+                    TeamRecordKind::SshKey => {
+                        if let Some(x) = snap.bundle.keys.iter().find(|x| x.id == record_id) {
+                            item_label = x.label.clone();
+                            rec_updated = x.updated_at;
+                        }
+                    }
+                    TeamRecordKind::Snippet => {
+                        if let Some(x) = snap.bundle.snippets.iter().find(|x| x.id == record_id) {
+                            item_label = x.label.clone();
+                            rec_updated = x.updated_at;
+                        }
+                    }
+                    TeamRecordKind::PortForward => {
+                        if let Some(x) = snap.bundle.forwards.iter().find(|x| x.id == record_id) {
+                            item_label = x.label.clone();
+                            rec_updated = x.updated_at;
+                        }
+                    }
+                    TeamRecordKind::Database => {
+                        if let Some(x) = snap.bundle.databases.iter().find(|x| x.id == record_id) {
+                            item_label = x.label.clone();
+                            rec_updated = x.updated_at;
+                        }
+                    }
                 }
             }
 
             let t = &mut d.teams[t_idx];
-            t.reviews.retain(|r| !(r.member_login.eq_ignore_ascii_case(&member_login) && r.kind == kind && r.record_id == record_id));
+            t.reviews.retain(|r| {
+                !(r.member_login.eq_ignore_ascii_case(&member_login)
+                    && r.kind == kind
+                    && r.record_id == record_id)
+            });
             t.reviews.push(TeamReviewRecord {
                 record_id,
                 member_login: member_login.clone(),
                 kind,
                 record_updated_at: rec_updated,
-                decision: if integrate { TeamReviewDecision::Integrated } else { TeamReviewDecision::KeepMember },
+                decision: if integrate {
+                    TeamReviewDecision::Integrated
+                } else {
+                    TeamReviewDecision::KeepMember
+                },
                 decided_at: now_ms(),
             });
             t.touch(false);
             Ok(item_label)
         })?;
         audit::record(
-            if integrate { "team.integrate" } else { "team.keep_member" },
+            if integrate {
+                "team.integrate"
+            } else {
+                "team.keep_member"
+            },
             &member_login,
             &format!("{label} (tanpa_rahasia={strip_secrets})"),
             true,
@@ -2127,20 +2617,31 @@ impl Vault {
     }
 
     /// Tetapkan atau hapus koleksi API Client bersama untuk satu team (khusus ketua team).
-    pub fn team_set_api_shared(&self, team_id: String, json: Option<String>) -> Result<(), CoreError> {
+    pub fn team_set_api_shared(
+        &self,
+        team_id: String,
+        json: Option<String>,
+    ) -> Result<(), CoreError> {
         self.mutate(|d| {
             let t = d
                 .teams
                 .iter_mut()
                 .find(|x| !x.deleted && x.id == team_id && x.role.can_manage())
-                .ok_or_else(|| CoreError::Invalid { msg: "Hanya Ketua Tim atau Admin yang dapat membagikan koleksi API".into() })?;
+                .ok_or_else(|| CoreError::Invalid {
+                    msg: "Hanya Ketua Tim atau Admin yang dapat membagikan koleksi API".into(),
+                })?;
             t.api_shared_json = json.filter(|s| !s.trim().is_empty());
             t.api_shared_at = now_ms();
             t.last_pushed_hash = None;
             t.touch(false);
             Ok(())
         })?;
-        audit::record("team.api_share", &team_id, "koleksi API bersama diperbarui", true);
+        audit::record(
+            "team.api_share",
+            &team_id,
+            "koleksi API bersama diperbarui",
+            true,
+        );
         Ok(())
     }
 
@@ -2151,7 +2652,10 @@ impl Vault {
                 .iter()
                 .filter(|t| !t.deleted)
                 .filter_map(|t| {
-                    let json = t.api_shared_json.as_ref().filter(|s| !s.trim().is_empty())?;
+                    let json = t
+                        .api_shared_json
+                        .as_ref()
+                        .filter(|s| !s.trim().is_empty())?;
                     Some(TeamApiBundle {
                         team_id: t.id.clone(),
                         team_name: t.name.clone(),
@@ -2176,10 +2680,16 @@ fn upsert_by_id<T: Record>(list: &mut Vec<T>, item: T) {
 
 impl Vault {
     /// Buat team baru di Nextcloud (akun ini menjadi Master).
-    pub async fn team_create(self: Arc<Self>, name: String, account: NextcloudAccount) -> Result<TeamSummary, CoreError> {
+    pub async fn team_create(
+        self: Arc<Self>,
+        name: String,
+        account: NextcloudAccount,
+    ) -> Result<TeamSummary, CoreError> {
         let name = name.trim().to_string();
         if name.is_empty() {
-            return Err(CoreError::Invalid { msg: "Nama team tidak boleh kosong".into() });
+            return Err(CoreError::Invalid {
+                msg: "Nama team tidak boleh kosong".into(),
+            });
         }
         let team_id = uuid::Uuid::new_v4().to_string();
         let folder_name = format!("goshell-team-{}", &team_id[..8]);
@@ -2226,8 +2736,21 @@ impl Vault {
         nc_mkcol_path(&account, &["GoShell", "teams", &folder_name]).await?;
         nc_mkcol_path(&account, &["GoShell", "teams", &folder_name, "keys"]).await?;
         let hash = bundle_hash(&bundle);
-        let env = seal_envelope("team_data", &team.id, team.epoch, &account.login_name, &identity, &team.team_key, &bundle)?;
-        nc_put(&account, &format!("GoShell/teams/{folder_name}/data.goshell"), env).await?;
+        let env = seal_envelope(
+            "team_data",
+            &team.id,
+            team.epoch,
+            &account.login_name,
+            &identity,
+            &team.team_key,
+            &bundle,
+        )?;
+        nc_put(
+            &account,
+            &format!("GoShell/teams/{folder_name}/data.goshell"),
+            env,
+        )
+        .await?;
         let _ = self.mutate(|d| {
             if let Some(t) = d.teams.iter_mut().find(|x| x.id == team.id) {
                 t.last_pushed_hash = Some(hash);
@@ -2235,7 +2758,12 @@ impl Vault {
             Ok(())
         });
 
-        audit::record("team.create", &name, &format!("id={} server={}", team.id, account.server), true);
+        audit::record(
+            "team.create",
+            &name,
+            &format!("id={} server={}", team.id, account.server),
+            true,
+        );
         Ok(summarize_team(&team))
     }
 
@@ -2249,20 +2777,32 @@ impl Vault {
     ) -> Result<TeamInviteResult, CoreError> {
         let input = member_login.trim().to_string();
         if input.is_empty() {
-            return Err(CoreError::Invalid { msg: "Username atau email Nextcloud member tidak boleh kosong".into() });
+            return Err(CoreError::Invalid {
+                msg: "Username atau email Nextcloud member tidak boleh kosong".into(),
+            });
         }
         let resolved = ocs_resolve_user(&account, &input).await?;
         let member_login = resolved.login.clone();
         if member_login.eq_ignore_ascii_case(&account.login_name) {
-            return Err(CoreError::Invalid { msg: "Tidak dapat mengundang akun sendiri".into() });
+            return Err(CoreError::Invalid {
+                msg: "Tidak dapat mengundang akun sendiri".into(),
+            });
         }
-        let team = self.read_data(|d| {
-            d.teams.iter().find(|t| !t.deleted && t.id == team_id && t.role.can_manage()).cloned()
-        }).ok_or(CoreError::NotFound)?;
+        let team = self
+            .read_data(|d| {
+                d.teams
+                    .iter()
+                    .find(|t| !t.deleted && t.id == team_id && t.role.can_manage())
+                    .cloned()
+            })
+            .ok_or(CoreError::NotFound)?;
 
         let invite_code = generate_invite_code();
         let norm_code = normalize_invite_code(&invite_code);
-        let header = Header { kdf: DEFAULT_KDF, salt: crypto::random() };
+        let header = Header {
+            kdf: DEFAULT_KDF,
+            salt: crypto::random(),
+        };
         let invite_key = crypto::derive_key(&norm_code, &header)?;
         let mac_key = derive_join_mac_key(&invite_key);
 
@@ -2279,26 +2819,61 @@ impl Vault {
             epoch: team.epoch,
             team_key: team.team_key.clone(),
         };
-        let blob = crypto::seal(&invite_key, &header, &Zeroizing::new(serde_json::to_vec(&payload)?));
+        let blob = crypto::seal(
+            &invite_key,
+            &header,
+            &Zeroizing::new(serde_json::to_vec(&payload)?),
+        );
 
         // Pastikan folder ada, unggah data.goshell terbaru + paket undangan, lalu bagikan folder team baca-saja ke anggota
         nc_mkcol_path(&account, &["GoShell", "teams", &team.folder_name]).await?;
         let (identity, latest_bundle) = self.mutate(|d| {
             let id = ensure_identity(d);
-            let t = d.teams.iter().find(|x| !x.deleted && x.id == team_id).ok_or(CoreError::NotFound)?;
+            let t = d
+                .teams
+                .iter()
+                .find(|x| !x.deleted && x.id == team_id)
+                .ok_or(CoreError::NotFound)?;
             Ok((id, build_master_bundle(d, t)))
         })?;
-        let data_env = seal_envelope("team_data", &team.id, team.epoch, &account.login_name, &identity, &team.team_key, &latest_bundle)?;
-        nc_put(&account, &format!("GoShell/teams/{}/data.goshell", team.folder_name), data_env).await?;
+        let data_env = seal_envelope(
+            "team_data",
+            &team.id,
+            team.epoch,
+            &account.login_name,
+            &identity,
+            &team.team_key,
+            &latest_bundle,
+        )?;
+        nc_put(
+            &account,
+            &format!("GoShell/teams/{}/data.goshell", team.folder_name),
+            data_env,
+        )
+        .await?;
 
-        let invite_file = format!("GoShell/teams/{}/invite-{}.goshell", team.folder_name, member_hash(&member_login));
+        let invite_file = format!(
+            "GoShell/teams/{}/invite-{}.goshell",
+            team.folder_name,
+            member_hash(&member_login)
+        );
         nc_put(&account, &invite_file, blob).await?;
 
-        let share_id = ocs_share_readonly(&account, &format!("GoShell/teams/{}", team.folder_name), &member_login).await?;
+        let share_id = ocs_share_readonly(
+            &account,
+            &format!("GoShell/teams/{}", team.folder_name),
+            &member_login,
+        )
+        .await?;
 
         self.mutate(|d| {
-            let t = d.teams.iter_mut().find(|x| !x.deleted && x.id == team_id).ok_or(CoreError::NotFound)?;
-            t.members.retain(|m| !m.login.eq_ignore_ascii_case(&member_login));
+            let t = d
+                .teams
+                .iter_mut()
+                .find(|x| !x.deleted && x.id == team_id)
+                .ok_or(CoreError::NotFound)?;
+            t.members
+                .retain(|m| !m.login.eq_ignore_ascii_case(&member_login));
             t.members.push(TeamMemberRecord {
                 login: member_login.clone(),
                 display_name: resolved.display_name.clone(),
@@ -2316,15 +2891,29 @@ impl Vault {
             Ok(())
         })?;
 
-        audit::record("team.invite", &member_login, &format!("team={}", team.name), true);
-        Ok(TeamInviteResult { invite_code, member_login })
+        audit::record(
+            "team.invite",
+            &member_login,
+            &format!("team={}", team.name),
+            true,
+        );
+        Ok(TeamInviteResult {
+            invite_code,
+            member_login,
+        })
     }
 
     /// Member bergabung ke team memakai kode undangan dari master.
-    pub async fn team_join(self: Arc<Self>, invite_code: String, account: NextcloudAccount) -> Result<TeamSummary, CoreError> {
+    pub async fn team_join(
+        self: Arc<Self>,
+        invite_code: String,
+        account: NextcloudAccount,
+    ) -> Result<TeamSummary, CoreError> {
         let norm_code = normalize_invite_code(&invite_code);
         if norm_code.len() < 8 {
-            return Err(CoreError::Invalid { msg: "Kode undangan tidak valid".into() });
+            return Err(CoreError::Invalid {
+                msg: "Kode undangan tidak valid".into(),
+            });
         }
 
         let shares = ocs_incoming_shares(&account, true).await?;
@@ -2345,7 +2934,10 @@ impl Vault {
             let mut candidates: Vec<String> = Vec::new();
             if let Ok(names) = nc_list_names(&account, dir).await {
                 for name in names {
-                    if name.starts_with("invite-") && name.ends_with(".goshell") && !candidates.contains(&name) {
+                    if name.starts_with("invite-")
+                        && name.ends_with(".goshell")
+                        && !candidates.contains(&name)
+                    {
                         candidates.push(name);
                     }
                 }
@@ -2355,12 +2947,23 @@ impl Vault {
             }
             for fname in candidates {
                 let rel = format!("{dir}/{fname}");
-                let Ok(Some(blob)) = nc_get(&account, &rel).await else { continue };
+                let Ok(Some(blob)) = nc_get(&account, &rel).await else {
+                    continue;
+                };
                 invite_files_tried += 1;
-                let Ok(header) = crypto::read_header(&blob) else { continue };
-                let Ok(invite_key) = crypto::derive_key(&norm_code, &header) else { continue };
-                let Ok(plain) = crypto::open(&invite_key, &blob) else { continue };
-                let Ok(payload) = serde_json::from_slice::<InvitePayload>(&Zeroizing::new(plain)) else { continue };
+                let Ok(header) = crypto::read_header(&blob) else {
+                    continue;
+                };
+                let Ok(invite_key) = crypto::derive_key(&norm_code, &header) else {
+                    continue;
+                };
+                let Ok(plain) = crypto::open(&invite_key, &blob) else {
+                    continue;
+                };
+                let Ok(payload) = serde_json::from_slice::<InvitePayload>(&Zeroizing::new(plain))
+                else {
+                    continue;
+                };
                 matched = Some((sh, payload, derive_join_mac_key(&invite_key)));
                 break 'outer;
             }
@@ -2384,7 +2987,9 @@ impl Vault {
         };
 
         // Siapkan identitas member & folder outbox (dibagikan baca-saja ke master)
-        let my_profile = crate::sync::nextcloud_user_profile(account.clone()).await.ok();
+        let my_profile = crate::sync::nextcloud_user_profile(account.clone())
+            .await
+            .ok();
         let identity = self.mutate(|d| Ok(ensure_identity(d)))?;
         let ed_pk = identity.ed25519_pk_hex()?;
         let x_pk = identity.x25519_pk_hex()?;
@@ -2395,25 +3000,54 @@ impl Vault {
             v: 1,
             team_id: payload.team_id.clone(),
             member_login: join_login.clone(),
-            display_name: my_profile.as_ref().map(|p| p.display_name.clone()).unwrap_or_default(),
-            email: my_profile.as_ref().map(|p| p.email.clone()).unwrap_or_default(),
+            display_name: my_profile
+                .as_ref()
+                .map(|p| p.display_name.clone())
+                .unwrap_or_default(),
+            email: my_profile
+                .as_ref()
+                .map(|p| p.email.clone())
+                .unwrap_or_default(),
             ed25519_pk: ed_pk,
             x25519_pk: x_pk,
             proof_mac,
             signature: crypto::hex(&sig.to_bytes()),
         };
 
-        let outbox_name = format!("goshell-out-{}-{}", &payload.team_id[..8], member_hash(&join_login));
+        let outbox_name = format!(
+            "goshell-out-{}-{}",
+            &payload.team_id[..8],
+            member_hash(&join_login)
+        );
         nc_mkcol_path(&account, &["GoShell", "team-out", &outbox_name]).await?;
-        nc_put(&account, &format!("GoShell/team-out/{outbox_name}/join.json"), serde_json::to_vec(&join_doc)?).await?;
-        let outbox_share_id = ocs_share_readonly(&account, &format!("GoShell/team-out/{outbox_name}"), &payload.master_login).await?;
+        nc_put(
+            &account,
+            &format!("GoShell/team-out/{outbox_name}/join.json"),
+            serde_json::to_vec(&join_doc)?,
+        )
+        .await?;
+        let outbox_share_id = ocs_share_readonly(
+            &account,
+            &format!("GoShell/team-out/{outbox_name}"),
+            &payload.master_login,
+        )
+        .await?;
 
         // Unduh data team perdana (verifikasi tanda tangan master)
         let data_rel = format!("{}/data.goshell", share.file_target.trim_start_matches('/'));
         let initial_bundle = match nc_get(&account, &data_rel).await? {
             Some(blob) => {
                 let keys = vec![(payload.epoch, payload.team_key.clone())];
-                Some(open_envelope(&blob, "team_data", &payload.team_id, &payload.master_ed25519_pk, &keys)?.0)
+                Some(
+                    open_envelope(
+                        &blob,
+                        "team_data",
+                        &payload.team_id,
+                        &payload.master_ed25519_pk,
+                        &keys,
+                    )?
+                    .0,
+                )
             }
             None => None,
         };
@@ -2453,38 +3087,67 @@ impl Vault {
             Ok(summarize_team(&t))
         })?;
 
-        audit::record("team.join", &payload.team_name, &format!("master={}", payload.master_login), true);
+        audit::record(
+            "team.join",
+            &payload.team_name,
+            &format!("master={}", payload.master_login),
+            true,
+        );
         Ok(summary)
     }
 
     /// Sinkronkan semua team Nextcloud untuk akun ini (baik peran Master maupun Member).
-    pub async fn team_sync_all(self: Arc<Self>, account: NextcloudAccount) -> Result<TeamSyncReport, CoreError> {
+    pub async fn team_sync_all(
+        self: Arc<Self>,
+        account: NextcloudAccount,
+    ) -> Result<TeamSyncReport, CoreError> {
         let teams: Vec<TeamMembership> = self.read_data(|d| {
             d.teams
                 .iter()
-                .filter(|t| !t.deleted && t.provider == "nextcloud" && t.server.eq_ignore_ascii_case(&account.server))
+                .filter(|t| {
+                    !t.deleted
+                        && t.provider == "nextcloud"
+                        && t.server.eq_ignore_ascii_case(&account.server)
+                })
                 .cloned()
                 .collect()
         });
         if teams.is_empty() {
-            return Ok(TeamSyncReport { local_changed: false, new_proposals: 0, members_activated: 0, warnings: Vec::new(), revoked_teams: Vec::new() });
+            return Ok(TeamSyncReport {
+                local_changed: false,
+                new_proposals: 0,
+                members_activated: 0,
+                warnings: Vec::new(),
+                revoked_teams: Vec::new(),
+            });
         }
 
         // Hanya cek endpoint /shares/pending bila ada anggota berstatus Pending pada team yang diketuai akun ini
-        let check_pending = teams
-            .iter()
-            .any(|t| t.role == TeamRole::Master && t.members.iter().any(|m| m.status == TeamMemberStatus::Pending));
+        let check_pending = teams.iter().any(|t| {
+            t.role == TeamRole::Master
+                && t.members
+                    .iter()
+                    .any(|m| m.status == TeamMemberStatus::Pending)
+        });
         let shares = ocs_incoming_shares(&account, check_pending).await?;
         let identity = self.mutate(|d| Ok(ensure_identity(d)))?;
-        let mut report = TeamSyncReport { local_changed: false, new_proposals: 0, members_activated: 0, warnings: Vec::new(), revoked_teams: Vec::new() };
+        let mut report = TeamSyncReport {
+            local_changed: false,
+            new_proposals: 0,
+            members_activated: 0,
+            warnings: Vec::new(),
+            revoked_teams: Vec::new(),
+        };
 
         for team in teams {
             match team.role {
                 TeamRole::Master => {
-                    self.sync_as_master(&team, &identity, &account, &shares, &mut report).await?;
+                    self.sync_as_master(&team, &identity, &account, &shares, &mut report)
+                        .await?;
                 }
                 TeamRole::Admin | TeamRole::Member => {
-                    self.sync_as_member(&team, &identity, &account, &shares, &mut report).await?;
+                    self.sync_as_member(&team, &identity, &account, &shares, &mut report)
+                        .await?;
                 }
             }
         }
@@ -2500,9 +3163,15 @@ impl Vault {
         member_login: String,
         account: NextcloudAccount,
     ) -> Result<Vec<String>, CoreError> {
-        let is_master = self.read_data(|d| d.teams.iter().any(|t| !t.deleted && t.id == team_id && t.role == TeamRole::Master));
+        let is_master = self.read_data(|d| {
+            d.teams
+                .iter()
+                .any(|t| !t.deleted && t.id == team_id && t.role == TeamRole::Master)
+        });
         if is_master {
-            return self.remove_member_as_master(&team_id, &member_login, &account, None).await;
+            return self
+                .remove_member_as_master(&team_id, &member_login, &account, None)
+                .await;
         }
         // Admin tidak memegang folder team maupun kunci tanda tangan Ketua, jadi pencabutan share, penghapusan berkas
         // kunci, dan rotasi kunci dikerjakan Ketua Tim pada sync berikutnya (dikirim lewat `remove_requests`).
@@ -2511,21 +3180,34 @@ impl Vault {
                 .teams
                 .iter_mut()
                 .find(|x| !x.deleted && x.id == team_id && x.role.can_manage())
-                .ok_or_else(|| CoreError::Invalid { msg: "Hanya Ketua Tim atau Admin yang dapat mengeluarkan anggota".into() })?;
+                .ok_or_else(|| CoreError::Invalid {
+                    msg: "Hanya Ketua Tim atau Admin yang dapat mengeluarkan anggota".into(),
+                })?;
             if member_login.eq_ignore_ascii_case(&t.master_login) {
-                return Err(CoreError::Invalid { msg: "Ketua Tim tidak dapat dihapus dari tim".into() });
+                return Err(CoreError::Invalid {
+                    msg: "Ketua Tim tidak dapat dihapus dari tim".into(),
+                });
             }
             let m = t
                 .members
                 .iter_mut()
-                .find(|m| m.login.eq_ignore_ascii_case(&member_login) && m.status != TeamMemberStatus::Removed)
+                .find(|m| {
+                    m.login.eq_ignore_ascii_case(&member_login)
+                        && m.status != TeamMemberStatus::Removed
+                })
                 .ok_or(CoreError::NotFound)?;
             if m.role != TeamRole::Member {
-                return Err(CoreError::Invalid { msg: "Admin tidak dapat menghapus Ketua Tim atau Admin lain".into() });
+                return Err(CoreError::Invalid {
+                    msg: "Admin tidak dapat menghapus Ketua Tim atau Admin lain".into(),
+                });
             }
             m.status = TeamMemberStatus::Removed;
             let login = m.login.clone();
-            if !t.pending_removals.iter().any(|l| l.eq_ignore_ascii_case(&login)) {
+            if !t
+                .pending_removals
+                .iter()
+                .any(|l| l.eq_ignore_ascii_case(&login))
+            {
                 t.pending_removals.push(login);
             }
             t.last_pushed_hash = None;
@@ -2534,12 +3216,21 @@ impl Vault {
             Ok((t_clone.name.clone(), exposed_credentials(d, &t_clone)))
         })?;
         let _ = account;
-        audit::record("team.remove_request", &member_login, &format!("team={team_name}; menunggu Ketua Tim merotasi kunci"), true);
+        audit::record(
+            "team.remove_request",
+            &member_login,
+            &format!("team={team_name}; menunggu Ketua Tim merotasi kunci"),
+            true,
+        );
         Ok(exposed)
     }
 
     /// Member atau Admin keluar dari team: hapus data team lokal dan cabut share folder outbox.
-    pub async fn team_leave(self: Arc<Self>, team_id: String, account: NextcloudAccount) -> Result<(), CoreError> {
+    pub async fn team_leave(
+        self: Arc<Self>,
+        team_id: String,
+        account: NextcloudAccount,
+    ) -> Result<(), CoreError> {
         let (team_name, outbox_share, short_id) = self.mutate(|d| {
             let t = d
                 .teams
@@ -2558,7 +3249,10 @@ impl Vault {
         if let Some(sid) = outbox_share {
             let _ = ocs_delete_share(&account, &sid).await;
         }
-        let outbox_name = format!("goshell-out-{short_id}-{}", member_hash(&account.login_name));
+        let outbox_name = format!(
+            "goshell-out-{short_id}-{}",
+            member_hash(&account.login_name)
+        );
         let _ = nc_delete(&account, &format!("GoShell/team-out/{outbox_name}")).await;
         audit::record("team.leave", &team_name, "", true);
         Ok(())
@@ -2567,7 +3261,12 @@ impl Vault {
     /// Master membubarkan team: cabut semua share, hapus folder team di Nextcloud. Aset team milik master dikembalikan
     /// menjadi pribadi (`delete_assets == false`) atau ikut dihapus (`true`). Mengembalikan daftar kredensial yang
     /// pernah terbagi ke anggota (perlu dirotasi), karena salinan lama bisa saja sudah disimpan anggota.
-    pub async fn team_dissolve(self: Arc<Self>, team_id: String, account: NextcloudAccount, delete_assets: bool) -> Result<Vec<String>, CoreError> {
+    pub async fn team_dissolve(
+        self: Arc<Self>,
+        team_id: String,
+        account: NextcloudAccount,
+        delete_assets: bool,
+    ) -> Result<Vec<String>, CoreError> {
         let (team_name, folder_name, share_ids, exposed) = self.mutate(|d| {
             let t = d
                 .teams
@@ -2576,13 +3275,20 @@ impl Vault {
                 .cloned()
                 .ok_or(CoreError::NotFound)?;
             let exposed = exposed_credentials(d, &t);
-            let sids: Vec<String> = t.members.iter().filter_map(|m| m.share_id.clone()).collect();
+            let sids: Vec<String> = t
+                .members
+                .iter()
+                .filter_map(|m| m.share_id.clone())
+                .collect();
             if let Some(tm) = d.teams.iter_mut().find(|x| x.id == team_id) {
                 tm.touch(true);
             }
             macro_rules! release {
                 ($v:expr) => {
-                    for x in $v.iter_mut().filter(|x| x.team_id.as_deref() == Some(team_id.as_str())) {
+                    for x in $v
+                        .iter_mut()
+                        .filter(|x| x.team_id.as_deref() == Some(team_id.as_str()))
+                    {
                         if delete_assets {
                             x.touch(true);
                         } else {
@@ -2605,7 +3311,16 @@ impl Vault {
             let _ = ocs_delete_share(&account, &sid).await;
         }
         let _ = nc_delete(&account, &format!("GoShell/teams/{folder_name}")).await;
-        audit::record("team.dissolve", &team_name, if delete_assets { "aset team dihapus" } else { "aset team dikembalikan ke pribadi" }, true);
+        audit::record(
+            "team.dissolve",
+            &team_name,
+            if delete_assets {
+                "aset team dihapus"
+            } else {
+                "aset team dikembalikan ke pribadi"
+            },
+            true,
+        );
         Ok(exposed)
     }
 }
@@ -2631,30 +3346,43 @@ impl Vault {
                 .teams
                 .iter_mut()
                 .find(|x| !x.deleted && x.id == team_id && x.role == TeamRole::Master)
-                .ok_or_else(|| CoreError::Invalid { msg: "Hanya Ketua Tim yang dapat merotasi kunci team".into() })?;
+                .ok_or_else(|| CoreError::Invalid {
+                    msg: "Hanya Ketua Tim yang dapat merotasi kunci team".into(),
+                })?;
             if member_login.eq_ignore_ascii_case(&t.master_login) {
-                return Err(CoreError::Invalid { msg: "Ketua Tim tidak dapat dihapus dari tim".into() });
+                return Err(CoreError::Invalid {
+                    msg: "Ketua Tim tidak dapat dihapus dari tim".into(),
+                });
             }
             let m = t
                 .members
                 .iter_mut()
-                .find(|m| m.login.eq_ignore_ascii_case(member_login) && m.status != TeamMemberStatus::Removed)
+                .find(|m| {
+                    m.login.eq_ignore_ascii_case(member_login)
+                        && m.status != TeamMemberStatus::Removed
+                })
                 .ok_or(CoreError::NotFound)?;
             if requested_by.is_some() && m.role != TeamRole::Member {
-                return Err(CoreError::Invalid { msg: "Admin tidak dapat menghapus Ketua Tim atau Admin lain".into() });
+                return Err(CoreError::Invalid {
+                    msg: "Admin tidak dapat menghapus Ketua Tim atau Admin lain".into(),
+                });
             }
             let share_id = m.share_id.take();
             m.status = TeamMemberStatus::Removed;
             m.invite_key_check = None;
 
             // Rotasi kunci team (epoch + 1); simpan kunci lama maks. 3 epoch untuk baca usulan transisi
-            t.prev_team_keys.push(TeamEpochKey { epoch: t.epoch, key_hex: t.team_key.clone() });
+            t.prev_team_keys.push(TeamEpochKey {
+                epoch: t.epoch,
+                key_hex: t.team_key.clone(),
+            });
             if t.prev_team_keys.len() > 3 {
                 t.prev_team_keys.remove(0);
             }
             t.epoch += 1;
             t.team_key = new_key_hex.clone();
-            t.member_snapshots.retain(|s| !s.member_login.eq_ignore_ascii_case(member_login));
+            t.member_snapshots
+                .retain(|s| !s.member_login.eq_ignore_ascii_case(member_login));
             t.last_pushed_hash = None;
             t.touch(false);
             let t_clone = t.clone();
@@ -2667,28 +3395,91 @@ impl Vault {
             let _ = ocs_delete_share(account, &sid).await;
         }
         let mhash = member_hash(member_login);
-        let _ = nc_delete(account, &format!("GoShell/teams/{}/invite-{mhash}.goshell", updated_team.folder_name)).await;
-        let _ = nc_delete(account, &format!("GoShell/teams/{}/keys/{mhash}.json", updated_team.folder_name)).await;
+        let _ = nc_delete(
+            account,
+            &format!(
+                "GoShell/teams/{}/invite-{mhash}.goshell",
+                updated_team.folder_name
+            ),
+        )
+        .await;
+        let _ = nc_delete(
+            account,
+            &format!(
+                "GoShell/teams/{}/keys/{mhash}.json",
+                updated_team.folder_name
+            ),
+        )
+        .await;
 
         // Bungkus ulang kunci baru untuk setiap member aktif yang tersisa
-        nc_mkcol_path(account, &["GoShell", "teams", &updated_team.folder_name, "keys"]).await?;
-        for m in updated_team.members.iter().filter(|m| m.status == TeamMemberStatus::Active && !m.x25519_pk.is_empty()) {
+        nc_mkcol_path(
+            account,
+            &["GoShell", "teams", &updated_team.folder_name, "keys"],
+        )
+        .await?;
+        for m in updated_team
+            .members
+            .iter()
+            .filter(|m| m.status == TeamMemberStatus::Active && !m.x25519_pk.is_empty())
+        {
             let pkt = wrap_key_packet(&updated_team, &identity, &m.x25519_pk)?;
-            nc_put(account, &format!("GoShell/teams/{}/keys/{}.json", updated_team.folder_name, member_hash(&m.login)), pkt).await?;
+            nc_put(
+                account,
+                &format!(
+                    "GoShell/teams/{}/keys/{}.json",
+                    updated_team.folder_name,
+                    member_hash(&m.login)
+                ),
+                pkt,
+            )
+            .await?;
         }
 
         // Enkripsi ulang & unggah data.goshell dengan kunci baru
-        let env = seal_envelope("team_data", &updated_team.id, updated_team.epoch, &account.login_name, &identity, &updated_team.team_key, &bundle)?;
-        nc_put(account, &format!("GoShell/teams/{}/data.goshell", updated_team.folder_name), env).await?;
+        let env = seal_envelope(
+            "team_data",
+            &updated_team.id,
+            updated_team.epoch,
+            &account.login_name,
+            &identity,
+            &updated_team.team_key,
+            &bundle,
+        )?;
+        nc_put(
+            account,
+            &format!("GoShell/teams/{}/data.goshell", updated_team.folder_name),
+            env,
+        )
+        .await?;
         let _ = self.mutate(|d| {
-            if let Some(t) = d.teams.iter_mut().find(|x| !x.deleted && x.id == updated_team.id) {
+            if let Some(t) = d
+                .teams
+                .iter_mut()
+                .find(|x| !x.deleted && x.id == updated_team.id)
+            {
                 t.last_pushed_hash = Some(bundle_hash(&bundle));
             }
             Ok(())
         });
-        audit::record("team.key_rotate", &updated_team.name, &format!("epoch={}", updated_team.epoch), true);
-        let by = requested_by.map(|a| format!(" atas permintaan Admin {a}")).unwrap_or_default();
-        audit::record("team.remove", member_login, &format!("team={} epoch={}{by}", updated_team.name, updated_team.epoch), true);
+        audit::record(
+            "team.key_rotate",
+            &updated_team.name,
+            &format!("epoch={}", updated_team.epoch),
+            true,
+        );
+        let by = requested_by
+            .map(|a| format!(" atas permintaan Admin {a}"))
+            .unwrap_or_default();
+        audit::record(
+            "team.remove",
+            member_login,
+            &format!(
+                "team={} epoch={}{by}",
+                updated_team.name, updated_team.epoch
+            ),
+            true,
+        );
         Ok(exposed)
     }
 
@@ -2700,7 +3491,11 @@ impl Vault {
         shares: &[IncomingShare],
         report: &mut TeamSyncReport,
     ) -> Result<(), CoreError> {
-        let mut keys_by_epoch: Vec<(u32, String)> = team.prev_team_keys.iter().map(|k| (k.epoch, k.key_hex.clone())).collect();
+        let mut keys_by_epoch: Vec<(u32, String)> = team
+            .prev_team_keys
+            .iter()
+            .map(|k| (k.epoch, k.key_hex.clone()))
+            .collect();
         keys_by_epoch.push((team.epoch, team.team_key.clone()));
 
         let mut activated: Vec<(String, String, String, String, String)> = Vec::new();
@@ -2719,7 +3514,9 @@ impl Vault {
             None
         };
         let mut refreshed_members: Vec<(String, String, String)> = Vec::new();
-        for m in team.members.iter().filter(|m| m.status != TeamMemberStatus::Removed && m.display_name.is_empty() && m.email.is_empty()) {
+        for m in team.members.iter().filter(|m| {
+            m.status != TeamMemberStatus::Removed && m.display_name.is_empty() && m.email.is_empty()
+        }) {
             if let Ok(r) = ocs_resolve_user(account, &m.login).await {
                 if !r.display_name.is_empty() || !r.email.is_empty() {
                     refreshed_members.push((m.login.clone(), r.display_name, r.email));
@@ -2728,36 +3525,94 @@ impl Vault {
         }
 
         // 1. Cek member Pending → verifikasi `join.json` di share masuk dari member itu
-        for m in team.members.iter().filter(|m| m.status == TeamMemberStatus::Pending) {
-            let Some(mac_key_hex) = m.invite_key_check.as_deref() else { continue };
-            let Ok(mac_key) = decode_32(mac_key_hex, "invite_key_check") else { continue };
+        for m in team
+            .members
+            .iter()
+            .filter(|m| m.status == TeamMemberStatus::Pending)
+        {
+            let Some(mac_key_hex) = m.invite_key_check.as_deref() else {
+                continue;
+            };
+            let Ok(mac_key) = decode_32(mac_key_hex, "invite_key_check") else {
+                continue;
+            };
             let expected_prefix = format!("goshell-out-{short_id}-");
-            for sh in shares.iter().filter(|s| s.uid_owner.eq_ignore_ascii_case(&m.login) && s.file_target.contains(&expected_prefix)) {
+            for sh in shares.iter().filter(|s| {
+                s.uid_owner.eq_ignore_ascii_case(&m.login)
+                    && s.file_target.contains(&expected_prefix)
+            }) {
                 let rel = format!("{}/join.json", sh.file_target.trim_start_matches('/'));
-                let Ok(Some(bytes)) = nc_get(account, &rel).await else { continue };
-                let Ok(doc) = serde_json::from_slice::<JoinAnnouncement>(&bytes) else { continue };
+                let Ok(Some(bytes)) = nc_get(account, &rel).await else {
+                    continue;
+                };
+                let Ok(doc) = serde_json::from_slice::<JoinAnnouncement>(&bytes) else {
+                    continue;
+                };
                 if doc.team_id != team.id || !doc.member_login.eq_ignore_ascii_case(&m.login) {
                     continue;
                 }
-                let expected_mac = compute_join_mac(&mac_key, &team.id, &m.login, &doc.ed25519_pk, &doc.x25519_pk);
+                let expected_mac = compute_join_mac(
+                    &mac_key,
+                    &team.id,
+                    &m.login,
+                    &doc.ed25519_pk,
+                    &doc.x25519_pk,
+                );
                 if !crypto::ct_eq(expected_mac.as_bytes(), doc.proof_mac.as_bytes()) {
-                    report.warnings.push(format!("Bukti undangan {} tidak cocok — diabaikan", m.login));
+                    report.warnings.push(format!(
+                        "Bukti undangan {} tidak cocok — diabaikan",
+                        m.login
+                    ));
                     continue;
                 }
                 // Verifikasi tanda tangan Ed25519 member
-                let Ok(pk_b) = decode_32(&doc.ed25519_pk, "member_ed_pk") else { continue };
-                let Ok(vk) = VerifyingKey::from_bytes(&pk_b) else { continue };
-                let Ok(sig_b) = decode_64(&doc.signature, "join_sig") else { continue };
-                if vk.verify(doc.proof_mac.as_bytes(), &Signature::from_bytes(&sig_b)).is_err() {
-                    report.warnings.push(format!("Tanda tangan join {} tidak valid", m.login));
+                let Ok(pk_b) = decode_32(&doc.ed25519_pk, "member_ed_pk") else {
+                    continue;
+                };
+                let Ok(vk) = VerifyingKey::from_bytes(&pk_b) else {
+                    continue;
+                };
+                let Ok(sig_b) = decode_64(&doc.signature, "join_sig") else {
+                    continue;
+                };
+                if vk
+                    .verify(doc.proof_mac.as_bytes(), &Signature::from_bytes(&sig_b))
+                    .is_err()
+                {
+                    report
+                        .warnings
+                        .push(format!("Tanda tangan join {} tidak valid", m.login));
                     continue;
                 }
                 // Bungkus kunci team untuk member ini & hapus paket undangan
                 let pkt = wrap_key_packet(team, identity, &doc.x25519_pk)?;
                 nc_mkcol_path(account, &["GoShell", "teams", &team.folder_name, "keys"]).await?;
-                nc_put(account, &format!("GoShell/teams/{}/keys/{}.json", team.folder_name, member_hash(&m.login)), pkt).await?;
-                let _ = nc_delete(account, &format!("GoShell/teams/{}/invite-{}.goshell", team.folder_name, member_hash(&m.login))).await;
-                activated.push((m.login.clone(), doc.ed25519_pk, doc.x25519_pk, doc.display_name, doc.email));
+                nc_put(
+                    account,
+                    &format!(
+                        "GoShell/teams/{}/keys/{}.json",
+                        team.folder_name,
+                        member_hash(&m.login)
+                    ),
+                    pkt,
+                )
+                .await?;
+                let _ = nc_delete(
+                    account,
+                    &format!(
+                        "GoShell/teams/{}/invite-{}.goshell",
+                        team.folder_name,
+                        member_hash(&m.login)
+                    ),
+                )
+                .await;
+                activated.push((
+                    m.login.clone(),
+                    doc.ed25519_pk,
+                    doc.x25519_pk,
+                    doc.display_name,
+                    doc.email,
+                ));
                 break;
             }
         }
@@ -2775,9 +3630,14 @@ impl Vault {
 
         let expected_prefix = format!("goshell-out-{short_id}-");
         for (login_lower, (ed_pk, m_role)) in &active_members {
-            for sh in shares.iter().filter(|s| s.uid_owner.to_lowercase() == *login_lower && s.file_target.contains(&expected_prefix)) {
+            for sh in shares.iter().filter(|s| {
+                s.uid_owner.to_lowercase() == *login_lower
+                    && s.file_target.contains(&expected_prefix)
+            }) {
                 let rel = format!("{}/member.goshell", sh.file_target.trim_start_matches('/'));
-                let Ok(Some(blob)) = nc_get(account, &rel).await else { continue };
+                let Ok(Some(blob)) = nc_get(account, &rel).await else {
+                    continue;
+                };
                 match open_envelope(&blob, "member_proposals", &team.id, ed_pk, &keys_by_epoch) {
                     Ok((bundle, _)) => {
                         if *m_role == TeamRole::Admin && bundle.is_admin_update {
@@ -2793,7 +3653,9 @@ impl Vault {
                             });
                         }
                     }
-                    Err(e) => report.warnings.push(format!("Usulan dari {} ditolak: {e}", sh.uid_owner)),
+                    Err(e) => report
+                        .warnings
+                        .push(format!("Usulan dari {} ditolak: {e}", sh.uid_owner)),
                 }
                 break;
             }
@@ -2801,7 +3663,11 @@ impl Vault {
 
         // 3. Simpan perubahan member, pembaruan Admin & snapshot di vault master, lalu unggah `data.goshell` HANYA bila isinya berubah
         let (bundle, prev_hash) = self.mutate(|d| {
-            let t = d.teams.iter_mut().find(|x| !x.deleted && x.id == team.id).ok_or(CoreError::NotFound)?;
+            let t = d
+                .teams
+                .iter_mut()
+                .find(|x| !x.deleted && x.id == team.id)
+                .ok_or(CoreError::NotFound)?;
             let mut team_mutated = false;
             if let Some(md) = &refreshed_master_display {
                 if !md.is_empty() && t.master_display != *md {
@@ -2810,19 +3676,35 @@ impl Vault {
                 }
             }
             for (login, dn, em) in &refreshed_members {
-                if let Some(m) = t.members.iter_mut().find(|m| m.login.eq_ignore_ascii_case(login)) {
-                    if !dn.is_empty() { m.display_name = dn.clone(); }
-                    if !em.is_empty() { m.email = em.clone(); }
+                if let Some(m) = t
+                    .members
+                    .iter_mut()
+                    .find(|m| m.login.eq_ignore_ascii_case(login))
+                {
+                    if !dn.is_empty() {
+                        m.display_name = dn.clone();
+                    }
+                    if !em.is_empty() {
+                        m.email = em.clone();
+                    }
                     team_mutated = true;
                 }
             }
             for (login, ed_pk, x_pk, dn, em) in &activated {
-                if let Some(m) = t.members.iter_mut().find(|m| m.login.eq_ignore_ascii_case(login)) {
+                if let Some(m) = t
+                    .members
+                    .iter_mut()
+                    .find(|m| m.login.eq_ignore_ascii_case(login))
+                {
                     m.status = TeamMemberStatus::Active;
                     m.ed25519_pk = ed_pk.clone();
                     m.x25519_pk = x_pk.clone();
-                    if !dn.is_empty() { m.display_name = dn.clone(); }
-                    if !em.is_empty() { m.email = em.clone(); }
+                    if !dn.is_empty() {
+                        m.display_name = dn.clone();
+                    }
+                    if !em.is_empty() {
+                        m.email = em.clone();
+                    }
                     m.invite_key_check = None;
                     m.joined_at = Some(now_ms());
                     report.members_activated += 1;
@@ -2830,7 +3712,10 @@ impl Vault {
                     team_mutated = true;
                 }
             }
-            let prev_pending = collect_proposals(t).iter().filter(|p| p.decision == TeamReviewDecision::Pending).count();
+            let prev_pending = collect_proposals(t)
+                .iter()
+                .filter(|p| p.decision == TeamReviewDecision::Pending)
+                .count();
             for snap in new_snaps {
                 let changed = t
                     .member_snapshots
@@ -2838,13 +3723,17 @@ impl Vault {
                     .find(|s| s.member_login.eq_ignore_ascii_case(&snap.member_login))
                     .is_none_or(|old| old.bundle != snap.bundle);
                 if changed {
-                    t.member_snapshots.retain(|s| !s.member_login.eq_ignore_ascii_case(&snap.member_login));
+                    t.member_snapshots
+                        .retain(|s| !s.member_login.eq_ignore_ascii_case(&snap.member_login));
                     t.member_snapshots.push(snap);
                     report.local_changed = true;
                     team_mutated = true;
                 }
             }
-            let now_pending = collect_proposals(t).iter().filter(|p| p.decision == TeamReviewDecision::Pending).count();
+            let now_pending = collect_proposals(t)
+                .iter()
+                .filter(|p| p.decision == TeamReviewDecision::Pending)
+                .count();
             if now_pending > prev_pending {
                 report.new_proposals += (now_pending - prev_pending) as u32;
             }
@@ -2858,14 +3747,32 @@ impl Vault {
                     report.local_changed = true;
                 }
             }
-            let t_clone = d.teams.iter().find(|x| !x.deleted && x.id == team.id).ok_or(CoreError::NotFound)?.clone();
+            let t_clone = d
+                .teams
+                .iter()
+                .find(|x| !x.deleted && x.id == team.id)
+                .ok_or(CoreError::NotFound)?
+                .clone();
             Ok((build_master_bundle(d, &t_clone), prev))
         })?;
 
         let new_hash = bundle_hash(&bundle);
         if prev_hash.as_deref() != Some(new_hash.as_str()) {
-            let env = seal_envelope("team_data", &team.id, team.epoch, &account.login_name, identity, &team.team_key, &bundle)?;
-            nc_put(account, &format!("GoShell/teams/{}/data.goshell", team.folder_name), env).await?;
+            let env = seal_envelope(
+                "team_data",
+                &team.id,
+                team.epoch,
+                &account.login_name,
+                identity,
+                &team.team_key,
+                &bundle,
+            )?;
+            nc_put(
+                account,
+                &format!("GoShell/teams/{}/data.goshell", team.folder_name),
+                env,
+            )
+            .await?;
             let _ = self.mutate(|d| {
                 if let Some(t) = d.teams.iter_mut().find(|x| !x.deleted && x.id == team.id) {
                     t.last_pushed_hash = Some(new_hash);
@@ -2877,21 +3784,34 @@ impl Vault {
         // 4. Permintaan Admin mengeluarkan anggota biasa: Ketua yang mencabut share, menghapus kunci & merotasi kunci
         for (admin, login) in admin_remove_requests {
             let still_member = self.read_data(|d| {
-                d.teams.iter().find(|t| !t.deleted && t.id == team.id).is_some_and(|t| {
-                    t.members.iter().any(|m| {
-                        m.login.eq_ignore_ascii_case(&login) && m.status != TeamMemberStatus::Removed && m.role == TeamRole::Member
+                d.teams
+                    .iter()
+                    .find(|t| !t.deleted && t.id == team.id)
+                    .is_some_and(|t| {
+                        t.members.iter().any(|m| {
+                            m.login.eq_ignore_ascii_case(&login)
+                                && m.status != TeamMemberStatus::Removed
+                                && m.role == TeamRole::Member
+                        })
                     })
-                })
             });
             if !still_member {
                 continue;
             }
-            match self.remove_member_as_master(&team.id, &login, account, Some(&admin)).await {
+            match self
+                .remove_member_as_master(&team.id, &login, account, Some(&admin))
+                .await
+            {
                 Ok(_) => {
                     report.local_changed = true;
-                    report.warnings.push(format!("{login} dikeluarkan dari team '{}' atas permintaan Admin {admin}", team.name));
+                    report.warnings.push(format!(
+                        "{login} dikeluarkan dari team '{}' atas permintaan Admin {admin}",
+                        team.name
+                    ));
                 }
-                Err(e) => report.warnings.push(format!("Permintaan Admin {admin} mengeluarkan {login} gagal: {e}")),
+                Err(e) => report.warnings.push(format!(
+                    "Permintaan Admin {admin} mengeluarkan {login} gagal: {e}"
+                )),
             }
         }
         Ok(())
@@ -2906,13 +3826,16 @@ impl Vault {
         report: &mut TeamSyncReport,
     ) -> Result<(), CoreError> {
         let share = shares.iter().find(|s| {
-            s.uid_owner.eq_ignore_ascii_case(&team.master_login) && s.file_target.contains(&team.folder_name)
+            s.uid_owner.eq_ignore_ascii_case(&team.master_login)
+                && s.file_target.contains(&team.folder_name)
         });
         let Some(share) = share else {
             // Share folder team hilang: team dibubarkan atau Anda dikeluarkan. Supaya gangguan sesaat tidak menghapus
             // apa pun, data team baru dibersihkan setelah share tidak ada pada beberapa sync berturut-turut.
             let purged = self.mutate(|d| {
-                let Some(t) = d.teams.iter_mut().find(|x| !x.deleted && x.id == team.id) else { return Ok(None) };
+                let Some(t) = d.teams.iter_mut().find(|x| !x.deleted && x.id == team.id) else {
+                    return Ok(None);
+                };
                 t.missing_share_syncs = t.missing_share_syncs.saturating_add(1);
                 if t.missing_share_syncs < REVOKE_AFTER_MISSING {
                     return Ok(None);
@@ -2945,14 +3868,23 @@ impl Vault {
             });
         }
         let base = share.file_target.trim_start_matches('/');
-        let my_login = team.member_login_id.as_deref().unwrap_or(&account.login_name);
+        let my_login = team
+            .member_login_id
+            .as_deref()
+            .unwrap_or(&account.login_name);
         let mut cur_epoch = team.epoch;
         let mut cur_key = team.team_key.clone();
 
         // 1. Unduh `data.goshell` lebih dulu; hanya cek `keys/<my_hash>.json` bila dekripsi gagal (tanda ketua merotasi kunci epoch)
         let mut keys_by_epoch = vec![(team.epoch, team.team_key.clone())];
         let master_bundle = match nc_get(account, &format!("{base}/data.goshell")).await? {
-            Some(blob) => match open_envelope(&blob, "team_data", &team.id, &team.master_ed25519_pk, &keys_by_epoch) {
+            Some(blob) => match open_envelope(
+                &blob,
+                "team_data",
+                &team.id,
+                &team.master_ed25519_pk,
+                &keys_by_epoch,
+            ) {
                 Ok((b, _)) => Some(b),
                 Err(first_err) => {
                     let key_rel = format!("{base}/keys/{}.json", member_hash(my_login));
@@ -2966,9 +3898,15 @@ impl Vault {
                         }
                     }
                     Some(
-                        open_envelope(&blob, "team_data", &team.id, &team.master_ed25519_pk, &keys_by_epoch)
-                            .map_err(|_| first_err)?
-                            .0,
+                        open_envelope(
+                            &blob,
+                            "team_data",
+                            &team.id,
+                            &team.master_ed25519_pk,
+                            &keys_by_epoch,
+                        )
+                        .map_err(|_| first_err)?
+                        .0,
                     )
                 }
             },
@@ -2991,8 +3929,15 @@ impl Vault {
                     report.local_changed = true;
                 }
             }
-            let t = d.teams.iter().find(|x| !x.deleted && x.id == team.id).ok_or(CoreError::NotFound)?;
-            Ok((build_member_proposal_bundle(d, t), t.last_pushed_hash.clone()))
+            let t = d
+                .teams
+                .iter()
+                .find(|x| !x.deleted && x.id == team.id)
+                .ok_or(CoreError::NotFound)?;
+            Ok((
+                build_member_proposal_bundle(d, t),
+                t.last_pushed_hash.clone(),
+            ))
         })?;
 
         // 3. Unggah `member.goshell` HANYA bila ada usulan baru/berubah (hemat 3× MKCOL + 1× PUT per siklus)
@@ -3001,8 +3946,21 @@ impl Vault {
         if !skip_empty_initial && prev_hash.as_deref() != Some(prop_hash.as_str()) {
             let outbox_name = format!("goshell-out-{}-{}", &team.id[..8], member_hash(my_login));
             nc_mkcol_path(account, &["GoShell", "team-out", &outbox_name]).await?;
-            let env = seal_envelope("member_proposals", &team.id, cur_epoch, my_login, identity, &cur_key, &proposal_bundle)?;
-            nc_put(account, &format!("GoShell/team-out/{outbox_name}/member.goshell"), env).await?;
+            let env = seal_envelope(
+                "member_proposals",
+                &team.id,
+                cur_epoch,
+                my_login,
+                identity,
+                &cur_key,
+                &proposal_bundle,
+            )?;
+            nc_put(
+                account,
+                &format!("GoShell/team-out/{outbox_name}/member.goshell"),
+                env,
+            )
+            .await?;
             let _ = self.mutate(|d| {
                 if let Some(t) = d.teams.iter_mut().find(|x| !x.deleted && x.id == team.id) {
                     t.last_pushed_hash = Some(prop_hash);
@@ -3034,7 +3992,10 @@ mod tests {
         d.hosts.push(host_json("pribadi-1", "Server pribadi", None));
         d.hosts.push(host_json("tim-1", "Lama", Some("t1")));
         let bundle = TeamBundle {
-            team_id: "t1".into(), team_name: "Tim".into(), epoch: 1, updated_at: 5,
+            team_id: "t1".into(),
+            team_name: "Tim".into(),
+            epoch: 1,
+            updated_at: 5,
             hosts: vec![
                 host_json("pribadi-1", "Diambil alih team", None), // ID bentrok dengan host pribadi
                 host_json("tim-1", "Diperbarui", None),
@@ -3045,27 +4006,51 @@ mod tests {
         apply_master_bundle(&mut d, "t1", bundle, false).unwrap();
         let get = |id: &str| d.hosts.iter().find(|h| h.id == id).unwrap().clone();
         let p = get("pribadi-1");
-        assert_eq!(p.label, "Server pribadi", "host pribadi tidak boleh tertimpa");
+        assert_eq!(
+            p.label, "Server pribadi",
+            "host pribadi tidak boleh tertimpa"
+        );
         assert!(p.team_id.is_none());
         assert!(p.agent_forwarding, "host pribadi tetap seperti aslinya");
         for id in ["tim-1", "tim-2"] {
             let h = get(id);
             assert_eq!(h.team_id.as_deref(), Some("t1"));
-            assert!(!h.agent_forwarding && !h.x11_forwarding, "{id}: agent forwarding & X11 dari team harus mati");
+            assert!(
+                !h.agent_forwarding && !h.x11_forwarding,
+                "{id}: agent forwarding & X11 dari team harus mati"
+            );
         }
         assert_eq!(get("tim-1").label, "Diperbarui");
-        assert_eq!(d.hosts.iter().filter(|h| h.id == "pribadi-1").count(), 1, "tidak boleh ada duplikat ID");
+        assert_eq!(
+            d.hosts.iter().filter(|h| h.id == "pribadi-1").count(),
+            1,
+            "tidak boleh ada duplikat ID"
+        );
     }
 
     fn snip(id: &str, label: &str, team: Option<&str>, ts: i64, deleted: bool) -> Snippet {
         Snippet {
-            id: id.into(), label: label.into(), command: "uptime".into(), team_id: team.map(Into::into),
-            proposed_team_id: None, origin: None, strip_secrets: false, updated_at: ts, deleted,
+            id: id.into(),
+            label: label.into(),
+            command: "uptime".into(),
+            team_id: team.map(Into::into),
+            proposed_team_id: None,
+            origin: None,
+            strip_secrets: false,
+            updated_at: ts,
+            deleted,
         }
     }
 
     fn snip_bundle(ts: i64, snippets: Vec<Snippet>) -> TeamBundle {
-        TeamBundle { team_id: "t1".into(), team_name: "Tim".into(), epoch: 1, updated_at: ts, snippets, ..Default::default() }
+        TeamBundle {
+            team_id: "t1".into(),
+            team_name: "Tim".into(),
+            epoch: 1,
+            updated_at: ts,
+            snippets,
+            ..Default::default()
+        }
     }
 
     const MENIT: i64 = 60 * 1000;
@@ -3075,21 +4060,45 @@ mod tests {
         // Admin/ketua menambah snippet SESUDAH paket pihak lain dibuat → tidak boleh ikut terhapus
         let t0 = 1_000 * MENIT;
         let mut d = VaultData::default();
-        d.snippets.push(snip("lama", "Lama", Some("t1"), t0 - 60 * MENIT, false));
-        d.snippets.push(snip("baru", "Baru", Some("t1"), t0 + 2 * MENIT, false));
-        apply_master_bundle(&mut d, "t1", snip_bundle(t0, vec![snip("lama", "Lama", Some("t1"), t0 - 60 * MENIT, false)]), true).unwrap();
+        d.snippets
+            .push(snip("lama", "Lama", Some("t1"), t0 - 60 * MENIT, false));
+        d.snippets
+            .push(snip("baru", "Baru", Some("t1"), t0 + 2 * MENIT, false));
+        apply_master_bundle(
+            &mut d,
+            "t1",
+            snip_bundle(
+                t0,
+                vec![snip("lama", "Lama", Some("t1"), t0 - 60 * MENIT, false)],
+            ),
+            true,
+        )
+        .unwrap();
         let baru = d.snippets.iter().find(|s| s.id == "baru").unwrap();
-        assert!(!baru.deleted, "snippet baru milik pengelola tidak boleh terhapus oleh paket lama");
+        assert!(
+            !baru.deleted,
+            "snippet baru milik pengelola tidak boleh terhapus oleh paket lama"
+        );
 
         // Item lama yang memang dicabut dari paket tetap dihapus
         let mut d2 = VaultData::default();
-        d2.snippets.push(snip("dicabut", "Dicabut", Some("t1"), t0 - 60 * MENIT, false));
+        d2.snippets.push(snip(
+            "dicabut",
+            "Dicabut",
+            Some("t1"),
+            t0 - 60 * MENIT,
+            false,
+        ));
         apply_master_bundle(&mut d2, "t1", snip_bundle(t0, vec![]), true).unwrap();
-        assert!(d2.snippets[0].deleted, "item yang dicabut sebelum paket dibuat harus terhapus");
+        assert!(
+            d2.snippets[0].deleted,
+            "item yang dicabut sebelum paket dibuat harus terhapus"
+        );
 
         // Anggota biasa (merge=false): paket ketua tetap berlaku penuh
         let mut d3 = VaultData::default();
-        d3.snippets.push(snip("x", "X", Some("t1"), t0 + 2 * MENIT, false));
+        d3.snippets
+            .push(snip("x", "X", Some("t1"), t0 + 2 * MENIT, false));
         apply_master_bundle(&mut d3, "t1", snip_bundle(t0, vec![]), false).unwrap();
         assert!(d3.snippets[0].deleted);
     }
@@ -3098,18 +4107,38 @@ mod tests {
     fn gabung_dua_arah_versi_lokal_lebih_baru_dipertahankan() {
         let t0 = 1_000 * MENIT;
         let mut d = VaultData::default();
-        d.snippets.push(snip("a", "Editan terbaru", Some("t1"), t0 + 5 * MENIT, false));
-        d.snippets.push(snip("b", "Dihapus lokal", Some("t1"), t0 + 5 * MENIT, true));
-        d.snippets.push(snip("c", "Lama", Some("t1"), t0 - 10 * MENIT, false));
-        let bundle = snip_bundle(t0, vec![
-            snip("a", "Versi lama", Some("t1"), t0 - 10 * MENIT, false),
-            snip("b", "Hidup lagi?", Some("t1"), t0 - 10 * MENIT, false),
-            snip("c", "Diperbarui pihak lain", Some("t1"), t0 - 1 * MENIT, false),
-        ]);
+        d.snippets.push(snip(
+            "a",
+            "Editan terbaru",
+            Some("t1"),
+            t0 + 5 * MENIT,
+            false,
+        ));
+        d.snippets
+            .push(snip("b", "Dihapus lokal", Some("t1"), t0 + 5 * MENIT, true));
+        d.snippets
+            .push(snip("c", "Lama", Some("t1"), t0 - 10 * MENIT, false));
+        let bundle = snip_bundle(
+            t0,
+            vec![
+                snip("a", "Versi lama", Some("t1"), t0 - 10 * MENIT, false),
+                snip("b", "Hidup lagi?", Some("t1"), t0 - 10 * MENIT, false),
+                snip(
+                    "c",
+                    "Diperbarui pihak lain",
+                    Some("t1"),
+                    t0 - 1 * MENIT,
+                    false,
+                ),
+            ],
+        );
         apply_master_bundle(&mut d, "t1", bundle, true).unwrap();
         let get = |id: &str| d.snippets.iter().find(|s| s.id == id).unwrap().clone();
         assert_eq!(get("a").label, "Editan terbaru");
-        assert!(get("b").deleted, "tombstone lokal yang lebih baru tidak boleh dihidupkan lagi");
+        assert!(
+            get("b").deleted,
+            "tombstone lokal yang lebih baru tidak boleh dihidupkan lagi"
+        );
         assert_eq!(get("c").label, "Diperbarui pihak lain");
     }
 
@@ -3136,14 +4165,29 @@ mod tests {
         let master = TeamIdentity::generate();
         let attacker = TeamIdentity::generate();
         let key_hex = crypto::hex(&[7u8; 32]);
-        let bundle = TeamBundle { team_id: "t1".into(), team_name: "Tim".into(), epoch: 1, updated_at: 100, ..Default::default() };
-        let blob = seal_envelope("team_data", "t1", 1, "master", &master, &key_hex, &bundle).unwrap();
+        let bundle = TeamBundle {
+            team_id: "t1".into(),
+            team_name: "Tim".into(),
+            epoch: 1,
+            updated_at: 100,
+            ..Default::default()
+        };
+        let blob =
+            seal_envelope("team_data", "t1", 1, "master", &master, &key_hex, &bundle).unwrap();
         let master_pk = master.ed25519_pk_hex().unwrap();
-        let (opened, ep) = open_envelope(&blob, "team_data", "t1", &master_pk, &[(1, key_hex.clone())]).unwrap();
+        let (opened, ep) = open_envelope(
+            &blob,
+            "team_data",
+            "t1",
+            &master_pk,
+            &[(1, key_hex.clone())],
+        )
+        .unwrap();
         assert_eq!(ep, 1);
         assert_eq!(opened.team_name, "Tim");
         // Penyerang menandatangani dengan kuncinya sendiri meski tahu team_key → ditolak
-        let forged = seal_envelope("team_data", "t1", 1, "master", &attacker, &key_hex, &bundle).unwrap();
+        let forged =
+            seal_envelope("team_data", "t1", 1, "master", &attacker, &key_hex, &bundle).unwrap();
         assert!(open_envelope(&forged, "team_data", "t1", &master_pk, &[(1, key_hex)]).is_err());
     }
 
@@ -3152,8 +4196,14 @@ mod tests {
         assert!(TeamRole::Master.can_manage());
         assert!(TeamRole::Admin.can_manage());
         assert!(!TeamRole::Member.can_manage());
-        assert_eq!(format_user_display("sso-51", "Budi Santoso", "budi@go.id"), "Budi Santoso");
-        assert_eq!(format_user_display("sso-51", "", "budi@go.id"), "budi@go.id");
+        assert_eq!(
+            format_user_display("sso-51", "Budi Santoso", "budi@go.id"),
+            "Budi Santoso"
+        );
+        assert_eq!(
+            format_user_display("sso-51", "", "budi@go.id"),
+            "budi@go.id"
+        );
         assert_eq!(format_user_display("sso-51", "  ", ""), "sso-51");
     }
 }
