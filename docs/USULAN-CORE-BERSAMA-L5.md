@@ -32,6 +32,9 @@ rekomendasi: dipindah ke core bersama, ditunda, atau tetap khusus Linux.
 
 ## 3. Temuan penting: Google Drive Linux tidak kompatibel dengan Windows/Android
 
+> **Status 2026-12-11: langkah 1 sudah dikerjakan** di core Linux (`drive.rs`, `sync.rs`, lihat `CHANGELOG.md`). Langkah 2
+> masih usulan.
+
 Format vault di dalam berkas sama di ketiga core, tetapi **cara menyimpannya di Drive berbeda**:
 
 - **Windows dan Android** (`sync.rs`): satu berkas bernama `vault.goshell` di `appDataFolder`. Dicari berdasarkan nama,

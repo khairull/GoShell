@@ -6,6 +6,29 @@ Seluruh perubahan penting untuk **GoShell Linux** (`id.my.elkhair.goshell`) dica
 
 ## [Belum dirilis]
 
+### Diperbaiki — sinkronisasi Google Drive dengan Windows/Android
+- Sebelumnya Linux hanya menulis snapshot `goshell-vault-<uuid>.goshell`, sedangkan Windows/Android hanya membaca dan
+  menimpa `vault.goshell`.
+  - Perubahan dari Linux tidak pernah sampai ke perangkat Windows/Android.
+  - Perubahan Windows/Android setelah unggahan Linux pertama diabaikan Linux.
+  - "Bersihkan riwayat" bisa menghapus `vault.goshell`.
+- Sekarang (`crates/goshell-core/src/drive.rs`, `sync.rs`):
+  - `vault.goshell` selalu dianggap head, jadi selalu diunduh dan digabung. Ini juga berlaku bila snapshot lama
+    mencatatnya sebagai induk.
+  - `vault.goshell` tidak lagi dicatat sebagai induk snapshot baru.
+  - Setelah snapshot diunggah, `vault.goshell` ditimpa dengan vault gabungan yang sama (`publish_legacy`). Bila berkas
+    itu belum ada, berkas baru dibuat.
+  - `prune` tidak pernah menghapus `vault.goshell`.
+  - Sync hanya mengunggah bila ada lebih dari satu cabang snapshot, `vault.goshell` belum ada, atau salinan di Drive
+    tertinggal. Pasangan snapshot + `vault.goshell` tidak memicu unggahan berulang.
+- Windows/Android tidak perlu diubah. Perubahan Windows yang tertimpa di `vault.goshell` tidak hilang: datanya masih ada
+  di vault lokal Windows dan digabung lagi pada sync berikutnya, sama seperti antar-perangkat Windows.
+- **Tes:**
+  - `drive_linux_dan_windows_saling_melihat_perubahan`: satu akun Drive dipakai Windows (`vault.goshell`) dan Linux
+    bergantian, termasuk sync tanpa perubahan dan bersihkan riwayat.
+  - Tes `heads` untuk snapshot lama yang mencatat `vault.goshell` sebagai induk.
+  - Server Drive tiruan kini mendukung `PATCH`.
+
 ### Dokumentasi — usulan modul core bersama (Tahap 7, L5)
 - `docs/USULAN-CORE-BERSAMA-L5.md` membandingkan `telnet.rs`, `recording.rs`, `sftp_tree.rs`, `sftp_resume.rs`,
   `drive.rs`, dan `forwarding_client.rs` dengan padanannya di Windows/Android, lalu mengusulkan urutan pemindahan.

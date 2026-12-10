@@ -511,7 +511,9 @@ impl CloudProvider {
                     Some(Remote::Drive { heads }) => heads.as_slice(),
                     _ => &[],
                 };
-                drive::upload(access_token, blob, heads).await
+                drive::upload(access_token, blob.clone(), heads).await?;
+                // Windows/Android hanya membaca vault.goshell: timpa dengan hasil gabungan yang sama
+                drive::publish_legacy(access_token, blob).await
             }
         }
     }
@@ -660,8 +662,10 @@ impl Vault {
         }
         let mut pushed = vec![];
         for (p, (remote, blobs)) in providers.iter().zip(remotes) {
-            let mut outdated =
-                blobs.is_empty() || matches!(&remote,Some(Remote::Drive{heads})if heads.len()>1);
+            // Drive: cabang snapshot belum digabung, atau vault.goshell (dibaca Windows/Android) belum ada
+            let mut outdated = blobs.is_empty()
+                || matches!(&remote, Some(Remote::Drive { heads })
+                    if heads.iter().filter(|h| !h.legacy).count() > 1 || !heads.iter().any(|h| h.legacy));
             for blob in blobs {
                 outdated |= self.merge_remote(blob)?.remote_outdated;
             }

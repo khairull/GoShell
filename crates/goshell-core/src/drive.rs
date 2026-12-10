@@ -1,5 +1,10 @@
 //! Immutable full-vault snapshots. Concurrent writers append siblings; a later sync merges all heads.
 //! No correctness dependency on undocumented conditional media replacement in Drive v3.
+//!
+//! Kompatibilitas Windows/Android: kedua core itu hanya membaca dan menimpa satu berkas `vault.goshell` ("legacy").
+//! Berkas itu selalu diperlakukan sebagai head (ID-nya tetap walau isinya ditimpa perangkat lain), tidak pernah dicatat
+//! sebagai induk snapshot, tidak pernah dihapus `prune`, dan ditimpa dengan hasil gabungan setiap kali Linux mengunggah
+//! (`publish_legacy`) — docs/USULAN-CORE-BERSAMA-L5.md §3.
 use super::{cloud_err, enc, http};
 use crate::CoreError;
 use serde::{Deserialize, Serialize};
@@ -9,7 +14,10 @@ pub(super) struct Node {
     pub id: String,
     pub parents: Vec<String>,
     pub modified: String,
+    /// `vault.goshell` milik Windows/Android.
+    pub legacy: bool,
 }
+const LEGACY_NAME: &str = "vault.goshell";
 #[derive(Serialize, Deserialize)]
 struct Graph {
     goshell: u8,
@@ -80,7 +88,7 @@ pub(super) async fn list(token: &str) -> Result<Vec<Node>, CoreError> {
             .ok_or_else(|| cloud_err("Daftar Drive tidak valid"))?
         {
             let name = f["name"].as_str().unwrap_or("");
-            if name != "vault.goshell"
+            if name != LEGACY_NAME
                 && !(name.starts_with("goshell-vault-") && name.ends_with(".goshell"))
             {
                 continue;
@@ -90,7 +98,8 @@ pub(super) async fn list(token: &str) -> Result<Vec<Node>, CoreError> {
                 .filter(|s| !s.is_empty() && s.len() < 256)
                 .ok_or_else(|| cloud_err("ID Drive tidak valid"))?
                 .to_owned();
-            let parents = if name == "vault.goshell" {
+            let legacy = name == LEGACY_NAME;
+            let parents = if legacy {
                 vec![]
             } else {
                 let g: Graph = serde_json::from_str(f["description"].as_str().unwrap_or(""))
@@ -107,6 +116,7 @@ pub(super) async fn list(token: &str) -> Result<Vec<Node>, CoreError> {
                 id,
                 parents,
                 modified: f["modifiedTime"].as_str().unwrap_or("").into(),
+                legacy,
             });
             if result.len() > 16384 {
                 return Err(cloud_err(
@@ -132,7 +142,8 @@ pub(super) fn heads(nodes: &[Node]) -> Result<Vec<Node>, CoreError> {
         .collect();
     let mut h: Vec<_> = nodes
         .iter()
-        .filter(|n| !parents.contains(n.id.as_str()))
+        // Berkas legacy selalu head: isinya bisa ditimpa Windows/Android tanpa ID baru
+        .filter(|n| n.legacy || !parents.contains(n.id.as_str()))
         .cloned()
         .collect();
     if nodes.len() > 0 && h.is_empty() || h.len() > 32 {
@@ -171,11 +182,68 @@ pub(super) async fn upload(token: &str, blob: Vec<u8>, parents: &[Node]) -> Resu
     let boundary = format!("goshell-{}", uuid::Uuid::new_v4());
     let description = serde_json::to_string(&Graph {
         goshell: 1,
-        parents: parents.iter().map(|n| n.id.clone()).collect(),
+        // Berkas legacy bukan bagian graf (isinya bisa berubah di tempat)
+        parents: parents
+            .iter()
+            .filter(|n| !n.legacy)
+            .map(|n| n.id.clone())
+            .collect(),
     })
     .map_err(cloud_err)?;
     let meta = json!({"name":format!("goshell-vault-{}.goshell",uuid::Uuid::new_v4()),"parents":["appDataFolder"],"description":description});
     let mut body=format!("--{boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{meta}\r\n--{boundary}\r\nContent-Type: application/octet-stream\r\n\r\n").into_bytes();
+    body.extend(blob);
+    body.extend(format!("\r\n--{boundary}--\r\n").as_bytes());
+    let r = http()?
+        .post(format!(
+            "{}/upload/drive/v3/files?uploadType=multipart",
+            base()
+        ))
+        .bearer_auth(token)
+        .header(
+            "Content-Type",
+            format!("multipart/related; boundary={boundary}"),
+        )
+        .body(body)
+        .send()
+        .await
+        .map_err(cloud_err)?;
+    check(&r)
+}
+/// Timpa `vault.goshell` (berkas yang dibaca Windows/Android) dengan vault gabungan; buat bila belum ada. Dipanggil
+/// setelah snapshot berhasil diunggah. Bila ada lebih dari satu (perangkat lama membuat bersamaan), yang terbaru ditimpa
+/// — Windows/Android juga membaca yang terbaru.
+pub(super) async fn publish_legacy(token: &str, blob: Vec<u8>) -> Result<(), CoreError> {
+    let mut nodes: Vec<Node> = list(token)
+        .await?
+        .into_iter()
+        .filter(|n| n.legacy)
+        .collect();
+    nodes.sort_by(|a, b| b.modified.cmp(&a.modified).then(a.id.cmp(&b.id)));
+    if let Some(n) = nodes.first() {
+        let r = http()?
+            .patch(format!(
+                "{}/upload/drive/v3/files/{}?uploadType=media",
+                base(),
+                enc(&n.id)
+            ))
+            .bearer_auth(token)
+            .header("Content-Type", "application/octet-stream")
+            .body(blob.clone())
+            .send()
+            .await
+            .map_err(cloud_err)?;
+        // Dihapus perangkat lain di sela daftar & tulis → buat baru
+        if r.status() != reqwest::StatusCode::NOT_FOUND {
+            return check(&r);
+        }
+    }
+    let boundary = format!("goshell-{}", uuid::Uuid::new_v4());
+    let meta = json!({"name": LEGACY_NAME, "parents": ["appDataFolder"]});
+    let mut body = format!(
+        "--{boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{meta}\r\n--{boundary}\r\nContent-Type: application/octet-stream\r\n\r\n"
+    )
+    .into_bytes();
     body.extend(blob);
     body.extend(format!("\r\n--{boundary}--\r\n").as_bytes());
     let r = http()?
@@ -199,7 +267,7 @@ pub(super) async fn prune(token: &str) -> Result<usize, CoreError> {
     let heads = heads(&nodes)?;
     let mut n = 0;
     for node in nodes {
-        if heads.iter().any(|h| h.id == node.id) {
+        if node.legacy || heads.iter().any(|h| h.id == node.id) {
             continue;
         }
         let r = http()?
@@ -282,7 +350,9 @@ mod wire_tests {
         let a = Vault::create(p("a.goshell"), pw()).unwrap();
         a.clone().sync(drive()).await.unwrap(); // snapshot awal
         let base = find("dummy-token").await.unwrap();
-        assert_eq!(base.len(), 1);
+        // satu snapshot + vault.goshell untuk Windows/Android
+        assert_eq!(base.iter().filter(|h| !h.legacy).count(), 1);
+        assert_eq!(base.iter().filter(|h| h.legacy).count(), 1);
         std::fs::copy(p("a.goshell"), p("b.goshell")).unwrap();
         std::fs::copy(p("a.goshell"), p("c.goshell")).unwrap();
         let b = Vault::unlock(p("b.goshell"), pw()).unwrap();
@@ -301,7 +371,8 @@ mod wire_tests {
         upload("dummy-token", b.encrypted_blob().unwrap(), &base)
             .await
             .unwrap();
-        assert_eq!(find("dummy-token").await.unwrap().len(), 2);
+        let snapshots = |h: &[Node]| h.iter().filter(|h| !h.legacy).cloned().collect::<Vec<_>>();
+        assert_eq!(snapshots(&find("dummy-token").await.unwrap()).len(), 2);
 
         // C sync: kedua head diunduh & digabung, lalu satu snapshot gabungan diunggah
         let report = c.clone().sync(drive()).await.unwrap();
@@ -310,8 +381,15 @@ mod wire_tests {
         let mut labels: Vec<String> = c.hosts().into_iter().map(|h| h.label).collect();
         labels.sort();
         assert_eq!(labels, ["dari-a", "dari-b"]);
-        let heads = find("dummy-token").await.unwrap();
+        let all = find("dummy-token").await.unwrap();
+        let heads = snapshots(&all);
         assert_eq!(heads.len(), 1, "snapshot gabungan menutup kedua cabang");
+        // vault.goshell ikut berisi hasil gabungan
+        let legacy = all.iter().find(|h| h.legacy).unwrap();
+        assert_eq!(
+            download("dummy-token", legacy).await.unwrap(),
+            download("dummy-token", &heads[0]).await.unwrap()
+        );
 
         // Snapshot gabungan berisi data kedua perangkat
         let merged = download("dummy-token", &heads[0]).await.unwrap();
@@ -323,6 +401,103 @@ mod wire_tests {
         std::fs::remove_dir_all(dir).ok();
     }
 
+    /// Windows/Android hanya membaca & menimpa \`vault.goshell\` (yang terbaru). \`publish_legacy\` persis meniru
+    /// unggahan mereka (PATCH berkas yang ada, atau buat baru).
+    async fn unduh_cara_windows() -> Vec<u8> {
+        let mut l: Vec<Node> = list("dummy-token")
+            .await
+            .unwrap()
+            .into_iter()
+            .filter(|n| n.legacy)
+            .collect();
+        l.sort_by(|a, b| b.modified.cmp(&a.modified));
+        download("dummy-token", &l[0]).await.unwrap()
+    }
+
+    /// Satu akun Drive dipakai Windows/Android (vault.goshell) dan Linux (snapshot) bergantian: perubahan kedua sisi
+    /// harus saling sampai, sync tanpa perubahan tidak mengunggah lagi, dan \`prune\` tidak menghapus vault.goshell.
+    #[tokio::test]
+    async fn drive_linux_dan_windows_saling_melihat_perubahan() {
+        use crate::sync::CloudProvider;
+        use crate::vault::Vault;
+        let _serial = SERIAL.lock().await;
+        let _mock = mock_drive().await;
+        let dir =
+            std::env::temp_dir().join(format!("goshell-drive-campur-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = |n: &str| dir.join(n).to_string_lossy().into_owned();
+        let pw = || "rahasia-panjang-1".to_string();
+        let drive = || {
+            vec![CloudProvider::GoogleDrive {
+                access_token: "dummy-token".into(),
+            }]
+        };
+        let host = |label: &str| crate::model::Host {
+            label: label.into(),
+            ..crate::vault::tests::sample()
+        };
+        let labels = |v: &Vault| {
+            let mut l: Vec<String> = v.hosts().into_iter().map(|h| h.label).collect();
+            l.sort();
+            l
+        };
+
+        // Vault yang sama di dua perangkat; Windows yang pertama mengunggah (hanya vault.goshell)
+        let w = Vault::create(p("w.goshell"), pw()).unwrap();
+        std::fs::copy(p("w.goshell"), p("l.goshell")).unwrap();
+        let l = Vault::unlock(p("l.goshell"), pw()).unwrap();
+        w.upsert_host(host("dari-windows")).unwrap();
+        publish_legacy("dummy-token", w.encrypted_blob().unwrap())
+            .await
+            .unwrap();
+
+        // Linux membaca vault.goshell
+        let r = l.clone().sync(drive()).await.unwrap();
+        assert!(r.local_changed);
+        assert_eq!(labels(&l), ["dari-windows"]);
+
+        // Perubahan Linux sampai ke vault.goshell
+        l.upsert_host(host("dari-linux")).unwrap();
+        let r = l.clone().sync(drive()).await.unwrap();
+        assert_eq!(r.pushed, ["Google Drive".to_string()]);
+        assert!(
+            w.merge_remote(unduh_cara_windows().await)
+                .unwrap()
+                .local_changed
+        );
+        assert_eq!(labels(&w), ["dari-linux", "dari-windows"]);
+
+        // Windows menimpa vault.goshell (ID sama) setelah Linux punya snapshot → tetap dibaca Linux
+        w.upsert_host(host("windows-2")).unwrap();
+        publish_legacy("dummy-token", w.encrypted_blob().unwrap())
+            .await
+            .unwrap();
+        let r = l.clone().sync(drive()).await.unwrap();
+        assert!(
+            r.local_changed,
+            "perubahan Windows setelah snapshot Linux harus terbaca"
+        );
+        assert_eq!(labels(&l), ["dari-linux", "dari-windows", "windows-2"]);
+
+        // Sync tanpa perubahan: tidak ada unggahan baru (snapshot + vault.goshell bukan "dua cabang")
+        let r = l.clone().sync(drive()).await.unwrap();
+        assert!(!r.local_changed && r.pushed.is_empty(), "{r:?}");
+        let heads = find("dummy-token").await.unwrap();
+        assert_eq!(heads.iter().filter(|h| !h.legacy).count(), 1);
+        assert_eq!(heads.iter().filter(|h| h.legacy).count(), 1);
+
+        // Bersihkan riwayat: vault.goshell tidak ikut terhapus, Windows tetap membaca data lengkap
+        assert!(prune("dummy-token").await.unwrap() >= 1);
+        let after = list("dummy-token").await.unwrap();
+        assert_eq!(after.iter().filter(|n| n.legacy).count(), 1);
+        std::fs::write(p("baru.goshell"), unduh_cara_windows().await).unwrap();
+        let baru = Vault::unlock(p("baru.goshell"), pw()).unwrap();
+        assert_eq!(labels(&baru), ["dari-linux", "dari-windows", "windows-2"]);
+
+        drop((w, l, baru));
+        std::fs::remove_dir_all(dir).ok();
+    }
+
     async fn mock_drive() -> Mock {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         *TEST_BASE.lock().unwrap() = Some(format!(
@@ -331,9 +506,12 @@ mod wire_tests {
         ));
         let store = Arc::new(Mutex::new(Vec::<(Value, Vec<u8>)>::new()));
         let backend = store.clone();
+        // Jam modifiedTime tiruan yang selalu naik (juga setelah DELETE/PATCH)
+        let clock = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let server = tokio::spawn(async move {
             while let Ok((mut tcp, _)) = listener.accept().await {
                 let backend = backend.clone();
+                let clock = clock.clone();
                 tokio::spawn(async move {
                     let mut req = vec![];
                     let mut b = [0u8; 8192];
@@ -391,11 +569,29 @@ mod wire_tests {
                             .unwrap()
                             + start;
                         let mut store = backend.lock().unwrap();
-                        let id = format!("file-{}", store.len() + 1);
+                        let tick = clock.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                        let id = format!("file-{}", tick + 1);
                         meta["id"] = json!(id);
-                        meta["modifiedTime"] = json!(format!("{:04}", store.len()));
+                        meta["modifiedTime"] = json!(format!("{tick:04}"));
                         store.push((meta, data[start..end].to_vec()));
                         body = b"{}".to_vec();
+                    } else if method == "PATCH" {
+                        // Timpa isi di tempat (cara Windows/Android memperbarui vault.goshell); ID tetap
+                        assert!(
+                            path.starts_with("/upload/drive/v3/files/")
+                                && path.contains("uploadType=media")
+                        );
+                        let id = path.split('?').next().unwrap().rsplit('/').next().unwrap();
+                        let tick = clock.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                        let mut store = backend.lock().unwrap();
+                        match store.iter_mut().find(|(n, _)| n["id"] == id) {
+                            Some((n, data)) => {
+                                n["modifiedTime"] = json!(format!("{tick:04}"));
+                                *data = req[header..].to_vec();
+                                body = b"{}".to_vec();
+                            }
+                            None => status = "404 Not Found",
+                        }
                     } else if method == "DELETE" {
                         let id = path.rsplit('/').next().unwrap();
                         backend.lock().unwrap().retain(|(n, _)| n["id"] != id);
@@ -438,6 +634,7 @@ mod tests {
             id: id.into(),
             parents: parents.into_iter().map(str::to_owned).collect(),
             modified: String::new(),
+            legacy: false,
         };
         let mut nodes = vec![n("a", vec![]), n("b", vec!["a"]), n("c", vec!["a"])];
         assert_eq!(
@@ -453,5 +650,13 @@ mod tests {
         nodes.remove(0);
         assert_eq!(heads(&nodes).unwrap()[0].id, "d");
         assert!(heads(&[n("bad", vec!["bad"])]).is_err());
+        // vault.goshell (Windows/Android) tetap head walau snapshot lama mencatatnya sebagai induk
+        let legacy = Node {
+            legacy: true,
+            ..n("v", vec![])
+        };
+        let h = heads(&[legacy.clone(), n("s", vec!["v"])]).unwrap();
+        assert_eq!(h.len(), 2);
+        assert!(h.iter().any(|x| x.legacy));
     }
 }
