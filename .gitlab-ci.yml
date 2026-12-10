@@ -65,4 +65,6 @@ linux:tauri:
   script:
     # Tauri membutuhkan folder frontend hasil build; tes backend cukup dengan halaman kosong
     - mkdir -p dist && [ -f dist/index.html ] || echo '<!doctype html><html><body></body></html>' > dist/index.html
-    - cargo test --locked -p goshell
+    # Biner goshell-bridge untuk uji ujung ke ujung bridge Agen AI (src-tauri/src/agent/bridge.rs)
+    - cargo build --locked -p goshell-bridge
+    - GOSHELL_BRIDGE_BIN="$PWD/target/debug/goshell-bridge" cargo test --locked -p goshell

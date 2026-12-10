@@ -1,3 +1,5 @@
+#[cfg(target_os = "linux")]
+mod agent;
 mod api;
 mod api_client;
 mod auth;

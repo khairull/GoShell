@@ -2453,6 +2453,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "goshell-bridge"
+version = "0.0.1"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "goshell-core"
 version = "0.8.3"
 dependencies = [

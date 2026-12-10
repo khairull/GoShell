@@ -21,7 +21,9 @@ goshell-linux/
 │       ├── sync.rs         # Sinkronisasi GoCloud / Nextcloud (Login Flow v2 + WebDAV)
 │       ├── drive.rs        # Sinkronisasi Google Drive (appDataFolder)
 │       ├── team.rs         # Kolaborasi Team E2E (Ed25519 + X25519 + XChaCha20-Poly1305)
-│       └── audit.rs        # Audit log berantai hash
+│       ├── audit.rs        # Audit log berantai hash
+│       └── ai/             # Agen AI: kebijakan perintah, pembungkus OSC 133, penyaring rahasia
+├── crates/goshell-bridge/  # Jembatan MCP stdio ⇄ socket GoShell (main.rs sama dengan bridge/ di branch windows)
 ├── src-tauri/              # Backend desktop Tauri 2 khusus Linux (21 unit test)
 │   ├── permissions/        # Daftar perintah IPC yang diizinkan (desktop-api.toml)
 │   └── src/
@@ -37,6 +39,7 @@ goshell-linux/
 │       ├── cloud.rs        # Pembungkus sinkronisasi Nextcloud & kredensial terikat tujuan
 │       ├── team.rs         # Endpoint IPC Team E2E (5 jenis aset)
 │       ├── cli_dict.rs     # Kamus CLI 90+ entri & parser urutan tombol mentah
+│       ├── agent/          # Agen AI: bridge Unix socket (SO_PEERCRED + rantai /proc), hub menyusul
 │       └── ...             # forwarding, monitor, recordings, transfers, hello, updater
 ├── src/                    # Frontend Svelte 5 + TypeScript + @xterm/xterm 6
 │   ├── App.svelte          # Shell aplikasi, Split/Broadcast, Auto-Sync, Auto-Lock Idle
@@ -61,6 +64,13 @@ goshell-linux/
 4. **SudoGuard & Perlindungan Clipboard/Paste:**
    - SudoGuard memverifikasi prompt sudo secara aman terhadap batas karakter UTF-8 (`catch_unwind` + mutex recovery) agar terminal tidak pernah macet.
    - Penempelan teks multi-baris atau berisi karakter kontrol memicu dialog pratinjau sebelum dikirim ke terminal.
+5. **Bridge Agen AI hanya untuk agen yang diluncurkan GoShell (Tahap 5, belum aktif di UI):**
+   - Socket `$XDG_RUNTIME_DIR/goshell/bridge-<pid>-<acak>.sock` (folder `0700` milik pengguna, bukan symlink; socket
+     `0600`; tanpa `XDG_RUNTIME_DIR`: `/tmp/goshell-<uid>/`).
+   - `hello` wajib: token per peluncuran, UID klien dari `SO_PEERCRED` sama dengan pengguna aplikasi, PID klien turunan
+     proses tab agen (rantai induk `/proc/<pid>/stat` dengan cek waktu mulai agar PID daur ulang tidak lolos), satu token
+     satu koneksi hidup. Mencabut agen langsung menutup koneksinya, termasuk saat alat sedang berjalan.
+   - Kebijakan perintah & penyaring rahasia dari core (`goshell_core::ai`); konfigurasi agen lokal, tidak masuk vault/Team.
 
 ---
 

@@ -1,0 +1,13 @@
+[package]
+name = "goshell-bridge"
+version = "0.0.1"
+edition = "2024"
+description = "Jembatan MCP stdio ⇄ socket GoShell untuk tab Agen AI (tanpa dependensi core)"
+license = "MIT"
+publish = false
+
+# src/main.rs sama persis dengan bridge/src/main.rs di branch windows (satu sumber protokol bridge);
+# di Linux tersambung lewat Unix socket (GOSHELL_BRIDGE_PIPE = path socket). Profil rilis ikut workspace.
+
+[dependencies]
+serde_json = "1"

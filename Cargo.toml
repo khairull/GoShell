@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/goshell-core", "src-tauri"]
+members = ["crates/goshell-core", "crates/goshell-bridge", "src-tauri"]
 default-members = ["src-tauri"]
 resolver = "2"
 

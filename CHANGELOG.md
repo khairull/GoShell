@@ -35,6 +35,24 @@ Seluruh perubahan penting untuk **GoShell Linux** (`id.my.elkhair.goshell`) dica
 - **Verifikasi (2026-12-10, Windows, Node 26):** `npm ci` bersih, `npm test` 27/27 lolos (lewat `npm` maupun `sh`),
   `npm run check` (svelte-check) 0 error/0 peringatan.
 
+### Ditambahkan — Agen AI, bagian 2: bridge Unix socket (Tahap 5, L10)
+- `src-tauri/src/agent/bridge.rs` — Bridge Host Linux (padanan pipe di `AgentHub.cs`): JSON-RPC 2.0 per baris lewat
+  Unix socket di `$XDG_RUNTIME_DIR/goshell/` (folder 0700 yang diperiksa pemilik & bukan symlink, socket 0600), batas
+  pesan 256 KiB, definisi 4 alat MCP yang sama dengan Windows (`daftar_server`, `jalankan`, `baca_layar`, `status_tab`),
+  isi alat diteruskan ke trait `ToolHost` (hub, bagian berikutnya).
+- `hello` wajib dan diperiksa berlapis: token per peluncuran yang belum dicabut, UID klien (`SO_PEERCRED`) sama dengan
+  pengguna aplikasi, PID klien turunan proses tab agen pemilik token, satu token satu koneksi hidup. Kill switch
+  (`Bridge::revoke`) langsung menutup koneksi, termasuk saat alat sedang berjalan.
+- `src-tauri/src/agent/proctree.rs` — rantai induk dari `/proc/<pid>/stat` (nama proses berisi spasi/kurung aman) dengan
+  cek waktu mulai, sehingga PID induk yang sudah mati lalu dipakai ulang tidak dianggap induk.
+- `crates/goshell-bridge` (anggota workspace) — `src/main.rs` sama persis dengan `bridge/src/main.rs` di branch windows;
+  sudah mendukung Unix socket sejak awal.
+- **Tes:** 13 tes baru (izin socket/folder, token salah, tanpa hello, bukan turunan tab agen, PID tab agen belum ada,
+  satu token satu koneksi, kill switch saat alat berjalan, JSON rusak, pesan terlalu besar, urai `/proc`, PID daur ulang)
+  plus uji ujung ke ujung dengan biner `goshell-bridge` sungguhan (mode `call` dan MCP stdio) bila `GOSHELL_BRIDGE_BIN`
+  diisi — CI `linux:tauri` kini membangun biner itu. WSL: `cargo test -p goshell` 35/35.
+- Modul hanya dikompilasi di Linux (`#[cfg(target_os = "linux")]`) dan belum disambungkan ke UI.
+
 ### Ditambahkan — Agen AI, bagian 1: kebijakan perintah & pengaman di core Rust (Tahap 5, L10)
 - Modul baru `crates/goshell-core/src/ai/` (`pub mod ai`), port dari GoShell Windows 0.8.5 sesuai `RENCANA-AGEN-AI.md` §0.2
   (kebijakan dipindah ke core agar satu sumber untuk semua platform):
