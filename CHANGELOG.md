@@ -6,6 +6,17 @@ Seluruh perubahan penting untuk **GoShell Linux** (`id.my.elkhair.goshell`) dica
 
 ## [Belum dirilis]
 
+### Dokumentasi — usulan modul core bersama (Tahap 7, L5)
+- `docs/USULAN-CORE-BERSAMA-L5.md` membandingkan `telnet.rs`, `recording.rs`, `sftp_tree.rs`, `sftp_resume.rs`,
+  `drive.rs`, dan `forwarding_client.rs` dengan padanannya di Windows/Android, lalu mengusulkan urutan pemindahan.
+  Belum ada kode yang dipindah.
+- **Temuan:** sinkronisasi Google Drive Linux tidak kompatibel dengan Windows/Android.
+  - Linux menulis snapshot `goshell-vault-<uuid>.goshell`, sedangkan Windows/Android hanya membaca dan menimpa
+    `vault.goshell`.
+  - Akibatnya perubahan Linux tidak sampai ke perangkat lain, dan perubahan Windows/Android setelah unggahan Linux pertama
+    diabaikan Linux.
+  - Nextcloud/GoCloud tidak terdampak. Usulan perbaikan ada di §3 dokumen tersebut; belum dikerjakan.
+
 ### Diubah — schema vault 4, fase A (Tahap 6, L2)
 - **Core sekarang membaca vault schema 4 tetapi belum pernah menulisnya** (`VAULT_SCHEMA = 4`), sama dengan core
   Windows 1.2.0. Dengan begitu, vault yang nanti ditulis versi fase B tidak membuat Linux terkunci.
