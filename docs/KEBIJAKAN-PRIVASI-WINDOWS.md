@@ -1,7 +1,8 @@
 # Bahan halaman web: Kebijakan Privasi GoShell untuk Windows
 
 Catatan untuk dimasukkan ke https://elkhair.my.id/kebijakan-privasi (tab GoShell). Teks di bawah garis siap dipakai,
-dalam Bahasa Indonesia dan Inggris. Isinya disusun dari perilaku aplikasi versi 0.7.7 (lihat juga `docs/PRIVASI.md`).
+dalam Bahasa Indonesia dan Inggris. Isinya disusun dari perilaku aplikasi versi 0.9.0 (lihat juga `docs/PRIVASI.md`).
+Perubahan dari versi halaman 0.7.7: bagian Agen AI (baru), pembaruan in-app versi Store, daftar koneksi keluar.
 
 Saran penempatan di halaman yang sudah ada:
 - Pada tabel "Perbandingan Privasi per Aplikasi", ubah baris GoShell agar mencakup Windows, mis.
@@ -14,7 +15,7 @@ Saran penempatan di halaman yang sudah ada:
 
 ## Kebijakan Privasi — GoShell untuk Windows
 
-**Berlaku sejak:** 28 November 2026
+**Berlaku sejak:** 28 November 2026 · **Diperbarui:** 10 Desember 2026 (versi 0.9.0)
 **Aplikasi:** GoShell SSH Client untuk Windows (Microsoft Store, ID `9NLMVVDMN0VZ`) dan installer GoShell untuk Windows
 **Pengembang:** eLKhair Dev · dev@elkhair.my.id · https://elkhair.my.id
 
@@ -45,8 +46,11 @@ GoShell hanya terhubung ke:
 1. **Server yang Anda tambahkan sendiri** (SSH, SFTP, database, API, port forwarding, proxy, jump host).
 2. **GoCloud/Nextcloud milik Anda**, bila Anda mengaktifkan sinkronisasi atau fitur Team.
 3. **Google** (login dan Google Drive), bila Anda mengaktifkan sinkronisasi Google Drive.
-GoShell tidak memeriksa pembaruan sendiri: versi Microsoft Store diperbarui oleh Microsoft Store, dan versi installer
-diperbarui dengan mengunduh installer terbaru secara manual.
+4. **Microsoft Store** (khusus versi Store): mulai versi 0.9.0, GoShell memeriksa dan memasang pembaruan dari dalam
+   aplikasi lewat layanan Microsoft Store. Pemeriksaan ini tidak mengirim data vault apa pun.
+
+Versi installer tidak memeriksa pembaruan sendiri; perbarui dengan mengunduh installer terbaru secara manual.
+Login OAuth2 di API Client dan sinkronisasi aset JumpServer hanya terhubung ke server yang Anda isi sendiri.
 
 Fitur seperti "cek pembaruan paket server" dan "info server" menjalankan perintah di server Anda sendiri; hasilnya
 hanya ditampilkan dan disimpan di perangkat Anda. Status VPN dibaca secara lokal dan tidak dikirim ke mana pun.
@@ -71,12 +75,28 @@ Fitur Team membagikan data host yang Anda pilih kepada anggota yang Anda undang,
 **enkripsi end-to-end**. Pengelola Team dapat memilih agar password tidak ikut dibagikan. Pengembang tidak dapat
 membaca data Team.
 
-### 6. Microsoft Store
+### 6. Agen AI (opsional)
+Menu **Agen AI** membuka tab Claude Code, Codex, atau Antigravity yang dapat menjalankan perintah di server Anda.
+- CLI agen adalah **program pihak ketiga** yang Anda pasang dan login sendiri. Percakapan dengan agen dikirim CLI itu
+  ke penyedia AI pilihan Anda (Anthropic, OpenAI, atau Google) dan tunduk pada kebijakan privasi penyedia tersebut.
+  GoShell tidak mengirim data ke server GoShell (tidak ada server GoShell).
+- Agen hanya menerima label, grup, tag, dan OS server (tanpa alamat, username, atau kredensial), serta perintah dan
+  output dari tab server yang Anda buka untuk agen. Output disaring dulu: kunci privat, token, kata sandi, dan hash kata
+  sandi yang dikenali diganti `***`. Password, SSH key, dan kredensial server tetap di vault dan tidak pernah diberikan
+  ke agen.
+- **Setiap perintah menunggu persetujuan Anda**, dan aktivitas agen dicatat di audit log lokal (sidik output, bukan
+  output utuh).
+- Untuk Antigravity, GoShell menambahkan lalu mencabut entri `goshell` di `~/.gemini/config/mcp_config.json`; entri lain
+  tidak diubah.
+- Pengaturan agen hanya ada di perangkat ini, tidak ikut sinkronisasi atau Team. Fitur dapat dimatikan sepenuhnya
+  (`agentAi.enabled=false`).
+
+### 7. Microsoft Store
 Bila Anda memasang GoShell dari Microsoft Store, Microsoft dapat mengumpulkan data terkait pemasangan dan penggunaan
 Store sesuai [Pernyataan Privasi Microsoft](https://privacy.microsoft.com/). Data tersebut dikelola Microsoft, bukan
 oleh GoShell. Pengembang hanya menerima statistik agregat (mis. jumlah unduhan) dari Partner Center.
 
-### 7. Hak dan kendali Anda
+### 8. Hak dan kendali Anda
 - **Hapus data lokal:** hapus vault dari dalam aplikasi atau copot (uninstall) aplikasi.
 - **Hapus salinan sinkronisasi:** hapus file vault dari Nextcloud Anda, atau hapus data aplikasi GoShell dari Google
   Drive (Google Drive → Setelan → Kelola aplikasi).
@@ -84,11 +104,11 @@ oleh GoShell. Pengembang hanya menerima statistik agregat (mis. jumlah unduhan) 
 - Karena pengembang tidak menyimpan data Anda, permintaan akses atau penghapusan data cukup dilakukan dari perangkat
   dan akun penyimpanan Anda sendiri. Pertanyaan dapat dikirim ke dev@elkhair.my.id.
 
-### 8. Anak-anak
+### 9. Anak-anak
 GoShell adalah alat untuk pengguna dewasa/profesional (administrator sistem dan pengembang) dan tidak ditujukan untuk
 anak di bawah 13 tahun.
 
-### 9. Dasar hukum dan perubahan
+### 10. Dasar hukum dan perubahan
 Kebijakan ini disusun dengan mengacu pada UU Nomor 27 Tahun 2022 tentang Pelindungan Data Pribadi, kebijakan Microsoft
 Store, dan Google API Services User Data Policy. Perubahan kebijakan akan diumumkan di halaman ini dengan memperbarui
 tanggal berlaku.
@@ -97,7 +117,7 @@ tanggal berlaku.
 
 ## Privacy Policy — GoShell for Windows
 
-**Effective date:** November 28, 2026
+**Effective date:** November 28, 2026 · **Updated:** December 10, 2026 (version 0.9.0)
 **App:** GoShell SSH Client for Windows (Microsoft Store ID `9NLMVVDMN0VZ`) and the GoShell Windows installer
 **Developer:** eLKhair Dev · dev@elkhair.my.id · https://elkhair.my.id
 
@@ -124,8 +144,10 @@ stored in an **encrypted vault** (Argon2id + XChaCha20-Poly1305).
 ### 2. Network connections
 GoShell only connects to: (1) **servers you add** (SSH, SFTP, databases, APIs, port forwarding, proxies, jump hosts);
 (2) **your GoCloud/Nextcloud**, if you enable sync or Team; (3) **Google** (sign-in and Google Drive), if you enable
-Google Drive sync. GoShell does not check for updates itself: the Microsoft Store version is updated by the Microsoft
-Store, and the installer version is updated by downloading the latest installer manually.
+Google Drive sync; (4) the **Microsoft Store** (Store version only): starting with 0.9.0, GoShell checks for and
+installs updates from inside the app through the Microsoft Store service, without sending any vault data. The installer
+version does not check for updates itself; download the latest installer manually. API Client OAuth2 sign-in and
+JumpServer asset sync only connect to servers you enter yourself.
 
 ### 3. Optional sync
 - **GoCloud/Nextcloud:** an encrypted copy of the vault is stored as a file in your Nextcloud account. GoShell only
@@ -145,19 +167,35 @@ Store, and the installer version is updated by downloading the latest installer 
 Team shares the hosts you choose with members you invite, through your Nextcloud, with **end-to-end encryption**.
 Team managers can choose not to share passwords. The developer cannot read Team data.
 
-### 6. Microsoft Store
+### 6. AI Agents (optional)
+The **Agen AI** (AI agents) menu opens Claude Code, Codex, or Antigravity tabs that can run commands on your servers.
+- The agent CLIs are **third-party programs** you install and sign in to yourself. Your conversation with an agent is
+  sent by that CLI to the AI provider you chose (Anthropic, OpenAI, or Google) under that provider's privacy policy.
+  GoShell sends nothing to any GoShell server (there is none).
+- Agents only receive server labels, groups, tags, and OS (no addresses, usernames, or credentials), plus commands and
+  output from the server tabs you open for the agent. Output is filtered first: recognized private keys, tokens,
+  passwords, and password hashes are replaced with `***`. Passwords, SSH keys, and server credentials stay in the vault
+  and are never given to the agent.
+- **Every command waits for your approval**, and agent activity is recorded in the local audit log (an output
+  fingerprint, not the full output).
+- For Antigravity, GoShell adds and later removes a `goshell` entry in `~/.gemini/config/mcp_config.json`; other
+  entries are not changed.
+- Agent settings stay on this device and are never synced or shared with a Team. The feature can be turned off
+  completely (`agentAi.enabled=false`).
+
+### 7. Microsoft Store
 If you install GoShell from the Microsoft Store, Microsoft may collect installation and Store usage data under the
 [Microsoft Privacy Statement](https://privacy.microsoft.com/). The developer only receives aggregate statistics
 (e.g. download counts) from Partner Center.
 
-### 7. Your rights and controls
+### 8. Your rights and controls
 Delete the vault in the app or uninstall the app; delete the vault file from your Nextcloud or remove GoShell's app
 data from Google Drive (Settings → Manage apps); revoke the Nextcloud app password or GoShell's access at
 https://myaccount.google.com/permissions. Questions: dev@elkhair.my.id.
 
-### 8. Children
+### 9. Children
 GoShell is a professional tool for system administrators and developers and is not directed to children under 13.
 
-### 9. Legal basis and changes
+### 10. Legal basis and changes
 This policy follows Indonesia's Personal Data Protection Law (UU No. 27/2022), Microsoft Store policies, and the Google
 API Services User Data Policy. Changes will be announced on this page with an updated effective date.

@@ -9,7 +9,7 @@ sama dengan bahasa paket MSIX. Paket: `dist\GoShell-<versi>-Store.msixbundle` (`
 |---|---|
 | Kategori | Developer tools (alat pengembang) |
 | Subkategori | Networking (bila tersedia) |
-| URL kebijakan privasi | **perlu URL publik** — isi dari `docs/PRIVASI.md` (versi Store: tanpa updater) |
+| URL kebijakan privasi | https://elkhair.my.id/kebijakan-privasi (tab GoShell) — bahan halaman di `docs/KEBIJAKAN-PRIVASI-WINDOWS.md` (masih versi 0.7.7: perlu ditambah bagian Agen AI & pembaruan in-app Store dari `docs/PRIVASI.md` sebelum 0.9.0). Cek di Partner Center bahwa URL ini sudah terisi |
 | Situs web | (opsional) |
 | Kontak dukungan | email/URL dukungan |
 | Persyaratan sistem | Windows 10 versi 2004 (build 19041) atau lebih baru; x64 / ARM64 |
@@ -39,7 +39,8 @@ TERMINAL & HOST
 • Info server dengan grafik live dan cek pembaruan paket server
 
 SFTP
-• Dua panel, unggah/unduh folder dengan progres, chmod
+• Dua panel, unggah/unduh folder dengan progres, chmod, seret berkas dari Explorer
+• SFTP antar server: panel kiri bisa PC ini atau server lain; kirim berkas/folder langsung antar dua server
 • Editor file bawaan dan "Buka dengan" — perubahan diunggah otomatis saat disimpan
 
 DATABASE
@@ -47,10 +48,19 @@ DATABASE
 • Langsung, dengan TLS terverifikasi, atau lewat tunnel SSH
 • Multi-tab, edit sel, diagram ERD, impor koneksi dari Navicat, TablePlus, DBeaver
 
+AGEN AI (OPSIONAL)
+• Pakai Claude Code, Codex, atau Antigravity CLI yang Anda pasang dan login sendiri untuk memeriksa dan mengelola server
+• Setiap perintah agen menunggu persetujuan Anda (bisa diedit atau ditolak) dan tampil di tab terminal yang terlihat
+• Kredensial server tetap di vault; rahasia di output disaring sebelum dikirim ke penyedia AI; aktivitas tercatat di Audit
+
+API CLIENT
+• Folder bertingkat, environment, impor/ekspor Postman, impor OpenAPI/Swagger (JSON/YAML) dan HAR
+• Auth Basic, Bearer, JWT, OAuth2 (PKCE, refresh otomatis), Digest, NTLM, serta sertifikat klien (mTLS)
+• Script pre-request & tes gaya Postman, WebSocket, dan Collection Runner dengan berkas data CSV/JSON
+
 LAINNYA
-• API client (impor Postman/OpenAPI)
 • Port forwarding lokal, remote, dan dinamis
-• Team: berbagi host terenkripsi end-to-end lewat Nextcloud
+• Team: berbagi host terenkripsi end-to-end lewat Nextcloud, dengan halaman ringkasan, aset, anggota, dan usulan
 
 KEAMANAN
 • Buka vault dengan Windows Hello, kunci otomatis saat idle
@@ -61,14 +71,16 @@ KEAMANAN
 ## Fitur produk (maks. 20, ≤ 200 karakter)
 1. Terminal SSH dengan tab, split panel, dan broadcast perintah
 2. Vault terenkripsi Argon2id + XChaCha20-Poly1305, buka dengan Windows Hello
-3. SFTP dua panel dengan editor file bawaan
+3. SFTP dua panel dengan editor file bawaan dan transfer langsung antar dua server
 4. Klien database: MySQL, PostgreSQL, SQL Server, SQLite, Redis, MongoDB, ClickHouse
 5. Jump host, proxy SOCKS5/HTTP, dan port forwarding L/R/D
 6. Verifikasi fingerprint host baru dan TLS database terverifikasi
 7. Audit log terenkripsi dan tahan-ubah
 8. Sinkronisasi terenkripsi opsional ke Nextcloud atau Google Drive
 9. Team: berbagi host terenkripsi end-to-end
-10. API client dengan impor Postman dan OpenAPI
+10. API client ala Postman: folder, OAuth2/JWT/mTLS, script & tes, WebSocket, runner data, impor OpenAPI/HAR
+11. Agen AI opsional (Claude Code, Codex, Antigravity CLI milik Anda) dengan persetujuan setiap perintah
+12. Pembaruan aplikasi langsung dari dalam GoShell lewat Microsoft Store
 
 ## Kata kunci pencarian (maks. 7)
 ssh, sftp, terminal, ssh client, database client, port forwarding, devops
@@ -78,6 +90,28 @@ ssh, sftp, terminal, ssh client, database client, port forwarding, devops
 |---|---|---|---|
 | 1 | 0.7.7.0 | 2026-11-28 | Terbit |
 | 2 | 0.8.2.0 | 2026-12-01 | Dikirim ke sertifikasi |
+| 3 | 0.9.0.0 | — | Disiapkan |
+
+Status submission 2 belum diperbarui di dokumen ini — cek status di Partner Center sebelum memulai submission 3 (update
+baru hanya bisa dibuat setelah submission sebelumnya selesai sertifikasi/terbit atau dibatalkan).
+
+## Catatan rilis (What's new) — 0.9.0
+Panjang: 1.357 karakter (batas Partner Center 1.500).
+```
+Versi 0.9.0
+• Agen AI (opsional): pakai Claude Code, Codex, atau Antigravity CLI milik Anda untuk mengelola server. Setiap perintah menunggu persetujuan, rahasia di output disaring, dan aktivitas tercatat di Audit.
+• SFTP antar server: panel kiri bisa PC ini atau server lain; kirim berkas/folder langsung antar dua server.
+• API Client ala Postman: folder bertingkat, auth JWT/OAuth2 (PKCE, refresh otomatis)/Digest/NTLM, script pre-request & tes, WebSocket, Collection Runner dengan data CSV/JSON, impor OpenAPI YAML/Swagger/HAR, body biner, dan sertifikat klien (mTLS).
+• Halaman Team baru: tab Ringkasan, Aset, Anggota, Usulan, dan Pengaturan.
+• Host, snippet, dan key yang identik di pribadi & beberapa team tampil sebagai satu kartu.
+• Penyimpanan vault lebih andal (aman saat disk penuh atau berkas terkunci) dan kompatibel dengan GoShell Android & Linux.
+• Terminal: cari teks (Ctrl+Shift+F) dan link yang bisa diklik.
+• Database: tombol Batal kueri, hasil MySQL bertahap, riwayat & kueri favorit terenkripsi.
+• SFTP: timpa berkas lebih aman, konfirmasi konflik, seret dari Explorer. Keychain: impor key PEM/PKCS#8/PuTTY.
+• Keamanan: kunci otomatis bawaan 15 menit, peringatan port forwarding terbuka, konfirmasi snippet berbahaya.
+• Judul & toolbar halaman tetap terlihat saat daftar digulir.
+• Pembaruan bisa dipasang langsung dari dalam aplikasi.
+```
 
 ## Catatan rilis (What's new) — 0.8.2
 ```
@@ -98,7 +132,9 @@ Versi 0.8.2
 1. `scripts\build-core-windows.ps1`, lalu `scripts\build-windows-store.ps1 -Version x.y.z` (muat env OAuth Google dulu); commit versi `Package.appxmanifest`.
 2. Partner Center → GoShell SSH Client → **Start update** → Packages: unggah `.msixbundle` (paket lama otomatis dihapus saat Save).
 3. Store listings → Indonesian (Indonesia) → isi *What's new* → Save. Bahasa listing hanya Indonesia.
-4. Submission options: alasan `runFullTrust` terbawa dari submission sebelumnya (maks. 500 karakter).
+4. Submission options: alasan `runFullTrust` terbawa dari submission sebelumnya (maks. 500 karakter). Untuk 0.9.0
+   ganti dengan teks baru di bagian *runFullTrust — alasan* (menyebut CLI agen AI & goshell-bridge), dan isi
+   *Notes for certification* bila dipakai.
 5. **Submit for certification** (beberapa jam s.d. 3 hari kerja; terbit otomatis setelah lolos).
 6. Setelah terbit: cek versi di Tentang, tag git `vx.y.z`.
 
@@ -107,6 +143,7 @@ Versi 0.8.2
 2. Terminal SSH dengan split panel
 3. SFTP dua panel
 4. Klien database dengan hasil query
+5. (opsional, 0.9.0) Halaman Agen AI atau dialog persetujuan perintah agen — tanpa nama server/perintah asli
 
 Gunakan data contoh — jangan tampilkan alamat server, username, atau password asli.
 
@@ -117,12 +154,36 @@ melalui named pipe lokal (askpass), menyediakan proxy SOCKS/HTTP dan port forwar
 PowerShell/CMD/WSL. Aplikasi tidak memasang driver atau layanan, tidak mengubah pengaturan sistem, dan tidak mengirim
 telemetri; semua data pengguna disimpan terenkripsi di perangkat.
 
+Catatan: teks di atas 534 karakter bila disatukan satu baris — melebihi batas 500, jadi yang tersimpan di Partner Center
+kemungkinan versi yang lebih pendek. Cek di Submission options.
+
+**Usulan untuk 0.9.0** (menambah CLI agen AI & goshell-bridge; **492 karakter**, dihitung tanpa baris baru):
+```
+GoShell SSH Client adalah aplikasi desktop WinUI 3 yang butuh full trust untuk: menjalankan ssh.exe bawaan Windows dan terminal PowerShell/CMD/WSL di ConPTY, prompt password/OTP SSH lewat named pipe lokal, proxy SOCKS/HTTP dan port forwarding, serta (opsional) menjalankan CLI agen AI yang dipasang pengguna dengan proses goshell-bridge.exe yang terhubung lewat named pipe lokal. Tidak memasang driver/layanan, tidak mengubah pengaturan sistem, tanpa telemetri; data terenkripsi di perangkat.
+```
+
 ## Catatan untuk sertifikasi
 - Aplikasi bisa diuji tanpa akun: saat pertama dibuka, buat vault baru dengan master password apa saja.
 - Tanpa server SSH, fitur bisa dicoba lewat terminal lokal (PowerShell/CMD) dan klien SQLite (file lokal).
 - Koneksi SSH ke server mana pun yang Anda miliki: tambah host (alamat, username, password) lalu connect;
   server baru menampilkan dialog verifikasi fingerprint.
 - Login Nextcloud/Google hanya untuk sinkronisasi opsional dan tidak diperlukan untuk memakai aplikasi.
+
+### DRAF — Notes for certification 0.9.0 (bahasa Inggris, untuk penguji Microsoft; belum dikirim, tinjau dulu)
+```
+- No account is needed: on first launch, create a new vault with any master password.
+- Without an SSH server, try the local terminal (PowerShell/CMD) and the SQLite client (local file).
+- "Agen AI" (AI agent) is optional. GoShell does not include or host any AI model and has no server of its own. The
+  feature opens a terminal tab running a third-party command-line tool that the user installs and signs in to
+  separately (Anthropic Claude Code, OpenAI Codex or Google Antigravity CLI). Text shown in that tab is generated by
+  the user's chosen AI provider through that tool. If no such tool is installed, the page only shows install
+  instructions and nothing is run.
+- The AI tool can only reach the user's servers through GoShell (goshell-bridge.exe, local named pipe). Every command
+  is shown in an approval dialog and runs only after the user approves it; secrets are filtered from output before it
+  is returned to the AI tool, and all agent activity is written to the local encrypted audit log.
+- In-app updates use the Microsoft Store API (StoreContext) only.
+- The feature can be turned off with "agentAi.enabled": false in the local settings file.
+```
 
 ## Rating usia (IARC) — jawaban yang diusulkan (perlu dikonfirmasi)
 - Jenis: aplikasi (bukan game), alat produktivitas/pengembang
@@ -131,3 +192,5 @@ telemetri; semua data pengguna disimpan terenkripsi di perangkat.
 - Berbagi lokasi: tidak ada
 - Pembelian digital: tidak ada
 - Akses internet tanpa batas (browser): tidak (koneksi hanya ke server yang ditambahkan pengguna)
+- (0.9.0) Konten buatan AI: GoShell tidak memuat model AI; teks agen berasal dari CLI pihak ketiga yang dipasang
+  pengguna. Bila Partner Center/IARC menanyakan AI generatif, jawab sesuai ini — **perlu diputuskan pengguna**

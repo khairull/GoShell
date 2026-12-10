@@ -37,7 +37,9 @@ jangan dicetak atau di-commit).
   `core/tests/fixtures/vault_kompat/sumber/a.json` (lalu `scripts\uji-kompat-vault.ps1 -BuatFixture`). Bila versi lama
   yang membuangnya merusak data: naikkan `VAULT_SCHEMA` **dan** `d.schema` di titik tulis field itu, dua fase (baca dulu
   di ketiga core, baru tulis). Sebelum rilis yang menyentuh `model.rs`/`vault.rs`/`team.rs`/`sync.rs`:
-  `cargo test --test compat_vault` + `scripts\uji-kompat-vault.ps1`. Rancangan: docs/SARAN-PRIORITAS-RANCANGAN.md §3.1.
+  `cargo test --test compat_vault` + `scripts\uji-kompat-vault.ps1` (cache build ±3,5 GB; bila C: sempit pakai `-DirKerja`
+  di drive lain). Rancangan: docs/SARAN-PRIORITAS-RANCANGAN.md §3.1. Schema 4 fase A aktif sejak core 1.2.0: titik tulis
+  memakai `SCHEMA_KNOWN_HOSTS`/`SCHEMA_TEAM`, jangan `max(VAULT_SCHEMA)`.
 - Diskusikan dulu sebelum mengeksekusi perubahan kecuali diminta jelas.
 
 ## Uji di aplikasi (build Debug)
@@ -47,6 +49,8 @@ jangan dicetak atau di-commit).
 `GOSHELL_TEST_HOST=user@host:port` + `GOSHELL_TEST_PW=…`, `GOSHELL_DEMO_SFTP=1` (+ `GOSHELL_TEST_HOST2`,
 `GOSHELL_DEMO_SFTP_LEFT=1`, `GOSHELL_DEMO_RELAY=<nama>` untuk SFTP antar server), `GOSHELL_DEMO_COPIES=1`,
 `GOSHELL_DEMO_TEAM=1` (team tiruan tanpa Nextcloud) + `GOSHELL_DEMO_TEAMSEL=<indeks>` + `GOSHELL_DEMO_TEAMTAB=summary|assets|members|proposals|settings`.
+`GOSHELL_DEMO_STOREUPDATE=1|mandatory` (+ `_AUTO=1`, `_SLOW=1`) memalsukan pembaruan Store untuk menguji banner/progres
+(`Core/StoreUpdate.cs`; Store sungguhan hanya pada build Store yang terpaket).
 `GOSHELL_KNOWN_HOSTS=<berkas>` memakai known_hosts terpisah untuk uji. Pengaturan lokal ada di `<DATA_DIR>\local\settings.json`.
 
 ## Jebakan WinUI yang pernah terjadi
