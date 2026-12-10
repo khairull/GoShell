@@ -88,10 +88,39 @@ pub struct TerminalEntry {
     cancel: CancellationToken,
     flight: Mutex<Flight>,
     wake: Notify,
+    /// AGEN-AI: byte untuk layar di luar aliran output (gema tersembunyi yang dilepas hub agen).
+    inject: tokio::sync::mpsc::UnboundedSender<Vec<u8>>,
 }
 impl TerminalEntry {
     pub fn is_open(&self) -> bool {
         !self.cancel.is_cancelled()
+    }
+    /// AGEN-AI: tampilkan byte di layar tab (lewat loop output agar urutan & kontrol aliran terjaga).
+    pub fn inject(&self, data: Vec<u8>) {
+        if !data.is_empty() {
+            let _ = self.inject.send(data);
+        }
+    }
+    /// AGEN-AI: ketik ke proses tab atas nama agen — seperti ketikan pengguna (ikut dilacak SudoGuard), tetapi tidak
+    /// dihitung sebagai pengguna mengambil alih tab.
+    pub async fn agent_write(&self, data: Vec<u8>) -> Result<(), String> {
+        if let Some(ref g) = self.sudo_guard {
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                g.lock().unwrap_or_else(|e| e.into_inner()).on_input(&data);
+            }));
+        }
+        let res = tokio::select! {
+            _ = self.cancel.cancelled() => return Err("Sesi sudah ditutup".into()),
+            r = async {
+                match &self.backend {
+                    Backend::Ssh(s) => s.write_wait(data).await.map_err(|e| e.to_string()),
+                    Backend::Local(s) => s.write_wait(data).await.map_err(|e| e.message),
+                    Backend::Telnet(s) => s.write_wait(data).await.map_err(|e| e.to_string()),
+                    Backend::Serial(s) => s.write_wait(data).await.map_err(|e| e.message),
+                }
+            } => r,
+        };
+        res
     }
     pub fn close(&self) {
         crate::recordings::finish(self, None);
@@ -294,6 +323,10 @@ pub async fn terminal_open(
     } else {
         None
     };
+    let (inject, mut injected) = tokio::sync::mpsc::unbounded_channel::<Vec<u8>>();
+    // AGEN-AI: tab server yang dikendalikan agen — output lewat hub (penanda OSC 133, gema tersembunyi)
+    #[cfg(target_os = "linux")]
+    let agent_hub = state.agent_hub();
     let entry = Arc::new(TerminalEntry {
         recording: Mutex::new(None),
         title,
@@ -305,6 +338,7 @@ pub async fn terminal_open(
         cancel,
         flight: Mutex::new(Flight::default()),
         wake: Notify::new(),
+        inject,
     });
     {
         let mut sessions = work.terminals.lock().unwrap();
@@ -321,8 +355,19 @@ pub async fn terminal_open(
         let mut closed_sent = false;
         let mut code = None;
         loop {
-            let event =
-                tokio::select! { _ = entry.cancel.cancelled() => break, e = events.recv() => e };
+            let event = tokio::select! {
+                _ = entry.cancel.cancelled() => break,
+                Some(extra) = injected.recv() => {
+                    let Some(seq) = entry.reserve(extra.len()).await else {
+                        break;
+                    };
+                    if output.send(WireEvent::Data { seq, data: extra }).is_err() {
+                        break;
+                    }
+                    continue;
+                }
+                e = events.recv() => e,
+            };
             match event {
                 Some(ShellEvent::Data(data)) => {
                     if let Err(error) = crate::recordings::capture(&entry, &data).await {
@@ -340,11 +385,18 @@ pub async fn terminal_open(
                         }))
                         .ok()
                     });
-                    let Some(seq) = entry.reserve(data.len()).await else {
-                        break;
+                    #[cfg(target_os = "linux")]
+                    let data = match &agent_hub {
+                        Some(h) if h.is_agent_tab(&event_id) => h.output(&event_id, &data),
+                        _ => data,
                     };
-                    if output.send(WireEvent::Data { seq, data }).is_err() {
-                        break;
+                    if !data.is_empty() {
+                        let Some(seq) = entry.reserve(data.len()).await else {
+                            break;
+                        };
+                        if output.send(WireEvent::Data { seq, data }).is_err() {
+                            break;
+                        }
                     }
                     if let Some((verdict, reason, prompt_user)) = sudo_action {
                         use crate::sudo_guard::SudoVerdict;
@@ -418,6 +470,10 @@ pub async fn terminal_open(
             }
         }
         entry.close();
+        #[cfg(target_os = "linux")]
+        if let Some(h) = &agent_hub {
+            h.closed(&event_id);
+        }
         if !closed_sent {
             let _ = output.send(WireEvent::Closed {
                 exit_code: None,
@@ -454,6 +510,11 @@ pub async fn terminal_input(
         .get(&session_id)
         .cloned()
         .ok_or_else(|| ApiError::new("closed", "Sesi sudah ditutup"))?;
+    // AGEN-AI: ketikan pengguna di tab yang dikendalikan agen = menjawab prompt, Ctrl+C, atau ambil alih
+    #[cfg(target_os = "linux")]
+    if let Some(h) = state.agent_hub().filter(|h| h.is_agent_tab(&session_id)) {
+        h.user_typed(&session_id, &data);
+    }
     if let Some(ref g) = session.sudo_guard {
         let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             g.lock().unwrap_or_else(|e| e.into_inner()).on_input(&data);

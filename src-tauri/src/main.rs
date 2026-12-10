@@ -215,6 +215,16 @@ fn main() {
             sessions::terminal_resize,
             sessions::terminal_ack,
             sessions::terminal_close,
+            #[cfg(target_os = "linux")]
+            agent::glue::agent_status,
+            #[cfg(target_os = "linux")]
+            agent::glue::agent_approval_answer,
+            #[cfg(target_os = "linux")]
+            agent::glue::agent_stop,
+            #[cfg(target_os = "linux")]
+            agent::glue::agent_give_back,
+            #[cfg(target_os = "linux")]
+            agent::glue::agent_interrupt,
             api::sftp_open,
             api::sftp_list,
             api::sftp_mkdir,

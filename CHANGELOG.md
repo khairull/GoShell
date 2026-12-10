@@ -35,6 +35,34 @@ Seluruh perubahan penting untuk **GoShell Linux** (`id.my.elkhair.goshell`) dica
 - **Verifikasi (2026-12-10, Windows, Node 26):** `npm ci` bersih, `npm test` 27/27 lolos (lewat `npm` maupun `sh`),
   `npm run check` (svelte-check) 0 error/0 peringatan.
 
+### Ditambahkan — Agen AI, bagian 3: hub eksekusi perintah (Tahap 5, L10)
+- `src-tauri/src/agent/hub.rs` — padanan `AgentHub.cs`: alat `daftar_server` (label saja; OS non-POSIX, milik Team,
+  tersambung, tab milik agen), `jalankan`, `baca_layar`, `status_tab` dengan alur dan teks hasil yang sama dengan
+  Windows: tolak OS non-POSIX / karakter tersembunyi / perintah interaktif sebelum dialog → kartu persetujuan (bisa
+  diedit; hasil edit dinilai ulang) → buka tab SSH di samping tab agen → tunggu prompt → persiapan tab sekaligus uji
+  shell POSIX → ketik perintah berbungkus nonce → `selesai` / `masih_berjalan` / `menunggu_input` / `diambil_alih` /
+  dibatalkan. Ketikan pengguna di tab agen = menjawab prompt; saat diam atau Ctrl+C = ambil alih; kill switch mencabut
+  token, menghentikan perintah aktif (Ctrl+C), dan melepas semua tab. Audit `ai.exec` (kelas, exit, durasi, hash
+  output), `ai.denied`, `ai.tab.open`, `ai.takeover`, `ai.release`, `ai.interrupt`, `ai.kill` — detail disaring rahasia.
+- `src-tauri/src/agent/stream.rs` — **beda dari Windows:** penanda OSC 133 C/D bernonce dan penyembunyi gema baris
+  pembungkus dikerjakan di backend (Windows di `term.js`), karena semua output PTY/SSH Linux lewat Rust. Penanda yang
+  terpotong antar-potongan data ditangani; output dirender dengan emulasi baris (`\r` menimpa) agar bilah progres tidak
+  menumpuk; penanda bernonce lain diabaikan; gema dilepas lagi bila penanda tidak datang 5 detik, buffer 64 KiB penuh,
+  atau pengguna mengetik.
+- `src-tauri/src/agent/glue.rs` — runtime agen dimulai saat pertama dibutuhkan; tab terminal & audit vault lewat
+  `Workspace`; event UI `agent-open-tab`, `agent-approval`, `agent-approval-closed`, `agent-flash`, `agent-changed`;
+  perintah IPC `agent_status`, `agent_approval_answer`, `agent_stop`, `agent_give_back`, `agent_interrupt`. Kartu
+  persetujuan satu per satu, kedaluwarsa 5 menit = ditolak. **Mengunci vault atau menutup aplikasi mencabut semua agen**
+  dan menutup socket bridge. Dimatikan dengan `GOSHELL_AGENT_AI=0`.
+- `sessions.rs`: output tab yang dikendalikan agen lewat hub, saluran `inject` untuk gema yang dilepas, ketikan
+  pengguna diteruskan ke hub, tab ditutup diberitahukan; `TerminalEntry::agent_write` mengetik atas nama agen (ikut
+  dilacak SudoGuard seperti `AgentType` Windows).
+- **Tes:** 11 tes aliran (penanda terpotong per 1–7 byte, nonce palsu, gema, render, pemotongan) + 10 tes hub dengan
+  terminal tiruan (alur lengkap, output tersaring, persetujuan ditolak/diedit, penolakan kebijakan, shell non-POSIX,
+  masih berjalan → `status_tab`, menunggu input, ambil alih & Ctrl+C, kill switch & tab agen ditutup, `baca_layar` &
+  tab agen lain). WSL: `cargo test -p goshell` 60/60.
+- Belum terlihat di aplikasi: UI (kartu persetujuan, pembuka tab dari `agent-open-tab`) dan peluncur CLI agen menyusul.
+
 ### Diperbaiki — SudoGuard tidak mengenali prompt kata sandi tanpa awalan `[sudo]`
 - Pola `generic_prompt_re` (`src-tauri/src/sudo_guard.rs`) memakai nama grup `u` dua kali — sah di .NET (asal port dari
   `SudoGuard.cs` Windows) tetapi ditolak crate `regex`, sehingga `unwrap()` panik setiap kali prompt bukan `[sudo] …`

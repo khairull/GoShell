@@ -39,7 +39,7 @@ goshell-linux/
 │       ├── cloud.rs        # Pembungkus sinkronisasi Nextcloud & kredensial terikat tujuan
 │       ├── team.rs         # Endpoint IPC Team E2E (5 jenis aset)
 │       ├── cli_dict.rs     # Kamus CLI 90+ entri & parser urutan tombol mentah
-│       ├── agent/          # Agen AI: bridge Unix socket (SO_PEERCRED + rantai /proc), hub menyusul
+│       ├── agent/          # Agen AI: bridge Unix socket (SO_PEERCRED + rantai /proc), hub, penanda OSC 133
 │       └── ...             # forwarding, monitor, recordings, transfers, hello, updater
 ├── src/                    # Frontend Svelte 5 + TypeScript + @xterm/xterm 6
 │   ├── App.svelte          # Shell aplikasi, Split/Broadcast, Auto-Sync, Auto-Lock Idle
@@ -71,6 +71,9 @@ goshell-linux/
      proses tab agen (rantai induk `/proc/<pid>/stat` dengan cek waktu mulai agar PID daur ulang tidak lolos), satu token
      satu koneksi hidup. Mencabut agen langsung menutup koneksinya, termasuk saat alat sedang berjalan.
    - Kebijakan perintah & penyaring rahasia dari core (`goshell_core::ai`); konfigurasi agen lokal, tidak masuk vault/Team.
+   - Setiap perintah agen lewat kartu persetujuan (kedaluwarsa 5 menit = ditolak) dan diketik di tab server yang
+     terlihat. Penanda selesai OSC 133 bernonce dibaca di backend (`agent/stream.rs`; di Windows oleh `term.js`).
+     Mengunci vault atau menutup aplikasi mencabut semua agen.
 
 ---
 
