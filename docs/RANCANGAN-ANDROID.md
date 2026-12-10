@@ -357,7 +357,7 @@ Iterasi 4 (2026-11-22) — identitas & tampilan:
   lokal (create/insert/select). 🟡 PostgreSQL/MySQL/SQL Server/Redis/MongoDB/ClickHouse belum diuji (tanpa server DB/Docker).
 - ⬜ Feature flag Cargo untuk driver DB (ukuran APK): belum — AAB Play Store membagi unduhan per ABI secara otomatis.
 
-### Riwayat Rilis Produksi (v1.0.0 – v1.1.1)
+### Riwayat Rilis Produksi (v1.0.0 – v1.1.2)
 
 #### v1.0.0 (`versionCode = 100`, 2026-11-22)
 - Rilis produksi pertama bertanda tangan kunci rilis (`CN=GoShell, O=eLKhair dev, C=ID`), paket `id.my.elkhair.goshell`, 3 ABI (`arm64-v8a`, `armeabi-v7a`, `x86_64`), AAB + APK + aset Play Store.
@@ -381,10 +381,19 @@ Iterasi 4 (2026-11-22) — identitas & tampilan:
 - **Database 2 panel + Ekspor CSV/JSON** (`DatabaseScreen.kt`), **Status Online Host** (TCP ping + ms di `HostsScreen.kt`), **Cek Pembaruan Paket Server** (`ServerInfoScreen.kt`).
 - **Terminal:** 7 tema warna (`TerminalThemes.kt`, tersinkron via `Host.terminalTheme`), **Broadcast** multi-tab, **Rekaman Sesi** asciicast v2 (`.cast`), pintasan keyboard fisik (`Ctrl+Tab`, `Ctrl+B`, `Ctrl+Shift+V`), serta penghapusan teks `core 0.1.0` pada halaman Tentang.
 
-#### v1.1.1 (`versionCode = 111`, 2026-11-29) — Rilis Terkini
+#### v1.1.1 (`versionCode = 111`, 2026-11-29)
 - **P1.1 Pengaman Auto-Isi Password `sudo` (`SudoGuard.kt` + 22 unit test JVM di `SudoGuardTest.kt`):** port penuh dari `SudoGuard.cs` Windows v0.7.7 — siaga 15 detik hanya dari perintah `sudo` yang dieksekusi pengguna, validasi baris terakhir setelah `\n`, gema perintah, kecocokan username host, wajib konfirmasi untuk `Password:` polos atau sesi SSH/telnet/mosh bersarang, cek ulang ±150 ms sebelum kirim, batas konfirmasi 60 detik, anti-lockout PAM, dan audit `sudo.autofill` tanpa password.
 - **P1.2 Pengaman Data Team (`core/src/team.rs` v0.7.7):** cegah data team menimpa record pribadi ber-ID sama (`owned_by_team` + audit `team.skip_conflict`), paksa `agent_forwarding = false` & `x11_forwarding = false` untuk semua host team, dukungan peran `Admin` dan tampilan nama lengkap/email anggota (`TeamScreen.kt`), terverifikasi unit test Rust `data_team_tidak_menimpa_milik_pribadi_dan_mematikan_agent_x11`.
 - **P3 Perapian:** versi crate `core/Cargo.toml` disamakan ke `1.1.1`; timeout mock Nextcloud di `core/tests/sync_nextcloud.rs` dinaikkan ke 30 detik (`300 × 100 ms`).
+
+#### v1.1.2 (`versionCode = 112`, 2026-12-11) — Rilis Terkini
+- **Kompatibilitas Team dengan Windows ≥ 0.8.2 (`core/src/team.rs` setara branch `windows` sebelum schema 4 fase A (`419d0be^`, Windows 0.8.7)):** sync Team dua arah tanpa menghapus item baru Ketua/Admin (`apply_master_bundle(merge)`, `local_is_newer`, `keep_absent`, `api_shared_at`); Admin mengeluarkan anggota biasa lewat permintaan yang dieksekusi Ketua (`remove_requests`); akses dicabut otomatis setelah share team hilang 3× sync (`purge_team_local`); `team_dissolve(delete_assets)` mengembalikan daftar kredensial yang perlu dirotasi; `TeamSyncReport.revoked_teams` ditampilkan setelah sync.
+- **Field vault Windows tidak lagi terbuang:** `db_meta_json`/`db_meta_updated_at` (metadata diagram DB, ikut sync terbaru-menang).
+- **Lihat kata sandi tersimpan dengan verifikasi (`RevealGuard.kt`, `SecretField`):** biometrik/PIN perangkat atau master password (`Vault::verify_password`, waktu-konstan), durasi 15 dtk–15 mnt di Pengaturan, dicabut saat vault dikunci, audit `secret.reveal`.
+- **Kamus CLI & shortcut (`CliDictionary.kt`):** port `CliDictionary.cs` Windows, entri bawaan + kustom, notasi teks → urutan byte terminal; tombol di toolbar terminal.
+- **Cek pembaruan paket server semua distro (`core/src/server_info.rs`):** apt, dnf/yum, zypper, pacman, apk, xbps, FreeBSD pkg; tampilan "Data lama", "Cek gagal", "Tidak didukung".
+- **Nama penyedia "GoCloud/Nextcloud"** di semua teks UI (identitas penyedia di core tidak diubah).
+- **Pengujian:** tes e2e `core/tests/team_nextcloud.rs` dan mock Nextcloud multi-user (`scripts/test-nextcloud-mock.py`) disalin dari Windows.
 
 ## 10. Pengujian
 

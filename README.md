@@ -3,7 +3,7 @@
 **Klien SSH native untuk Android (ponsel & tablet) dengan fokus keamanan** — terminal SSH, SFTP + editor teks auto-upload, klien database, port forwarding, API Client, Manajemen Team, dan alat jaringan dalam satu aplikasi. Satu vault terenkripsi yang kompatibel penuh dengan **GoShell Desktop** (`VAULT_SCHEMA = 3`), dengan sinkronisasi opsional lewat **Nextcloud / GoCloud** dan/atau **Google Drive (`appDataFolder`)**.
 
 > Lisensi MIT — lihat [LICENSE](LICENSE) dan [NOTICE.md](NOTICE.md).
-> Versi terbaru: **v1.1.1 (`versionCode = 111`)** · Paket: `id.my.elkhair.goshell` · Lihat [docs/STATUS.md](docs/STATUS.md).
+> Versi terbaru: **v1.1.2 (`versionCode = 112`)** · Paket: `id.my.elkhair.goshell` · Lihat [docs/STATUS.md](docs/STATUS.md).
 
 ## Fitur Utama
 
@@ -24,7 +24,7 @@ Rincian arsitektur & riwayat rilis: [docs/RANCANGAN-ANDROID.md](docs/RANCANGAN-A
 ## Struktur
 
 ```text
-core/              goshell-core v1.1.1 (Rust): vault v3, SSH/SFTP, forward, tools, DB, Team, sync, audit (UniFFI)
+core/              goshell-core v1.1.2 (Rust): vault v3, SSH/SFTP, forward, tools, DB, Team, sync, audit (UniFFI)
 apps/android/      Aplikasi Android (Kotlin + Jetpack Compose + Material 3 + Termux terminal-emulator)
 scripts/           build-core-android.ps1 (cargo-ndk + uniffi-bindgen) & skrip uji
 docs/              Rancangan, status, kebijakan privasi Android, dan catatan tindak lanjut

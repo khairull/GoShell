@@ -1,8 +1,16 @@
-# Status Implementasi — GoShell Android v1.1.1
+# Status Implementasi — GoShell Android v1.1.2
 
-Diperbarui: **2026-11-30** · Branch: `android` · Tag terakhir: `android-v1.1.1` (`versionCode = 111`) · Crate `goshell-core`: `1.1.1`
+Diperbarui: **2026-12-11** · Branch: `android` · Versi kerja: `1.1.2` (`versionCode = 112`, belum ditandai) · Tag terakhir: `android-v1.1.1` · Crate `goshell-core`: `1.1.2`
 
 Legenda: ✅ selesai & teruji · 🟡 terkompilasi, belum diuji penuh di semua skenario · ⬜ belum dikerjakan
+
+> **Evaluasi tiga platform (2026-12-10):** saran prioritas & rancangan, termasuk tindakan khusus Android (rilis 1.1.2 agar field vault tidak hilang, schema 4, keystore wajib) ada di [SARAN-PRIORITAS-RANCANGAN.md](SARAN-PRIORITAS-RANCANGAN.md).
+
+> **Ringkasan verifikasi v1.1.2 (2026-12-11):**
+> - Core `team.rs` setara branch `windows` sebelum schema 4 fase A (`419d0be^`, Windows 0.8.7): sync Team dua arah (`apply_master_bundle(merge)`, `local_is_newer`, `keep_absent`, `api_shared_at`), pencabutan akses (`remove_requests`, `pending_removals`, `missing_share_syncs`/`REVOKE_AFTER_MISSING = 3`, `purge_team_local`), `team_dissolve(delete_assets)` & `TeamSyncReport.revoked_teams`. Satu-satunya beda: galat 429 GoCloud dipetakan ke `CoreError::Cloud` (Android belum punya varian `RateLimited`).
+> - Field vault baru `db_meta_json`/`db_meta_updated_at` (ikut sync, terbaru menang) + `Vault::verify_password` — field Windows tidak lagi terbuang saat Android menyimpan vault.
+> - Rust core: `cargo test --lib` **49/49 lulus**; e2e `tests/team_nextcloud.rs` (Ketua/Admin/anggota, cabut, bubar — disalin dari Windows) dan `tests/sync_nextcloud.rs` **lulus** dengan mock `scripts/test-nextcloud-mock.py` versi Windows (multi-user + OCS Share).
+> - Native library `libgoshell_core.so` dibangun ulang (rilis, 3 ABI: `arm64-v8a`, `armeabi-v7a`, `x86_64`) + binding Kotlin dibuat ulang (`scripts/build-core-android.ps1 -Release`). Gradle `testDebugUnitTest` lulus (`SudoGuardTest` 22/22, `RevealGuardAndCliTest` 3/3) dan `assembleDebug` berhasil. Build rilis bertanda tangan & uji di perangkat **belum**.
 
 > **Ringkasan verifikasi v1.1.1 (`ca85a9c`):**
 > - Rust core: `vault::tests` (11/11 lulus) + `team::tests::data_team_tidak_menimpa_milik_pribadi_dan_mematikan_agent_x11` (lulus); native library `libgoshell_core.so` dibangun rilis LTO untuk 3 ABI (`arm64-v8a`, `armeabi-v7a`, `x86_64`).
@@ -47,10 +55,12 @@ Legenda: ✅ selesai & teruji · 🟡 terkompilasi, belum diuji penuh di semua s
 |---|---|---|
 | Daftar Host + Status Online (TCP ping + ms) + badge `TEAM` | ✅ | `HostsScreen.kt` (`netTcpProbe`) |
 | SFTP + Editor Teks Auto-Upload (`≤ 1 MB`) | ✅ | `SftpScreen.kt` (2 panel di tablet) |
-| Manajemen Team via Nextcloud (Ketua / Admin / Anggota, review usulan, proteksi data pribadi) | ✅ | `core/src/team.rs` (v0.7.7) + `TeamScreen.kt`; `agent_forwarding` & `x11_forwarding` dipaksa mati untuk host team |
+| Manajemen Team via Nextcloud (Ketua / Admin / Anggota, review usulan, proteksi data pribadi) | ✅ | `core/src/team.rs` (setara Windows 0.8.7, sebelum schema 4) + `TeamScreen.kt`; sync dua arah, Admin mengeluarkan anggota (dieksekusi Ketua), pencabutan akses otomatis, bubarkan dengan pilihan aset + daftar kredensial untuk dirotasi; `agent_forwarding` & `x11_forwarding` dipaksa mati untuk host team |
 | API Client ringan (koleksi & environment `api_store_json` dari Desktop) | ✅ | `ApiClientScreen.kt` (2 panel di tablet) |
 | Klien Database (7 engine + SQLite) + ekspor CSV & JSON | ✅ | `DatabaseScreen.kt` (2 panel di tablet) |
-| Info Server live + Cek Pembaruan Paket Server Linux | ✅ | `ServerInfoScreen.kt` (`check_server_updates`) |
+| Info Server live + Cek Pembaruan Paket Server Linux | ✅ | `ServerInfoScreen.kt` (`check_server_updates`); v1.1.2: semua distro (apt/dnf/yum/zypper/pacman/apk/xbps/pkg), status "Data lama", "Cek gagal", "Tidak didukung" |
+| Lihat kata sandi tersimpan dengan verifikasi (RevealGuard) | 🟡 | `core/RevealGuard.kt` + `SecretField` di `HostEditor`/`DatabaseScreen`; biometrik/PIN perangkat atau master password (`verify_password`), durasi 15 dtk–15 mnt di Pengaturan, dicabut saat vault dikunci, 5× salah = jeda 30 dtk, audit `secret.reveal`; unit test JVM, belum diuji di perangkat |
+| Kamus CLI & shortcut terminal (bawaan + kustom) | 🟡 | `core/CliDictionary.kt` (port `CliDictionary.cs`, notasi `KeySequence`) + dialog di toolbar terminal; unit test JVM, belum diuji di perangkat |
 | Port Forwarding (`-L`, `-R`, `-D`) & Alat Jaringan (TCP ping, DNS, cek TLS) | ✅ | `ForwardsScreen.kt`, `ToolsScreen.kt` |
 
 ## Riwayat Tag Rilis Android
@@ -62,3 +72,4 @@ Legenda: ✅ selesai & teruji · 🟡 terkompilasi, belum diuji penuh di semua s
 | — | `1.0.2` | `102` | Vault skema v3, cadangan `.bak1`–`.bak5`, desain ulang login, split tablet *resizable*, proporsi ikon `#` |
 | `android-v1.1.0` | `1.1.0` | `110` | Team, Editor SFTP, API Client, DB ekspor CSV/JSON, Status Online Host, Cek Update Server, Tema Terminal, Broadcast, Session Recorder, Full Name/Email Nextcloud |
 | `android-v1.1.1` | `1.1.1` | `111` | Pengaman `SudoGuard` (+ 22 unit test JVM), proteksi data Team & forwarding (`team.rs` v0.7.7), crate `1.1.1`, timeout test Nextcloud 30 dtk |
+| — (belum ditandai) | `1.1.2` | `112` | Port Team Windows ≥ 0.8.2 (sync dua arah, pencabutan akses, bubarkan + aset), field `db_meta_*`, `verify_password` + lihat kata sandi terverifikasi, Kamus CLI, cek update server semua distro, teks "GoCloud/Nextcloud", tes e2e Team |
