@@ -77,6 +77,12 @@ goshell-linux/
 - **Target ABI:** Dibangun pada **Ubuntu 22.04 LTS (`glibc 2.35`)** agar biner berjalan mulus di Ubuntu 22.04/24.04/26.04 dan Debian 12/13.
 - **Dependensi Runtime `.deb`:** `Depends: libwebkit2gtk-4.1-0, libgtk-3-0`, `Recommends: xdg-utils, libsecret-tools, xauth, wl-clipboard, xclip`.
 - **Format Paket:** `.deb` (`scripts/wsl-build-deb.sh`) dan `.AppImage` (`scripts/wsl-build-appimage.sh`) dengan checksum `SHA256SUMS-linux.txt`.
+- **Tanda tangan rilis:** `node scripts/rilis-linux.mjs --key <kunci-rilis> --base-url https://.../` membuat `SHA256SUMS-linux.txt.sig`
+  dan `latest-linux.json` (envelope `{"manifest","signature"}` untuk updater), dengan kunci Ed25519 dan namespace `goshell-release`
+  yang sama dengan `verify_release_signature` di core. Updater (`src-tauri/src/updater.rs`) hanya menawarkan paket dari manifest yang
+  tanda tangannya valid untuk kunci publik yang dikonfigurasi pengguna, lalu mencocokkan ukuran dan SHA-256 paket sebelum dipasang.
+- **CI:** `.gitlab-ci.yml` (branch `linux`) hanya menguji (`core:test`, `linux:frontend`, `linux:tauri`); paket dan tanda tangan
+  dibuat lokal karena butuh rahasia.
 
 ---
 

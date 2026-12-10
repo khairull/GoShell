@@ -485,6 +485,21 @@ mod signature_tests {
         assert!(verify_manifest(&public, envelope.to_string().as_bytes(), "linux-amd64").is_err());
         assert!(verify_manifest("ssh-ed25519 invalid", body.as_bytes(), "linux-amd64").is_err());
     }
+
+    /// Envelope buatan `scripts/rilis-linux.mjs` (ssh-keygen -Y sign, kunci uji sekali pakai yang privatnya sudah dibuang)
+    /// diterima updater apa adanya; byte yang diubah ditolak.
+    #[test]
+    fn envelope_dari_skrip_rilis_diterima_updater() {
+        let public = include_str!("../tests/fixtures/kunci-rilis-uji.pub");
+        let body = include_str!("../tests/fixtures/latest-linux-uji.json");
+        let (m, p) = verify_manifest(public, body.as_bytes(), "linux-amd64").unwrap();
+        assert_eq!(m.product, "id.my.elkhair.goshell");
+        assert_eq!(m.version, "0.9.0");
+        assert_eq!(p.url, "https://contoh.test/rilis/linux/GoShell_0.9.0_amd64.deb");
+        assert_eq!(p.size, 2048);
+        let tampered = body.replace("fixture uji", "fixture ujI");
+        assert!(verify_manifest(public, tampered.as_bytes(), "linux-amd64").is_err());
+    }
 }
 
 fn verify_installer_bytes(bytes: &[u8], payload: &Payload) -> ApiResult<()> {

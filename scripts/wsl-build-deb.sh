@@ -72,7 +72,10 @@ cp -f "$DEB_FILE" "$SRC_DIR/dist-deb/$DEB_BASENAME"
 (
   cd "$SRC_DIR/dist-deb"
   sha256sum "$DEB_BASENAME" > SHA256SUMS-linux.txt
+  # Tanda tangan lama tidak berlaku lagi untuk checksum baru: hapus agar tidak ada pasangan yang tidak cocok
+  rm -f SHA256SUMS-linux.txt.sig latest-linux.json
   cat SHA256SUMS-linux.txt
 )
 
 echo "=== Paket installer siap di: $SRC_DIR/dist-deb/$DEB_BASENAME ==="
+echo "=== Belum ditandatangani. Untuk rilis: node scripts/rilis-linux.mjs --key <kunci-rilis> --base-url <https://.../> ==="

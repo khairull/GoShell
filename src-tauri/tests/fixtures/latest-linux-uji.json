@@ -1,0 +1,4 @@
+{
+  "manifest": "{\"product\":\"id.my.elkhair.goshell\",\"version\":\"0.9.0\",\"notes\":\"fixture uji\",\"platforms\":{\"linux-amd64\":{\"url\":\"https://contoh.test/rilis/linux/GoShell_0.9.0_amd64.deb\",\"sha256\":\"919e9991df8847d33bb8360557320fc8e42ba00390b3709831024d2e96d3d119\",\"size\":2048}}}",
+  "signature": "-----BEGIN SSH SIGNATURE-----\r\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgZUhjT2ptBuN+LSlP8jsAC+bdIx\r\ng8jPs1RsVymk6hXAEAAAAPZ29zaGVsbC1yZWxlYXNlAAAAAAAAAAZzaGE1MTIAAABTAAAA\r\nC3NzaC1lZDI1NTE5AAAAQO2wQCcb82T5EP3JhYpVf59eKEI2SZ2Vq05aT+xRme4klaU+gY\r\nZPo2L3kHoF4o14cFcX5977ceHIkBATfuMJ0Ag=\r\n-----END SSH SIGNATURE-----\r\n"
+}

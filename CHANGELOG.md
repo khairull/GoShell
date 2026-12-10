@@ -13,6 +13,39 @@ Seluruh perubahan penting untuk **GoShell Linux** (`id.my.elkhair.goshell`) dica
 - **Verifikasi (2026-12-10, Windows, Node 26):** `npm ci` bersih, `npm test` 27/27 lolos (lewat `npm` maupun `sh`),
   `npm run check` (svelte-check) 0 error/0 peringatan.
 
+### Ditambahkan — CI GitLab untuk branch `linux` (Tahap 3, L8)
+- `.gitlab-ci.yml` baru, satu stage `test`, berjalan untuk push ke `linux`, merge request, dan tag `*-linux`:
+  - `core:test` (`rust:1`): `cargo test --locked -p goshell-core --lib`.
+  - `linux:frontend` (`node:22`): `npm ci`, `npm run check`, `npm test`.
+  - `linux:tauri` (`rust:1` + WebKitGTK 4.1, GTK 3, AppIndicator, librsvg, libsecret, libudev): `cargo test --locked -p goshell`
+    dengan `dist/index.html` kosong.
+- **Tidak ada rahasia di CI** dan CI **tidak** membangun `.deb`: paket butuh OAuth client Google yang disuntikkan saat build lokal,
+  dan rilis tetap ditandatangani lokal (§3.3). Job `core:kompat` (probe lintas core) belum dibuat karena butuh branch `windows`
+  dan `android`.
+- `.gitignore`: `/.cargo-home/` dan `/.npm/` (cache CI).
+- **Belum diverifikasi di GitLab:** ketersediaan runner di `gitlab.gorontaloprov.go.id` belum dicek; YAML hanya diurai lokal.
+  Perintah job `linux:tauri` diuji di WSL `goshell-ubuntu` (22/22 lolos), `linux:frontend` di Windows (29/29), `core:test` di
+  Windows (69/69).
+
+### Ditambahkan — tanda tangan rilis Linux (Tahap 3, L9)
+- **Masalah:** `SHA256SUMS-linux.txt` tidak bertanda tangan, dan belum ada alat untuk membuat manifest yang dibaca updater
+  (`src-tauri/src/updater.rs` sudah hanya menerima envelope `{"manifest","signature"}` yang diverifikasi `verify_release_signature`).
+- **Baru:** `scripts/rilis-linux.mjs` membuat dari paket `.deb`:
+  `SHA256SUMS-linux.txt`, `SHA256SUMS-linux.txt.sig` (`ssh-keygen -Y sign -n goshell-release`), dan `latest-linux.json`
+  (envelope manifest untuk updater: `product`, `version`, `notes`, `platforms.linux-amd64.{url,sha256,size}`). Keduanya memakai
+  kunci Ed25519 dan namespace yang sama dengan core (`release.rs`), lalu diverifikasi ulang dengan `ssh-keygen -Y verify`.
+  Opsi `--verify-only` memeriksa berkas rilis yang sudah ada. Pemeriksaan: nama paket `GoShell_<x.y.z>_<arch>.deb` tanpa
+  prerelease, header `.deb`, ukuran 1 KB–256 MB (batas updater), `--base-url` HTTPS tanpa kredensial dan diakhiri `/`,
+  kunci dari proyek lain ditolak (`assertNewSigningKey`), dan `<kunci>.pub` wajib ada.
+- `scripts/wsl-build-deb.sh` menghapus `SHA256SUMS-linux.txt.sig` dan `latest-linux.json` lama saat membangun ulang (checksum baru
+  membatalkan tanda tangan lama) dan menampilkan perintah penandatanganan.
+- **Tes:** `tests/rilis-linux.test.mjs` (kunci uji sekali pakai: format envelope, kunci lain, manifest diubah, paket diubah,
+  URL tidak aman, kunci proyek lain). Tes Rust `updater::signature_tests::envelope_dari_skrip_rilis_diterima_updater` memakai
+  fixture `src-tauri/tests/fixtures/latest-linux-uji.json` + `kunci-rilis-uji.pub` yang dibuat skrip ini (kunci privatnya dibuang),
+  jadi format Node ↔ Rust dijamin cocok.
+- **Belum:** kunci rilis Ed25519 untuk Linux belum dibuat, sehingga 0.8.3 belum bertanda tangan. Updater juga belum punya alamat
+  dan kunci publik bawaan (pengguna mengisinya di panel Pembaruan).
+
 ### Tes — perilaku core yang menjadi standar lintas platform (Tahap 2, L1)
 Tidak ada perubahan perilaku; tes baru mengunci perilaku yang sudah ada agar tidak mundur saat core disatukan.
 - `vault::tests::audit_key_dari_remote_disimpan_dan_sama_antarperangkat` — `audit_key` dari perangkat lain menandai
