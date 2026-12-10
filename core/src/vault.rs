@@ -503,9 +503,7 @@ impl Vault {
         if let Some(dir) = p.parent() {
             fs::create_dir_all(dir)?;
         }
-        let tmp = p.with_extension("tmp");
-        fs::write(&tmp, out)?;
-        fs::rename(&tmp, p)?;
+        audit::write_private_atomic(p, out.as_bytes())?;
         Ok(n)
     }
 }
@@ -886,19 +884,46 @@ impl Vault {
     fn persist_with(&self, data: &VaultData, key: &Key, header: &Header) -> Result<(), CoreError> {
         if let Some(dir) = self.path.parent() {
             fs::create_dir_all(dir)?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o700));
+            }
         }
         let plain = Zeroizing::new(serde_json::to_vec(data)?);
         let blob = crypto::seal(key, header, &plain);
-        let tmp = self.path.with_extension("tmp");
+        let tmp = self.path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
         {
-            // Tulis + fsync sebelum rename: mati listrik di tengah jalan tidak meninggalkan vault kosong/terpotong
+            // Tulis + fsync sebelum rename: mati listrik di tengah jalan tidak meninggalkan vault kosong/terpotong.
+            // Nama sementara unik (`<vault>.<uuid>.tmp`, `create_new`, 0600 di Unix) agar dua penulisan tidak saling timpa.
             use std::io::Write;
-            let mut f = fs::File::create(&tmp)?;
-            f.write_all(&blob)?;
-            f.sync_all()?;
+            let mut opts = fs::OpenOptions::new();
+            opts.write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                opts.mode(0o600);
+            }
+            let written = (|| -> std::io::Result<()> {
+                let mut f = opts.open(&tmp)?;
+                f.write_all(&blob)?;
+                f.sync_all()
+            })();
+            if let Err(e) = written {
+                let _ = fs::remove_file(&tmp);
+                return Err(e.into());
+            }
         }
         self.rotate_backups_if_needed();
-        fs::rename(&tmp, &self.path)?;
+        if let Err(e) = fs::rename(&tmp, &self.path) {
+            let _ = fs::remove_file(&tmp);
+            return Err(e.into());
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&self.path, fs::Permissions::from_mode(0o600));
+        }
         Ok(())
     }
 
@@ -1030,6 +1055,20 @@ mod tests {
     fn tmp_path(name: &str) -> String {
         let p = std::env::temp_dir().join(format!("goshell-test-{name}-{}.goshell", uuid::Uuid::new_v4()));
         p.to_string_lossy().into_owned()
+    }
+
+    /// Berkas `<vault>.<uuid>.tmp` yang tertinggal di folder vault.
+    fn tmp_leftovers(vault_path: &str) -> Vec<PathBuf> {
+        let p = Path::new(vault_path);
+        let stem = p.file_stem().unwrap().to_string_lossy().into_owned();
+        fs::read_dir(p.parent().unwrap())
+            .unwrap()
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|f| {
+                let n = f.file_name().unwrap().to_string_lossy();
+                n.starts_with(&stem) && n.ends_with(".tmp")
+            })
+            .collect()
     }
 
     fn sample() -> Host {
@@ -1178,8 +1217,11 @@ mod tests {
         remote.change_password("rahasia123".into(), "rahasia-baru-123".into()).unwrap();
         let adopt_blob = remote.encrypted_blob().unwrap();
 
-        // Blokir penulisan: berkas sementara `vault.tmp` diganti folder sehingga `persist` gagal
-        let blok = Path::new(&path).with_extension("tmp");
+        // Blokir penulisan: berkas vault tujuan diganti folder sehingga rename di `persist` gagal secara pasti
+        // (nama sementara kini unik per penulisan, jadi tidak bisa diblokir lebih dulu)
+        let baseline = fs::read(&path).unwrap();
+        let blok = Path::new(&path).to_path_buf();
+        fs::remove_file(&blok).unwrap();
         fs::create_dir(&blok).unwrap();
         assert!(v.upsert_host(Host { label: "gagal".into(), ..sample() }).is_err());
         assert!(v.upsert_host(Host { label: "ubah".into(), ..h.clone() }).is_err());
@@ -1193,8 +1235,11 @@ mod tests {
         assert_eq!(v.db_meta(), None);
         assert!(v.verify_password("rahasia123".into()), "kunci aktif tidak boleh berganti bila berkas gagal ditulis");
 
+        assert!(tmp_leftovers(&path).is_empty(), "berkas sementara harus dihapus bila rename gagal");
+
         // Setelah penulisan pulih: operasi yang sama berhasil dan berkas sama dengan memori
         fs::remove_dir(&blok).unwrap();
+        fs::write(&blok, baseline).unwrap();
         assert!(v.merge_remote(remote_blob).unwrap().local_changed);
         v.set_account_email(Some("a@example.test".into())).unwrap();
         let reopened = Vault::unlock(path.clone(), "rahasia123".into()).unwrap();

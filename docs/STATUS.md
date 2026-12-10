@@ -6,6 +6,17 @@ Microsoft Store: **GoShell SSH Client** (`9NLMVVDMN0VZ`) — v0.7.7 terbit; **v0
 
 > **Evaluasi tiga platform (2026-12-10):** saran prioritas & rancangan lintas Windows/Android/Linux (kompatibilitas vault & schema 4, penyatuan core, CI GitLab, rilis bertanda tangan, paritas fitur) ada di [SARAN-PRIORITAS-RANCANGAN.md](SARAN-PRIORITAS-RANCANGAN.md); hasil uji kompatibilitas vault di [UJI-KOMPAT-VAULT.md](UJI-KOMPAT-VAULT.md).
 
+### Belum dirilis — Header halaman tidak ikut menggulir (Windows, masukan pengguna)
+| Item | Status | Catatan |
+|---|---|---|
+| **Judul + toolbar tetap di atas, hanya daftar yang menggulir** (`Core/Ui.cs` `Ui.Page`) | ✅ 89/89 tes C#; diuji di app Debug | 2026-12-10. Sebelumnya header ada di dalam `ScrollViewer`, jadi judul, ringkasan ("33 server · 33 online"), tombol ikon, kotak cari dan "+ Baru" ikut hilang saat daftar panjang digulir. Kini `Ui.Page(header, isi)` = Grid `Auto,*`: header di baris atas, `ScrollViewer` hanya membungkus isi; jarak awal sama dengan tata letak lama. Dipakai di Hosts, Keychain, Port Forwarding, SFTP (pemilih server), Database (daftar koneksi), Snippets, Agen AI, Known Hosts, Logs, Audit (filter ikut tetap), Team (belum terhubung / belum ada team). Team berisi, Kamus CLI dan API Client sudah begitu sebelumnya; Akun dan Tentang tidak punya toolbar, jadi dibiarkan. Hosts: header dirender ulang di `Border` tetap, jadi posisi gulir terjaga saat ganti layout/urutan/filter/cari. Uji (vault demo + 30 host dari CSV, UI Automation): judul tetap di posisi yang sama dari 0% sampai 100% gulir di Hosts, Agen AI, Known Hosts, Audit; halaman lain isinya muat tanpa gulir |
+
+### Belum dirilis — Standar penulisan berkas di core (mengikuti core Linux)
+| Item | Status | Catatan |
+|---|---|---|
+| **Berkas sementara unik saat menyimpan vault** (`core/src/vault.rs` `persist_with`) | ✅ core 63/63, kompat tidak berubah (6 masalah lama, rincian identik) | 2026-12-10. Sebelumnya selalu menulis ke `vault.tmp` (nama tetap) → dua penulisan bisa saling timpa dan sisa berkas lama ikut ter-rename. Kini `<vault>.<uuid>.tmp` dibuat `create_new` (0600 di Unix, folder 0700), `sync_all`, lalu rename; berkas sementara dihapus bila tulis/rename gagal. Sama dengan `persist_with` core Linux. Tes `tulis_gagal_memori_tidak_berubah` kini memblokir penulisan dengan mengganti berkas vault tujuan menjadi folder dan memeriksa tidak ada sisa `*.tmp`. Signature UniFFI tidak berubah; DLL core ikut dibangun ulang saat build installer berikutnya. Android diperbaiki di worktree terpisah `goshell-android-tulis-atomik` (branch `perbaikan/tulis-atomik-core`) |
+| **Ekspor known_hosts & CSV audit ditulis atomik** (`core/src/audit.rs` `write_private_atomic`, `vault.rs` `export_known_hosts_file`) | ✅ tes `audit::tests::tulis_atomik_privat` | Helper disalin dari core Linux (commit `61cc91c`): `.<nama>.<uuid>.tmp` di folder yang sama, `create_new`, 0600 di Unix, `sync_all`, rename, dihapus bila gagal. Sebelumnya `<berkas>.tmp` bernama tetap (`ekspor.csv` & `ekspor.txt` sama-sama memakai `ekspor.tmp`) |
+
 ### v0.8.7 — Kompatibilitas vault lintas platform (core)
 | Item | Status | Catatan |
 |---|---|---|
