@@ -178,7 +178,7 @@ Windows adalah **acuan** format vault dan calon rumah core bersama (`main`/`core
 
 | # | Tindakan | Prioritas | Catatan |
 |---|---|---|---|
-| W1 | Commit uji kompatibilitas vault: `core/tests/compat_vault.rs`, `core/tests/compat/`, `core/tests/fixtures/vault_kompat/`, `scripts/uji-kompat-vault.ps1`, [UJI-KOMPAT-VAULT.md](UJI-KOMPAT-VAULT.md) | P3 | Berkas sudah dibuat 2026-12-09, belum di-commit. Fixture memakai rahasia palsu |
+| W1 | ✅ 2026-12-10 (`5a500a9`, `23360df`) — uji kompatibilitas vault: `core/tests/compat_vault.rs`, `core/tests/compat/`, `core/tests/fixtures/vault_kompat/`, `scripts/uji-kompat-vault.ps1`, [UJI-KOMPAT-VAULT.md](UJI-KOMPAT-VAULT.md) | P3 | Fixture memakai rahasia palsu |
 | W2 | ✅ 2026-12-10 — aturan schema (§3.1) ditulis di doc `VAULT_SCHEMA` (`core/src/model.rs`) dan `CLAUDE.md` | P2 | Tes `fixture_mencakup_semua_field_vault` sudah menjaga cakupan fixture |
 | W3 | ✅ 2026-12-10 — `merge_data`: penyalinan `audit_key` dihitung sebagai `local_changed`; tes karakterisasi diganti `audit_key_dari_remote_langsung_disimpan` + `audit_key_lokal_bertahan` | P2 | Disamakan dengan Linux; Android menyusul (A3) |
 | W4 | ✅ 2026-12-10 — pola `staged` (memori & kunci aktif tidak berubah bila tulis gagal) di `mutate`, `merge_data` (+ fungsi bebas `merge_into`), `adopt_remote` (`persist_with`), `upsert_host`, `delete_host`, `rename_key`, `delete_key`, `set_account_email`, `push_key`, `audit_key`; tes `tulis_gagal_memori_tidak_berubah` | P2 | Disamakan dengan `goshell-linux/crates/goshell-core/src/vault.rs`; Android belum |

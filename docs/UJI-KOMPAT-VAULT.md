@@ -156,7 +156,7 @@ mengenal field-nya.** Alasannya:
 Bila keputusan bersama adalah **tidak** menaikkan schema, minimal rilis Android 1.1.2 secepatnya dan catat bahwa
 Android ≤ 1.1.1 merusak data diagram DB & Team bila dipakai bersama Windows ≥ 0.8.x / Linux ≥ 0.8.3.
 
-## 5. Usulan perbaikan per platform (belum dikerjakan)
+## 5. Usulan perbaikan per platform (✅ = sudah dikerjakan; status 2026-12-10)
 
 ### Windows (`goshell/core`)
 1. ✅ (2026-12-10, doc `VAULT_SCHEMA` & CLAUDE.md) Aturan tertulis di `model.rs`/CLAUDE.md: setiap field baru di `VaultData` atau record tersinkron → naikkan
