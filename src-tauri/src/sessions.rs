@@ -176,6 +176,7 @@ pub struct OpenTerminal {
 
 #[tauri::command]
 pub async fn terminal_open(
+    app: tauri::AppHandle,
     state: State<'_, Runtime>,
     request: OpenTerminal,
     output: Channel<WireEvent>,
@@ -186,6 +187,7 @@ pub async fn terminal_open(
         .as_ref()
         .and_then(|id| work.vault.hosts().into_iter().find(|h| &h.id == id))
         .map(|h| h.label)
+        .or_else(|| agent_label(&request.kind))
         .unwrap_or_else(|| request.kind.clone());
     let id = request.request_id;
     if uuid::Uuid::parse_str(&id).is_err() {
@@ -217,6 +219,8 @@ pub async fn terminal_open(
         id: id.clone(),
     };
     let mut sudo_guard = None;
+    #[cfg(target_os = "linux")]
+    let mut agent_launch: Option<crate::agent::glue::Launch> = None;
     let (backend, mut events) = if request.kind == "ssh" {
         let mut target = work.target(
             request
@@ -304,6 +308,25 @@ pub async fn terminal_open(
                 .await
                 .map_err(|_| ApiError::new("serial", "Pembukaan serial gagal"))??;
         (Backend::Serial(session), events)
+    } else if let Some(agent) = request.kind.strip_prefix("agent:") {
+        // AGEN-AI: tab Agen AI — CLI agen di PTY lokal dengan env bridge
+        #[cfg(target_os = "linux")]
+        {
+            let (session, events, launch) = crate::agent::glue::launch_agent(
+                &state,
+                &app,
+                agent,
+                request.cols,
+                request.rows,
+            )?;
+            agent_launch = Some(launch);
+            (Backend::Local(session), events)
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = (agent, &app);
+            return Err(ApiError::new("platform", "Agen AI hanya tersedia di Linux"));
+        }
     } else {
         let shell = request.kind;
         let (session, events) = tokio::task::spawn_blocking(move || {
@@ -347,6 +370,10 @@ pub async fn terminal_open(
             return Err(ApiError::new("cancelled", "Pembukaan sesi dibatalkan"));
         }
         sessions.insert(id.clone(), entry.clone());
+    }
+    #[cfg(target_os = "linux")]
+    if let Some(launch) = agent_launch {
+        launch.attach(&id, &work);
     }
     drop(opening);
     let event_id = id.clone();
@@ -673,5 +700,20 @@ pub async fn terminal_sudo_respond(
             .await
             .map_err(|e| w.error(e)),
         _ => Ok(()),
+    }
+}
+
+/// Judul tab Agen AI (`agent:<id>`), atau None untuk jenis tab lain.
+fn agent_label(kind: &str) -> Option<String> {
+    #[cfg(target_os = "linux")]
+    {
+        kind.strip_prefix("agent:")
+            .and_then(crate::agent::launcher::label_of)
+            .map(str::to_string)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = kind;
+        None
     }
 }

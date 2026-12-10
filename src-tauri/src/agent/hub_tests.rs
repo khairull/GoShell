@@ -685,3 +685,45 @@ async fn baca_layar_tersaring_dan_tab_agen_lain_ditolak() {
 fn id_tab_pendek() {
     assert_eq!(tab_id("3F2504E0-4F89-11D3-9A0C-0305E82C3301"), "t3f2504");
 }
+
+/// Rantai sungguhan: PTY lokal (seperti tab agen) → biner `goshell-bridge` turunannya → socket → hub. Dilewati bila
+/// `GOSHELL_BRIDGE_BIN` kosong.
+#[tokio::test]
+async fn tab_agen_pty_sungguhan_memanggil_alat_lewat_bridge() {
+    let Some(bin) = std::env::var_os("GOSHELL_BRIDGE_BIN") else {
+        eprintln!("GOSHELL_BRIDGE_BIN kosong — dilewati");
+        return;
+    };
+    let e = Env::new().await;
+    let ctx = e.bridge.register("claude", "Claude Code");
+    e.hub.add_agent(ctx.clone(), Some("tab-pty".into()), None);
+    let env = vec![
+        ("GOSHELL_BRIDGE_PIPE".to_string(), e.bridge.socket_path().to_string_lossy().into_owned()),
+        ("GOSHELL_BRIDGE_TOKEN".to_string(), ctx.token.clone()),
+        ("GOSHELL_BRIDGE_AGENT".to_string(), "claude".to_string()),
+        ("BRIDGE".to_string(), bin.to_string_lossy().into_owned()),
+    ];
+    let cwd = tempfile::tempdir().unwrap();
+    let (term, mut events) = crate::local::LocalTerminal::open_command(
+        "/bin/sh",
+        &["-c".into(), "\"$BRIDGE\" call daftar_server; echo SELESAI-$?; pwd".into()],
+        &env,
+        Some(cwd.path()),
+        120,
+        40,
+    )
+    .unwrap();
+    ctx.set_root_pid(term.pid());
+    let mut out = Vec::new();
+    while let Ok(Some(ev)) = tokio::time::timeout(Duration::from_secs(10), events.recv()).await {
+        match ev {
+            goshell_core::ShellEvent::Data(d) => out.extend(d),
+            goshell_core::ShellEvent::Closed { .. } => break,
+        }
+    }
+    let out = String::from_utf8_lossy(&out);
+    assert!(out.contains("4 server") && out.contains("web-01"), "{out}");
+    assert!(out.contains("SELESAI-0"), "{out}");
+    assert!(out.contains(&cwd.path().to_string_lossy().into_owned()), "folder kerja agen: {out}");
+    e.bridge.shutdown();
+}

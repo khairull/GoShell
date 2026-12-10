@@ -18,3 +18,4 @@ client_secret_*.json
 *.key
 /.cargo-home/
 /.npm/
+/src-tauri/binaries/

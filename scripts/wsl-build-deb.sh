@@ -44,10 +44,13 @@ fi
 echo "=== Membangun paket produksi Tauri (.deb) pada Ubuntu 22.04 LTS (glibc 2.35) ==="
 # Versi paket: GOSHELL_VERSION (opsional, mis. build uji tanpa mengubah berkas versi) atau "version" di tauri.conf.json.
 VERSION="${GOSHELL_VERSION:-$(node -p "require('./src-tauri/tauri.conf.json').version")}"
+# AGEN-AI: goshell-bridge ikut dipaket di samping biner aplikasi (/usr/bin/goshell-bridge)
+bash scripts/siapkan-bridge.sh
+BRIDGE_CFG='"bundle":{"externalBin":["binaries/goshell-bridge"]}'
 if [ -n "${GOSHELL_VERSION:-}" ]; then
-  npx tauri build --bundles deb --config "{\"version\":\"$VERSION\"}"
+  npx tauri build --bundles deb --config "{\"version\":\"$VERSION\",$BRIDGE_CFG}"
 else
-  npx tauri build --bundles deb
+  npx tauri build --bundles deb --config "{$BRIDGE_CFG}"
 fi
 
 DEB_DIR="$CARGO_TARGET_DIR/release/bundle/deb"
@@ -65,6 +68,10 @@ dpkg-deb -I "$DEB_FILE"
 
 echo "=== Isi Paket .deb (dpkg-deb -c) ==="
 dpkg-deb -c "$DEB_FILE"
+if ! dpkg-deb -c "$DEB_FILE" | grep -Eq "[ /]usr/bin/goshell-bridge$"; then
+  echo "ERROR: /usr/bin/goshell-bridge tidak ada di paket" >&2
+  exit 1
+fi
 
 mkdir -p "$SRC_DIR/dist-deb"
 DEB_BASENAME="$(basename "$DEB_FILE")"

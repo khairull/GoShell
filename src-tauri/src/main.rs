@@ -71,6 +71,15 @@ fn main() {
             // Bersihkan sisa berkas sementara relay SFTP antar server dari sesi sebelumnya
             let _ = std::fs::remove_dir_all(data_dir.join("sftp-relay"));
             app.manage(state::Runtime::new(data_dir));
+            // AGEN-AI: cabut entri MCP Antigravity sisa GoShell yang tertutup tidak wajar
+            #[cfg(target_os = "linux")]
+            if agent::glue::AgentRuntime::enabled() {
+                if let Some(home) = std::env::var_os("HOME") {
+                    std::thread::spawn(move || {
+                        agent::launcher::cleanup_stale_agy_entry(std::path::Path::new(&home))
+                    });
+                }
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

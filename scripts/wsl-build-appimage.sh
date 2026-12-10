@@ -35,7 +35,9 @@ if [ -z "${GOSHELL_GOOGLE_CLIENT_ID:-}" ] && [ -f "$OAUTH_ENV" ]; then
 fi
 
 echo "=== Membangun paket portabel AppImage (.AppImage) pada Ubuntu 22.04 LTS ==="
-NO_STRIP=true npx tauri build --bundles appimage
+# AGEN-AI: goshell-bridge ikut dipaket di samping biner aplikasi
+bash scripts/siapkan-bridge.sh
+NO_STRIP=true npx tauri build --bundles appimage --config '{"bundle":{"externalBin":["binaries/goshell-bridge"]}}'
 
 APP_DIR="$CARGO_TARGET_DIR/release/bundle/appimage"
 APP_FILE="$(ls -1 "$APP_DIR"/*.AppImage 2>/dev/null | head -n 1 || true)"

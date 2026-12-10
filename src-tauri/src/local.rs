@@ -104,6 +104,19 @@ mod linux_pty {
             rows: u32,
         ) -> ApiResult<(Arc<Self>, mpsc::Receiver<ShellEvent>)> {
             let (exe, extra_args) = resolve_shell(shell)?;
+            Self::open_command(&exe, &extra_args, &[], None, cols, rows)
+        }
+
+        /// Jalankan program sembarang di PTY baru (AGEN-AI: CLI agen dengan env bridge & folder kerja sendiri).
+        pub fn open_command(
+            exe: &str,
+            extra_args: &[String],
+            extra_env: &[(String, String)],
+            cwd: Option<&Path>,
+            cols: u32,
+            rows: u32,
+        ) -> ApiResult<(Arc<Self>, mpsc::Receiver<ShellEvent>)> {
+            let exe = exe.to_string();
             let ws = libc::winsize {
                 ws_col: cols.clamp(1, 1000) as u16,
                 ws_row: rows.clamp(1, 1000) as u16,
@@ -129,7 +142,7 @@ mod linux_pty {
             let c_exe = CString::new(exe.as_str())
                 .map_err(|_| ApiError::new("invalid", "Path shell tidak valid"))?;
             let mut c_args = vec![c_exe.clone()];
-            for a in &extra_args {
+            for a in extra_args {
                 if let Ok(ca) = CString::new(a.as_str()) {
                     c_args.push(ca);
                 }
@@ -157,12 +170,20 @@ mod linux_pty {
             if std::env::var_os("COLORTERM").is_none() {
                 env_pairs.push(CString::new("COLORTERM=truecolor").unwrap());
             }
+            for (k, v) in extra_env {
+                let prefix = format!("{k}=");
+                env_pairs.retain(|e| !e.to_bytes().starts_with(prefix.as_bytes()));
+                if let Ok(cs) = CString::new(format!("{k}={v}")) {
+                    env_pairs.push(cs);
+                }
+            }
             let mut envp: Vec<*const libc::c_char> = env_pairs.iter().map(|s| s.as_ptr()).collect();
             envp.push(std::ptr::null());
 
-            let home_dir = std::env::var("HOME")
-                .ok()
-                .and_then(|h| CString::new(h).ok());
+            let home_dir = match cwd {
+                Some(d) => CString::new(d.to_string_lossy().into_owned()).ok(),
+                None => std::env::var("HOME").ok().and_then(|h| CString::new(h).ok()),
+            };
 
             let pid = unsafe { libc::fork() };
             if pid < 0 {
@@ -278,6 +299,11 @@ mod linux_pty {
                 .map_err(ApiError::from)?;
 
             Ok((Arc::new(Self { inner, input }), events))
+        }
+
+        /// PID proses utama PTY (pemimpin grup proses).
+        pub fn pid(&self) -> u32 {
+            self.inner.child_pid.max(0) as u32
         }
 
         pub fn resize(&self, cols: u32, rows: u32) {

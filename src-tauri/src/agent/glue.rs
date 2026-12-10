@@ -290,3 +290,87 @@ pub fn agent_interrupt(state: State<'_, Runtime>, session_id: String) -> ApiResu
     }
     Ok(())
 }
+
+// ---------------------------------------------------------------- peluncuran tab agen
+
+/// Agen yang baru diluncurkan di PTY lokal, belum ditautkan ke ID sesi tab. Bila tidak ditautkan (pembukaan tab
+/// gagal), token dicabut dan konfigurasi MCP dibersihkan.
+pub struct Launch {
+    rt: Arc<AgentRuntime>,
+    ctx: Arc<super::bridge::AgentCtx>,
+    cleanup: Option<super::launcher::Cleanup>,
+}
+
+impl Launch {
+    /// Tautkan tab agen `sid`: menutup tab ini = kill switch agen.
+    pub fn attach(mut self, sid: &str, work: &Workspace) {
+        let cleanup = self.cleanup.take();
+        let on_stop: Option<Box<dyn FnOnce() + Send>> =
+            cleanup.map(|c| Box::new(move || c.run()) as Box<dyn FnOnce() + Send>);
+        self.rt
+            .hub
+            .add_agent(self.ctx.clone(), Some(sid.to_string()), on_stop);
+        work.vault.audit(
+            "ai.agent.start".into(),
+            self.ctx.label.clone(),
+            format!("socket {}", self.rt.bridge.socket_path().display()),
+            true,
+        );
+    }
+}
+
+impl Drop for Launch {
+    fn drop(&mut self) {
+        if let Some(c) = self.cleanup.take() {
+            c.run();
+            self.rt.bridge.revoke(&self.ctx);
+        }
+    }
+}
+
+/// Luncurkan CLI agen (`claude` / `codex` / `antigravity`) di PTY lokal dengan env bridge. Dipanggil dari
+/// `terminal_open` untuk jenis tab `agent:<id>`.
+pub fn launch_agent(
+    state: &Runtime,
+    app: &AppHandle,
+    agent: &str,
+    cols: u32,
+    rows: u32,
+) -> ApiResult<(
+    Arc<crate::local::LocalTerminal>,
+    tokio::sync::mpsc::Receiver<goshell_core::ShellEvent>,
+    Launch,
+)> {
+    let label = super::launcher::label_of(agent)
+        .ok_or_else(|| ApiError::new("agent", format!("Agen tidak dikenal: {agent}")))?;
+    let rt = state.agent(app)?;
+    let paths =
+        super::launcher::Paths::detect(&state.data_dir).map_err(|e| ApiError::new("agent", e))?;
+    let ctx = rt.bridge.register(agent, label);
+    let agy_active =
+        agent == "antigravity" && rt.hub.snapshot().iter().any(|a| a.agent == "antigravity");
+    let plan = match paths.plan(agent, rt.bridge.socket_path(), &ctx.token, agy_active) {
+        Ok(p) => p,
+        Err(e) => {
+            rt.bridge.revoke(&ctx);
+            return Err(ApiError::new("agent", e));
+        }
+    };
+    let env: Vec<(String, String)> = plan.env.clone().into_iter().collect();
+    let launch = Launch {
+        rt,
+        ctx: ctx.clone(),
+        cleanup: Some(plan.cleanup.clone()),
+    };
+    let (term, events) = crate::local::LocalTerminal::open_command(
+        &plan.exe.to_string_lossy(),
+        &plan.args,
+        &env,
+        Some(&plan.cwd),
+        cols,
+        rows,
+    )?;
+    // Bridge hanya menerima proses turunan tab ini
+    ctx.set_root_pid(term.pid());
+    Ok((term, events, launch))
+}

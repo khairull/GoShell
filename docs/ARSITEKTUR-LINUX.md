@@ -74,6 +74,9 @@ goshell-linux/
    - Setiap perintah agen lewat kartu persetujuan (kedaluwarsa 5 menit = ditolak) dan diketik di tab server yang
      terlihat. Penanda selesai OSC 133 bernonce dibaca di backend (`agent/stream.rs`; di Windows oleh `term.js`).
      Mengunci vault atau menutup aplikasi mencabut semua agen.
+   - Tab agen (`agent:<id>`) menjalankan CLI agen resmi di PTY lokal (`agent/launcher.rs`). Konfigurasi global pengguna
+     tidak diubah, kecuali entri `goshell` di `~/.gemini/config/mcp_config.json` untuk Antigravity (dicabut saat agen
+     berhenti; entri lain dibiarkan). `goshell-bridge` dipasang di `/usr/bin` oleh paket .deb/.AppImage.
 
 ---
 

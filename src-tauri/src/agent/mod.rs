@@ -7,5 +7,6 @@
 pub mod bridge;
 pub mod glue;
 pub mod hub;
+pub mod launcher;
 pub mod proctree;
 pub mod stream;

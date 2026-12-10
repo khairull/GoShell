@@ -21,7 +21,8 @@ goshell-core = { path = "../crates/goshell-core" }
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros", "net", "io-util", "process", "fs"] }
 tokio-util = { version = "0.7", features = ["rt"] }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+# preserve_order: konfigurasi MCP Antigravity milik pengguna ditulis ulang tanpa mengubah urutan entri lain
+serde_json = { version = "1", features = ["preserve_order"] }
 uuid = { version = "1", features = ["v4"] }
 zeroize = "1"
 aes-gcm = "0.10"

@@ -35,6 +35,28 @@ Seluruh perubahan penting untuk **GoShell Linux** (`id.my.elkhair.goshell`) dica
 - **Verifikasi (2026-12-10, Windows, Node 26):** `npm ci` bersih, `npm test` 27/27 lolos (lewat `npm` maupun `sh`),
   `npm run check` (svelte-check) 0 error/0 peringatan.
 
+### Ditambahkan — Agen AI, bagian 4: peluncur tab agen (Tahap 5, L10)
+- `src-tauri/src/agent/launcher.rs` — padanan `AgentLauncher.cs`: tab jenis `agent:claude` / `agent:codex` /
+  `agent:antigravity` menjalankan CLI agen resmi (login milik CLI-nya sendiri) di PTY lokal, dengan env
+  `GOSHELL_BRIDGE_PIPE` (path socket) / `_TOKEN` / `_AGENT` dan folder kerja `<data>/agent/<agen>` (0700) berisi
+  petunjuk `CLAUDE.md` / `AGENTS.md` / `GEMINI.md` (teks sama dengan Windows). PID PTY dicatat sebagai akar verifikasi
+  bridge; menutup tab agen = kill switch.
+  - Claude Code: konfigurasi MCP per peluncuran `mcp-<token8>.json` (0600, dihapus saat agen berhenti) +
+    `--disallowedTools Bash(ssh:*) Bash(scp:*) Bash(sftp:*) Bash(rsync:*)`.
+  - Codex: server MCP lewat `-c mcp_servers.goshell.*` (hanya sesi itu; `~/.codex/config.toml` tidak diubah).
+  - Antigravity: hanya entri `goshell` di `~/.gemini/config/mcp_config.json` yang ditambahkan/dicabut; entri lain, urutan,
+    dan izin berkas dipertahankan; berkas JSON rusak tidak ditimpa; entri `goshell` buatan pengguna (bukan
+    `goshell-bridge`) dan milik jendela GoShell lain yang masih hidup dibiarkan; sisa crash dibersihkan saat aplikasi
+    mulai. Satu tab Antigravity per aplikasi.
+  - Program dicari di PATH lalu folder instal umum (`~/.local/bin`, `~/.claude/local`, `~/.npm-global/bin`, …) karena
+    aplikasi desktop sering mendapat PATH pendek; pesan jelas bila belum terpasang.
+- `local.rs`: `LocalTerminal::open_command` (program, argumen, env tambahan, folder kerja) dan `pid()`.
+- **Paket:** `scripts/siapkan-bridge.sh` membangun `goshell-bridge` rilis sebagai `externalBin` Tauri; skrip .deb dan
+  .AppImage memasangnya di `/usr/bin/goshell-bridge` (paket .deb gagal dibangun bila biner itu tidak ada).
+- **Tes:** 6 tes peluncur (program belum terpasang, konfigurasi Claude/Codex, penyuntingan konfigurasi Antigravity yang
+  menjaga entri lain, berkas rusak, pembersihan sisa crash) + uji rantai sungguhan PTY → `goshell-bridge` → socket →
+  hub. WSL: `cargo test -p goshell` 67/67.
+
 ### Ditambahkan — Agen AI, bagian 3: hub eksekusi perintah (Tahap 5, L10)
 - `src-tauri/src/agent/hub.rs` — padanan `AgentHub.cs`: alat `daftar_server` (label saja; OS non-POSIX, milik Team,
   tersambung, tab milik agen), `jalankan`, `baca_layar`, `status_tab` dengan alur dan teks hasil yang sama dengan
