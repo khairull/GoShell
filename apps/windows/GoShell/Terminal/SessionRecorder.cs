@@ -303,6 +303,7 @@ internal sealed class SessionRecorder : IDisposable
             const int chunk = 64 * 1024;
             ulong index = 0;
             using var gcm = new AesGcm(key, 16);
+            Span<byte> len = stackalloc byte[4];
             for (var off = 0; off < bytes.Length || index == 0; off += chunk)
             {
                 var n = Math.Min(chunk, bytes.Length - off);
@@ -311,7 +312,6 @@ internal sealed class SessionRecorder : IDisposable
                 var ct = new byte[n];
                 var tag = new byte[16];
                 gcm.Encrypt(nonce, bytes.AsSpan(off, n), ct, tag, Aad(header, index, final));
-                Span<byte> len = stackalloc byte[4];
                 BinaryPrimitives.WriteUInt32LittleEndian(len, (uint)n);
                 fs.Write(len); fs.Write(nonce); fs.Write(ct); fs.Write(tag);
                 index++;

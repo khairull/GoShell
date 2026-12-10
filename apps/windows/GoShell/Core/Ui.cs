@@ -184,6 +184,8 @@ internal static class Ui
         b.Resources["ButtonBackgroundPointerOver"] = Theme.Ink(0.08);
         b.Resources["ButtonBackgroundPressed"] = Theme.Ink(0.12);
         ToolTipService.SetToolTip(b, tip);
+        // Tombol ikon tanpa teks: nama untuk pembaca layar & UI Automation diambil dari tooltip
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(b, tip);
         b.Click += (_, _) => click();
         return b;
     }

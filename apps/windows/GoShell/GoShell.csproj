@@ -19,7 +19,7 @@
     <LangVersion>latest</LangVersion>
     <ApplicationIcon>Assets\goshell.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <Version>0.8.7</Version>
+    <Version>0.9.0</Version>
     <Product>GoShell</Product>
     <Company>GoShell</Company>
     <!-- Kode binding hasil generate tidak perlu memicu warning -->
@@ -50,13 +50,13 @@
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.7.*" />
+    <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.7.260224002" />
     <!-- Terminal serial (COM) -->
-    <PackageReference Include="System.IO.Ports" Version="10.0.*" />
+    <PackageReference Include="System.IO.Ports" Version="10.0.16" />
     <!-- Script pre-request & tes API Client (JavaScript, sandbox tanpa akses CLR) -->
     <PackageReference Include="Jint" Version="4.18.2" />
     <PackageReference Include="YamlDotNet" Version="16.3.0" />
-    <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.26100.*" />
+    <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.26100.9457" />
   </ItemGroup>
 
   <ItemGroup>
