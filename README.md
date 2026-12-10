@@ -14,7 +14,7 @@ Paket `.deb` dibangun di atas **Ubuntu 22.04 LTS (`glibc 2.35`)** tanpa ketergan
 
 ## Ringkasan Fitur Utama
 
-### 1. Vault Terenkripsi & Keamanan (`VAULT_SCHEMA = 3`)
+### 1. Vault Terenkripsi & Keamanan (`VAULT_SCHEMA = 4`, fase A)
 - Enkripsi **Argon2id + XChaCha20-Poly1305** dengan rotasi cadangan otomatis `.bak1`–`.bak5` dan izin berkas ketat POSIX (`0600` berkas / `0700` direktori).
 - Kompatibel penuh dengan **GoShell Windows (`v0.8.2`)** dan **GoShell Android (`v1.1.1`)** melalui **GoCloud / Nextcloud** (Login Flow v2) maupun **Google Drive** (`appDataFolder` OAuth Desktop PKCE).
 - **Auto-Lock Idle** (`0 / 5 / 15 / 30 / 60` menit) di Pengaturan.

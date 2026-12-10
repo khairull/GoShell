@@ -13,7 +13,7 @@ goshell-linux/
 ├── crates/goshell-core/    # Pustaka inti Rust (lintas platform, 65+ unit test)
 │   └── src/
 │       ├── crypto.rs       # Argon2id + XChaCha20-Poly1305, zeroize
-│       ├── vault.rs        # Penyimpanan VAULT_SCHEMA = 3 & rotasi .bak1–.bak5
+│       ├── vault.rs        # Penyimpanan VAULT_SCHEMA = 4 (fase A: baca 4, tulis ≤ 3) & rotasi .bak1–.bak5
 │       ├── model.rs        # Host, SshKey, Snippet, DbConnection, PortForward, ApiStore
 │       ├── ssh.rs          # Klien SSH murni (russh) + Jump Host + Proxy
 │       ├── sftp*.rs        # SFTP client, tree, resumable transfer

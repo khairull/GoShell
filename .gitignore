@@ -19,3 +19,5 @@ client_secret_*.json
 /.cargo-home/
 /.npm/
 /src-tauri/binaries/
+# Fixture uji kompatibilitas vault (password uji publik, bukan data pengguna)
+!/crates/goshell-core/tests/fixtures/vault_kompat/*.goshell

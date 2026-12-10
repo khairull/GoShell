@@ -1,4 +1,4 @@
-//! GoShell Linux shared Rust core (`VAULT_SCHEMA = 3`). Lihat NOTICE.md.
+//! GoShell Linux shared Rust core (`VAULT_SCHEMA = 4`, fase A: dibaca, belum ditulis). Lihat NOTICE.md.
 pub mod ai;
 mod api_store;
 mod audit;

@@ -334,8 +334,17 @@ export function getRevealDurationMs(): number {
   return 60_000;
 }
 
+/** Pesan seragam ketiga platform untuk `VaultTooNew` (docs/SARAN-PRIORITAS-RANCANGAN.md §3.1); vault lokal tidak diubah. */
+export const VAULT_TOO_NEW_MESSAGE =
+  'Vault dibuat versi GoShell yang lebih baru — perbarui aplikasi. Vault di perangkat ini tidak diubah.';
+
 export function errorText(error: unknown): string {
   if (typeof error === 'string') return error;
+  if (error && typeof error === 'object' && 'code' in error && error.code === 'vault_too_new') {
+    const detail = 'message' in error ? String(error.message) : '';
+    const skema = /skema (\d+), didukung (\d+)/.exec(detail);
+    return skema ? `${VAULT_TOO_NEW_MESSAGE} (skema ${skema[1]}, didukung ${skema[2]})` : VAULT_TOO_NEW_MESSAGE;
+  }
   if (error && typeof error === 'object' && 'message' in error) return String(error.message);
   return 'Operasi tidak dapat diselesaikan.';
 }

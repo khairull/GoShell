@@ -2044,7 +2044,8 @@ pub(crate) fn is_member_readonly(d: &VaultData, team_id: Option<&str>) -> bool {
 }
 
 fn ensure_identity(d: &mut VaultData) -> TeamIdentity {
-    d.schema = d.schema.max(crate::model::VAULT_SCHEMA);
+    // Tingkat fitur, BUKAN `VAULT_SCHEMA` (fase A schema 4: dibaca tapi belum pernah ditulis — doc `VAULT_SCHEMA`).
+    d.schema = d.schema.max(crate::model::SCHEMA_TEAM);
     if let Some(id) = d.team_identity.clone() {
         return id;
     }
@@ -4205,5 +4206,159 @@ mod tests {
             "budi@go.id"
         );
         assert_eq!(format_user_display("sso-51", "  ", ""), "sso-51");
+    }
+
+    // ------------------------------------------------------------------ schema 4 fase A (doc `VAULT_SCHEMA`)
+
+    /// Batas tulis selama fase A schema 4 (lihat juga `FASE_A_TULIS_MAKS` di tes vault.rs).
+    const FASE_A_TULIS_MAKS: u32 = 3;
+
+    fn data_kaya() -> VaultData {
+        serde_json::from_str(include_str!("../tests/fixtures/vault_kompat/sumber/a.json")).unwrap()
+    }
+
+    /// `ensure_identity` (titik tulis schema Team) menaikkan ke tingkat fitur `SCHEMA_TEAM`, bukan `VAULT_SCHEMA`,
+    /// dan tidak pernah menurunkan schema.
+    #[test]
+    fn fase_a_ensure_identity_menulis_tingkat_fitur_team() {
+        use crate::model::{SCHEMA_TEAM, VAULT_SCHEMA};
+        assert!(SCHEMA_TEAM <= FASE_A_TULIS_MAKS && SCHEMA_TEAM < VAULT_SCHEMA);
+        for s in 0..=FASE_A_TULIS_MAKS {
+            let mut d = VaultData {
+                schema: s,
+                ..Default::default()
+            };
+            let id = ensure_identity(&mut d);
+            assert_eq!(
+                d.schema,
+                s.max(SCHEMA_TEAM),
+                "identitas baru, schema awal {s}"
+            );
+            assert_eq!(
+                ensure_identity(&mut d).created_at,
+                id.created_at,
+                "identitas yang ada dipakai ulang"
+            );
+            assert_eq!(d.schema, s.max(SCHEMA_TEAM));
+            let mut d = data_kaya();
+            d.schema = s;
+            ensure_identity(&mut d);
+            assert_eq!(
+                d.schema,
+                s.max(SCHEMA_TEAM),
+                "identitas sudah ada, schema awal {s}"
+            );
+        }
+        // vault schema 4 (dari core fase B) tidak diturunkan
+        let mut d = VaultData {
+            schema: 4,
+            ..Default::default()
+        };
+        ensure_identity(&mut d);
+        assert_eq!(d.schema, 4);
+    }
+
+    /// Penjaga regresi fase A untuk operasi Team yang bisa dijalankan luring dan menyentuh data Team — termasuk
+    /// field yang baru akan menaikkan schema ke 4 di fase B (`pending_removals`, `api_shared_at`,
+    /// `remove_requests`): berkas vault tidak pernah bertuliskan `schema` > 3.
+    #[test]
+    fn fase_a_operasi_team_tidak_menulis_schema_4() {
+        use crate::model::SCHEMA_TEAM;
+        let pw = "rahasia-panjang-1";
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let akun = NextcloudAccount {
+            server: "https://cloud.example.test".into(),
+            login_name: "pemilik".into(),
+            app_password: "x".into(),
+        };
+        for s in 0..=FASE_A_TULIS_MAKS {
+            for kaya in [false, true] {
+                let path = std::env::temp_dir()
+                    .join(format!(
+                        "goshell-test-fase-a-team-{}.goshell",
+                        uuid::Uuid::new_v4()
+                    ))
+                    .to_string_lossy()
+                    .into_owned();
+                let v = Vault::create(path.clone(), pw.into()).unwrap();
+                v.mutate(|d| {
+                    *d = if kaya {
+                        data_kaya()
+                    } else {
+                        VaultData::default()
+                    };
+                    d.schema = s;
+                    Ok(())
+                })
+                .unwrap();
+                let cek = |v: &Vault, op: &str| {
+                    let skema = v.read_data(|d| d.schema);
+                    assert!(
+                        skema <= FASE_A_TULIS_MAKS,
+                        "schema {s} kaya={kaya} / {op}: {skema} > {FASE_A_TULIS_MAKS}"
+                    );
+                    assert!(
+                        skema >= s,
+                        "schema {s} kaya={kaya} / {op}: schema turun ke {skema}"
+                    );
+                };
+                // Langkah pertama team_create / team_join / team_sync_all
+                v.mutate(|d| Ok(ensure_identity(d))).unwrap();
+                cek(&v, "ensure_identity");
+                if !kaya {
+                    // keanggotaan team datang dari luar (mis. join/merge) tanpa menyentuh schema
+                    v.mutate(|d| {
+                        d.teams = data_kaya().teams;
+                        Ok(())
+                    })
+                    .unwrap();
+                }
+                // Paket pembaruan Admin berisi `remove_requests` (field fase B) diterapkan
+                let bundle = TeamBundle {
+                    team_id: "t-1".into(),
+                    team_name: "Tim Infra".into(),
+                    epoch: 2,
+                    updated_at: now_ms(),
+                    snippets: vec![snip("fase-a-s", "dari-paket", None, now_ms(), false)],
+                    is_admin_update: true,
+                    remove_requests: vec!["budi".into()],
+                    ..Default::default()
+                };
+                v.mutate(|d| apply_master_bundle(d, "t-1", bundle, true))
+                    .unwrap();
+                cek(&v, "apply_master_bundle (remove_requests)");
+                // `api_shared_json`/`api_shared_at` (field fase B)
+                v.team_set_api_shared("t-1".into(), Some("{\"Requests\":[]}".into()))
+                    .unwrap();
+                cek(&v, "team_set_api_shared");
+                // Admin mengeluarkan anggota biasa → `pending_removals` (field fase B), luring
+                v.mutate(|d| {
+                    d.teams[0].role = TeamRole::Admin;
+                    Ok(())
+                })
+                .unwrap();
+                rt.block_on(v.clone().team_remove_member(
+                    "t-1".into(),
+                    "budi".into(),
+                    akun.clone(),
+                ))
+                .unwrap();
+                cek(&v, "team_remove_member (Admin → pending_removals)");
+                assert!(v.read_data(|d| d.teams[0].pending_removals.iter().any(|l| l == "budi")));
+                drop(v);
+                // Berkas (bukan memori) dibuka ulang
+                let ulang = Vault::unlock(path.clone(), pw.into()).unwrap();
+                assert_eq!(
+                    ulang.read_data(|d| d.schema),
+                    s.max(SCHEMA_TEAM),
+                    "schema {s} kaya={kaya}: schema akhir di berkas"
+                );
+                drop(ulang);
+                std::fs::remove_file(&path).ok();
+            }
+        }
     }
 }

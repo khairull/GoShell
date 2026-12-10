@@ -6,6 +6,26 @@ Seluruh perubahan penting untuk **GoShell Linux** (`id.my.elkhair.goshell`) dica
 
 ## [Belum dirilis]
 
+### Diubah — schema vault 4, fase A (Tahap 6, L2)
+- **Core sekarang membaca vault schema 4 tetapi belum pernah menulisnya** (`VAULT_SCHEMA = 4`), sama dengan core
+  Windows 1.2.0. Dengan begitu, vault yang nanti ditulis versi fase B tidak membuat Linux terkunci.
+- **Penanda schema yang ditulis tidak berubah.** Saat known host ditambahkan atau data Team dibuat, vault tetap ditandai
+  schema 3 (`SCHEMA_KNOWN_HOSTS`, `SCHEMA_TEAM`), bukan schema tertinggi yang bisa dibaca. Versi lama yang hanya mengenal
+  schema 3 (Android 1.1.1, Linux 0.8.3) tetap bisa membuka vault dari Linux.
+- Aturan schema lengkap disalin ke dokumentasi `VAULT_SCHEMA` di `model.rs`, sama dengan Windows.
+- **UI:** galat `vault_too_new` menampilkan pesan yang sama dengan platform lain: "Vault dibuat versi GoShell yang lebih
+  baru — perbarui aplikasi. Vault di perangkat ini tidak diubah." Angka schema ditampilkan di akhir pesan.
+- **Tes:**
+  - Tes `fase_a_*` di `vault.rs` dan `team.rs` disalin dari Windows. Tes ini memeriksa bahwa semua operasi tulis
+    (termasuk Team, `pending_removals`, `remove_requests`, `api_shared_at`) tidak pernah menulis schema > 3, dan bahwa
+    vault schema 4 bisa dibuka dan digabung tanpa schema-nya turun.
+  - Tes `vault_skema_lebih_baru_ditolak` diperketat: berkas lokal dan memori tidak berubah saat vault ditolak.
+  - `tests/compat_vault.rs`, `tests/compat/raw.rs`, dan fixture `tests/fixtures/vault_kompat/` disalin dari Windows
+    (`.gitignore` membuka pengecualian untuk fixture `.goshell` berpassword uji). Hasil: 11/11.
+  - `tests/vault-too-new.test.mjs`.
+- **Belum:** core Android masih `VAULT_SCHEMA = 3`. Fase B (titik tulis menulis 4) menunggu rilis fase A di ketiga
+  platform.
+
 ### Ditambahkan — paritas fungsi database dengan core Windows (L12)
 - **Batal kueri dihentikan di server.** Sebelumnya tombol Batal hanya membuat aplikasi berhenti menunggu: kueri tetap berjalan
   di server, dan koneksi MySQL bisa rusak karena kueri dihentikan di tengah jalan. Kini `DbSession::cancel` (port dari core
