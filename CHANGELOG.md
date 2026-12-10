@@ -35,6 +35,15 @@ Seluruh perubahan penting untuk **GoShell Linux** (`id.my.elkhair.goshell`) dica
 - **Verifikasi (2026-12-10, Windows, Node 26):** `npm ci` bersih, `npm test` 27/27 lolos (lewat `npm` maupun `sh`),
   `npm run check` (svelte-check) 0 error/0 peringatan.
 
+### Diperbaiki — SudoGuard tidak mengenali prompt kata sandi tanpa awalan `[sudo]`
+- Pola `generic_prompt_re` (`src-tauri/src/sudo_guard.rs`) memakai nama grup `u` dua kali — sah di .NET (asal port dari
+  `SudoGuard.cs` Windows) tetapi ditolak crate `regex`, sehingga `unwrap()` panik setiap kali prompt bukan `[sudo] …`
+  diperiksa. Panik tertangkap `catch_unwind` di `sessions.rs`, jadi terminal tidak macet, tetapi prompt `Password:` dan
+  `password for <user>:` tidak pernah memicu isi otomatis/konfirmasi. Pola kini memakai satu grup dengan arti yang sama.
+  Ditemukan lewat `cargo clippy` (lint `invalid_regex`), yang kini tidak lagi berhenti dengan error.
+- **Tes:** semua pola SudoGuard harus valid, pengenalan prompt tanpa awalan, `Password:` → konfirmasi,
+  `password for admin:` dari prompt rumah → diisi. WSL: `cargo test -p goshell` 38/38. Windows & Android tidak terdampak.
+
 ### Ditambahkan — Agen AI, bagian 2: bridge Unix socket (Tahap 5, L10)
 - `src-tauri/src/agent/bridge.rs` — Bridge Host Linux (padanan pipe di `AgentHub.cs`): JSON-RPC 2.0 per baris lewat
   Unix socket di `$XDG_RUNTIME_DIR/goshell/` (folder 0700 yang diperiksa pemilik & bukan symlink, socket 0600), batas

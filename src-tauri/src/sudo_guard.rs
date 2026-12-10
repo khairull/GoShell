@@ -60,7 +60,8 @@ fn generic_prompt_re() -> &'static Regex {
     static R: OnceLock<Regex> = OnceLock::new();
     R.get_or_init(|| {
         Regex::new(
-            r"(?i)^(?:password\s+for\s+(?P<u>[^:\s]+)|kata\s+sandi\s+untuk\s+(?P<u>[^:\s]+)|password)\s*:$",
+            // Satu grup `u` saja: crate regex menolak nama grup ganda (versi .NET di Windows membolehkannya)
+            r"(?i)^(?:(?:password\s+for|kata\s+sandi\s+untuk)\s+(?P<u>[^:\s]+)|password)\s*:$",
         )
         .unwrap()
     })
@@ -396,6 +397,57 @@ fn clean_line(l: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn semua_pola_regex_valid() {
+        let _ = (
+            ansi_strip(),
+            sudo_cmd_re(),
+            sudo_in_screen_re(),
+            nested_cmd_re(),
+            user_at_host_re(),
+        );
+        let _ = (explicit_prompt_re(), generic_prompt_re(), fail_re());
+    }
+
+    #[test]
+    fn prompt_tanpa_awalan_sudo_dikenali() {
+        assert_eq!(match_prompt("Password:"), Some(None));
+        assert_eq!(
+            match_prompt("password for admin:"),
+            Some(Some("admin".into()))
+        );
+        assert_eq!(
+            match_prompt("Kata sandi untuk budi :"),
+            Some(Some("budi".into()))
+        );
+        assert_eq!(
+            match_prompt("[sudo] password for admin:"),
+            Some(Some("admin".into()))
+        );
+        assert_eq!(match_prompt("Enter password for admin please:"), None);
+        assert_eq!(match_prompt("admin@web01:~$"), None);
+    }
+
+    #[test]
+    fn prompt_password_umum_minta_konfirmasi_atau_isi() {
+        // "Password:" tanpa nama user (mis. sudo dengan -p atau PAM lain) → minta konfirmasi, bukan diam
+        let mut g = SudoGuard::new("admin");
+        g.on_output(b"admin@web01:~$ ");
+        g.on_input(b"sudo whoami\r");
+        assert_eq!(
+            g.on_output(b"sudo whoami\r\nPassword: "),
+            SudoVerdict::Confirm
+        );
+        // "password for admin:" dari prompt rumah → diisi
+        let mut g = SudoGuard::new("admin");
+        g.on_output(b"admin@web01:~$ ");
+        g.on_input(b"sudo whoami\r");
+        assert_eq!(
+            g.on_output(b"sudo whoami\r\npassword for admin: "),
+            SudoVerdict::Fill
+        );
+    }
 
     #[test]
     fn fills_known_home_prompt_and_blocks_spoofed_or_nested() {
