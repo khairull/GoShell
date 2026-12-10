@@ -4,7 +4,39 @@ Seluruh perubahan penting untuk **GoShell Linux** (`id.my.elkhair.goshell`) dica
 
 ---
 
-## [0.8.3-linux] — 2026-12-06 (belum dirilis)
+## [Belum dirilis]
+
+### Diperbaiki — `npm test` lintas shell
+- Pola berkas tes di skrip `test` kini dikutip (`node --test "tests/*.test.mjs"`), sehingga glob selalu diekspansi oleh Node
+  (didukung sejak Node 21; proyek memakai Node 22 lewat `.node-version`), bukan oleh shell. Hasilnya sama di `sh`/`bash` Linux,
+  `cmd.exe`, dan PowerShell Windows. Folder `tests/ui` (Playwright) tetap tidak ikut.
+- **Verifikasi (2026-12-10, Windows, Node 26):** `npm ci` bersih, `npm test` 27/27 lolos (lewat `npm` maupun `sh`),
+  `npm run check` (svelte-check) 0 error/0 peringatan.
+
+---
+
+## [0.8.3-linux] — 2026-12-07
+
+Tag `v0.8.3-linux` menunjuk commit `065c935`; paket `dist-deb/GoShell_0.8.3_amd64.deb` + `SHA256SUMS-linux.txt` dibangun 2026-12-07.
+
+### Catatan versi
+- Commit `12d95a8` (2026-12-04) berjudul `feat(v0.8.4)`, tetapi **tidak ada rilis 0.8.4 untuk Linux**: commit itu dibuat sebelum
+  versi dinaikkan ke 0.8.3, dan seluruh isinya termasuk dalam **0.8.3-linux**. Berkas versi (`package.json`, `Cargo.toml`,
+  `tauri.conf.json`) memang 0.8.3.
+
+### Ditambahkan sejak 0.8.2-linux
+Ringkasan dari riwayat commit (rincian ada di pesan commit masing-masing):
+- **SFTP antar server**, **Terminal Auto-Reconnect**, **Snippets per-server**, dan **rate-limit RevealGuard** (`12d95a8`).
+- **Database Studio** bergaya TablePlus/DBeaver/Navicat (`d9e6613`), lalu impor koneksi DBeaver/DBX/TablePlus/Navicat,
+  Saved Queries, Visual EXPLAIN, impor CSV/JSON, SQL Dump, DBML, dan Table Designer (`c6ed7c0`).
+- Impor kunci **PEM/PKCS#8/PuTTY `.ppk`**, favorit & riwayat DB **terenkripsi di Vault**, tombol **Batal Kueri**,
+  **auto-lock 15 menit**, dan pengaman snippet (`25290a1`).
+- Halaman **Team** didesain ulang menjadi 5 tab seperti Windows, dan **konfirmasi konflik** sebelum menimpa berkas SFTP (`065c935`).
+- Nama lengkap akun GoCloud di sidebar dan baris Ketua di daftar Anggota Team (`e9335b1`).
+
+### Diperbaiki sejak 0.8.2-linux
+- Parsing `forwards_list.rules` dan field epoch di halaman Team (`95eff31`).
+- Kontras Mode Terang, dan kartu aset dari beberapa team digabung menjadi satu (`e965641`).
 
 ### Versi
 - Versi dinaikkan **0.8.2 → 0.8.3** di `package.json`, `package-lock.json`, `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json`,
