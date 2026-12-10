@@ -258,9 +258,22 @@ pub struct TeamMembership {
     pub reviews: Vec<TeamReviewRecord>,
     #[serde(default)]
     pub member_snapshots: Vec<MemberProposalSnapshot>,
+    /// (Admin) login anggota yang sudah dikeluarkan Admin dan menunggu dieksekusi Ketua Tim.
+    #[serde(default)]
+    pub pending_removals: Vec<String>,
+    /// (Anggota/Admin) berapa sync berturut-turut share folder team tidak ditemukan; lihat [`REVOKE_AFTER_MISSING`].
+    #[serde(default)]
+    pub missing_share_syncs: u32,
+    /// Waktu (ms) koleksi API bersama terakhir diubah — cegah paket Admin yang lama menimpa koleksi terbaru.
+    #[serde(default)]
+    pub api_shared_at: i64,
     pub updated_at: i64,
     pub deleted: bool,
 }
+
+/// Share folder team harus hilang pada sekian sync berturut-turut sebelum data team di perangkat ini dibersihkan,
+/// supaya gangguan sesaat di Nextcloud tidak menghapus apa pun.
+const REVOKE_AFTER_MISSING: u32 = 3;
 
 impl Record for TeamMembership {
     fn id(&self) -> &str { &self.id }
@@ -305,6 +318,10 @@ pub struct TeamBundle {
     /// True bila bundle ini adalah pembaruan aset team yang diusulkan oleh Admin (bukan usulan anggota biasa).
     #[serde(default)]
     pub is_admin_update: bool,
+    /// Pembaruan Admin: login anggota biasa yang diminta Admin untuk dikeluarkan. Ketua Tim yang mengeksekusi
+    /// (cabut share, hapus berkas kunci, rotasi kunci) karena hanya Ketua yang memegang folder & kunci tanda tangan.
+    #[serde(default)]
+    pub remove_requests: Vec<String>,
 }
 
 /// Koleksi API Client yang diterima dari sebuah team.
@@ -370,6 +387,8 @@ pub struct TeamSyncReport {
     pub new_proposals: u32,
     pub members_activated: u32,
     pub warnings: Vec<String>,
+    /// Nama team yang aksesnya dicabut (dibubarkan / dikeluarkan); data team-nya sudah dihapus dari perangkat ini.
+    pub revoked_teams: Vec<String>,
 }
 
 /// Satu perubahan keanggotaan aset pada team (dipakai untuk pengelolaan massal oleh ketua team).
@@ -939,7 +958,7 @@ async fn ocs_resolve_user(a: &NextcloudAccount, query: &str) -> Result<ResolvedU
     }
     if looks_email {
         return Err(team_err(format!(
-            "akun Nextcloud dengan email '{q}' tidak ditemukan di server ini. Pastikan email terdaftar di GoCloud atau gunakan username Nextcloud-nya."
+            "akun Nextcloud dengan email '{q}' tidak ditemukan di server ini. Pastikan email terdaftar di GoCloud/Nextcloud atau gunakan username Nextcloud-nya."
         )));
     }
     Ok(fallback())
@@ -1233,6 +1252,7 @@ fn build_master_bundle(d: &VaultData, team: &TeamMembership) -> TeamBundle {
         admin_logins,
         member_directory,
         is_admin_update: false,
+        remove_requests: Vec::new(),
     }
 }
 
@@ -1240,6 +1260,7 @@ fn build_member_proposal_bundle(d: &VaultData, team: &TeamMembership) -> TeamBun
     if team.role == TeamRole::Admin {
         let mut b = build_master_bundle(d, team);
         b.is_admin_update = true;
+        b.remove_requests = team.pending_removals.clone();
         return b;
     }
     let tid = Some(team.id.as_str());
@@ -1294,6 +1315,7 @@ fn build_member_proposal_bundle(d: &VaultData, team: &TeamMembership) -> TeamBun
         admin_logins: Vec::new(),
         member_directory: Vec::new(),
         is_admin_update: false,
+        remove_requests: Vec::new(),
     }
 }
 
@@ -1305,9 +1327,27 @@ fn owned_by_team(local_team: &Option<String>, local_proposed: &Option<String>, t
     local_team.as_deref() == Some(team_id) || local_proposed.as_deref() == Some(team_id)
 }
 
-fn apply_master_bundle(d: &mut VaultData, team_id: &str, bundle: TeamBundle) -> Result<bool, CoreError> {
+/// Toleransi selisih jam antar-perangkat saat menggabungkan data team dua arah (5 menit).
+const MERGE_SKEW_MS: i64 = 5 * 60 * 1000;
+
+/// Mode gabung dua arah (Admin menarik data ketua, atau ketua menerima pembaruan Admin): versi lokal yang lebih
+/// baru dari versi kiriman dipertahankan, supaya paket yang dibuat lebih dulu tidak me-revert editan terbaru.
+fn local_is_newer(merge: bool, local_ts: i64, incoming_ts: i64) -> bool {
+    merge && local_ts > incoming_ts
+}
+
+/// Mode gabung dua arah: item lokal yang tidak ada di paket hanya dianggap dicabut bila sudah ada sebelum paket
+/// dibuat. Item yang dibuat/diubah sesudahnya (mis. snippet baru milik Admin/ketua) tidak boleh ikut terhapus.
+fn keep_absent(merge: bool, local_ts: i64, bundle_ts: i64) -> bool {
+    merge && local_ts.saturating_add(MERGE_SKEW_MS) > bundle_ts
+}
+
+/// `merge == false`: paket ketua berlaku penuh (anggota biasa, bergabung pertama kali).
+/// `merge == true`: gabung dua arah antar-pengelola (Admin <-> ketua), lihat [`local_is_newer`] & [`keep_absent`].
+fn apply_master_bundle(d: &mut VaultData, team_id: &str, bundle: TeamBundle, merge: bool) -> Result<bool, CoreError> {
     let mut changed = false;
     let mut skipped = 0u32;
+    let bundle_ts = bundle.updated_at;
 
     // 1. Hosts (validasi semua host sebelum masuk ke vault!)
     let incoming_host_ids: HashSet<String> = bundle.hosts.iter().map(|h| h.id.clone()).collect();
@@ -1326,6 +1366,9 @@ fn apply_master_bundle(d: &mut VaultData, team_id: &str, bundle: TeamBundle) -> 
             continue;
         }
         if let Some(local) = d.hosts.iter_mut().find(|x| x.id == h.id) {
+            if local_is_newer(merge, local.updated_at, h.updated_at) {
+                continue;
+            }
             if h.strip_secrets && !h.deleted {
                 // Pertahankan kredensial lokal milik member
                 h.auth = local.auth;
@@ -1345,7 +1388,7 @@ fn apply_master_bundle(d: &mut VaultData, team_id: &str, bundle: TeamBundle) -> 
         }
     }
     // Item yang dicabut master dari team dihapus dari sisi member
-    for h in d.hosts.iter_mut().filter(|x| !x.deleted && x.team_id.as_deref() == Some(team_id) && !incoming_host_ids.contains(&x.id)) {
+    for h in d.hosts.iter_mut().filter(|x| !x.deleted && x.team_id.as_deref() == Some(team_id) && !incoming_host_ids.contains(&x.id) && !keep_absent(merge, x.updated_at, bundle_ts)) {
         h.touch(true);
         changed = true;
     }
@@ -1360,6 +1403,9 @@ fn apply_master_bundle(d: &mut VaultData, team_id: &str, bundle: TeamBundle) -> 
             continue;
         }
         if let Some(local) = d.keys.iter_mut().find(|x| x.id == k.id) {
+            if local_is_newer(merge, local.updated_at, k.updated_at) {
+                continue;
+            }
             if k.strip_secrets && !k.deleted {
                 k.private_key = local.private_key.clone();
                 k.passphrase = local.passphrase.clone();
@@ -1373,7 +1419,7 @@ fn apply_master_bundle(d: &mut VaultData, team_id: &str, bundle: TeamBundle) -> 
             changed = true;
         }
     }
-    for k in d.keys.iter_mut().filter(|x| !x.deleted && x.team_id.as_deref() == Some(team_id) && !incoming_key_ids.contains(&x.id)) {
+    for k in d.keys.iter_mut().filter(|x| !x.deleted && x.team_id.as_deref() == Some(team_id) && !incoming_key_ids.contains(&x.id) && !keep_absent(merge, x.updated_at, bundle_ts)) {
         k.touch(true);
         changed = true;
     }
@@ -1388,6 +1434,9 @@ fn apply_master_bundle(d: &mut VaultData, team_id: &str, bundle: TeamBundle) -> 
             continue;
         }
         if let Some(local) = d.snippets.iter_mut().find(|x| x.id == s.id) {
+            if local_is_newer(merge, local.updated_at, s.updated_at) {
+                continue;
+            }
             if *local != s {
                 *local = s;
                 changed = true;
@@ -1397,7 +1446,7 @@ fn apply_master_bundle(d: &mut VaultData, team_id: &str, bundle: TeamBundle) -> 
             changed = true;
         }
     }
-    for s in d.snippets.iter_mut().filter(|x| !x.deleted && x.team_id.as_deref() == Some(team_id) && !incoming_snip_ids.contains(&x.id)) {
+    for s in d.snippets.iter_mut().filter(|x| !x.deleted && x.team_id.as_deref() == Some(team_id) && !incoming_snip_ids.contains(&x.id) && !keep_absent(merge, x.updated_at, bundle_ts)) {
         s.touch(true);
         changed = true;
     }
@@ -1420,6 +1469,9 @@ fn apply_master_bundle(d: &mut VaultData, team_id: &str, bundle: TeamBundle) -> 
             continue;
         }
         if let Some(local) = d.forwards.iter_mut().find(|x| x.id == f.id) {
+            if local_is_newer(merge, local.updated_at, f.updated_at) {
+                continue;
+            }
             if *local != f {
                 *local = f;
                 changed = true;
@@ -1429,7 +1481,7 @@ fn apply_master_bundle(d: &mut VaultData, team_id: &str, bundle: TeamBundle) -> 
             changed = true;
         }
     }
-    for f in d.forwards.iter_mut().filter(|x| !x.deleted && x.team_id.as_deref() == Some(team_id) && !incoming_fwd_ids.contains(&x.id)) {
+    for f in d.forwards.iter_mut().filter(|x| !x.deleted && x.team_id.as_deref() == Some(team_id) && !incoming_fwd_ids.contains(&x.id) && !keep_absent(merge, x.updated_at, bundle_ts)) {
         f.touch(true);
         changed = true;
     }
@@ -1447,6 +1499,9 @@ fn apply_master_bundle(d: &mut VaultData, team_id: &str, bundle: TeamBundle) -> 
             continue;
         }
         if let Some(local) = d.databases.iter_mut().find(|x| x.id == c.id) {
+            if local_is_newer(merge, local.updated_at, c.updated_at) {
+                continue;
+            }
             if c.strip_secrets && !c.deleted {
                 c.password = local.password.clone();
             }
@@ -1459,7 +1514,7 @@ fn apply_master_bundle(d: &mut VaultData, team_id: &str, bundle: TeamBundle) -> 
             changed = true;
         }
     }
-    for c in d.databases.iter_mut().filter(|x| !x.deleted && x.team_id.as_deref() == Some(team_id) && !incoming_db_ids.contains(&x.id)) {
+    for c in d.databases.iter_mut().filter(|x| !x.deleted && x.team_id.as_deref() == Some(team_id) && !incoming_db_ids.contains(&x.id) && !keep_absent(merge, x.updated_at, bundle_ts)) {
         c.touch(true);
         changed = true;
     }
@@ -1467,8 +1522,11 @@ fn apply_master_bundle(d: &mut VaultData, team_id: &str, bundle: TeamBundle) -> 
     // 6. Koleksi API Client bersama, nama tampilan ketua, role Admin, & direktori anggota
     if let Some(t) = d.teams.iter_mut().find(|x| !x.deleted && x.id == team_id) {
         let mut meta_changed = false;
-        if t.api_shared_json != bundle.api_shared_json {
+        // Ketua menerima pembaruan Admin: koleksi API hanya diambil bila paket Admin lebih baru dari perubahan terakhir
+        let api_ok = !(merge && t.role == TeamRole::Master) || bundle_ts > t.api_shared_at;
+        if api_ok && t.api_shared_json != bundle.api_shared_json {
             t.api_shared_json = bundle.api_shared_json;
+            t.api_shared_at = bundle_ts;
             meta_changed = true;
         }
         if !bundle.master_display.is_empty() && t.master_display != bundle.master_display {
@@ -1502,6 +1560,16 @@ fn apply_master_bundle(d: &mut VaultData, team_id: &str, bundle: TeamBundle) -> 
                         joined_at: e.joined_at,
                     })
                     .collect();
+                // Admin: anggota yang sudah ia keluarkan tetap tampil "dikeluarkan" sampai Ketua mengeksekusinya
+                let mut next_members = next_members;
+                t.pending_removals.retain(|l| {
+                    next_members.iter().any(|m| m.login.eq_ignore_ascii_case(l) && m.status != TeamMemberStatus::Removed)
+                });
+                for m in next_members.iter_mut() {
+                    if t.pending_removals.iter().any(|l| l.eq_ignore_ascii_case(&m.login)) {
+                        m.status = TeamMemberStatus::Removed;
+                    }
+                }
                 if t.members != next_members {
                     t.members = next_members;
                     meta_changed = true;
@@ -1644,25 +1712,64 @@ fn ensure_identity(d: &mut VaultData) -> TeamIdentity {
     id
 }
 
-fn exposed_credentials(d: &VaultData, team_id: &str) -> Vec<String> {
+fn exposed_credentials(d: &VaultData, team: &TeamMembership) -> Vec<String> {
+    // Dihitung dari isi paket yang benar-benar dibagikan, termasuk host dependensi (jump host, host tunnel DB/forward)
+    // dan SSH key yang ikut otomatis. Item bertanda strip_secrets sudah dikosongkan kredensialnya oleh build_master_bundle.
+    let b = build_master_bundle(d, team);
     let mut list = Vec::new();
-    for h in d.hosts.iter().filter(|x| !x.deleted && x.team_id.as_deref() == Some(team_id) && !x.strip_secrets) {
+    for h in b.hosts.iter().filter(|x| !x.deleted) {
         if h.password.is_some() || h.proxy.as_ref().is_some_and(|p| p.password.is_some()) {
             let name = if h.label.is_empty() { &h.hostname } else { &h.label };
             list.push(format!("Host: {name} ({}@{})", h.username, h.hostname));
         }
     }
-    for k in d.keys.iter().filter(|x| !x.deleted && x.team_id.as_deref() == Some(team_id) && !x.strip_secrets) {
+    for k in b.keys.iter().filter(|x| !x.deleted) {
         if !k.private_key.is_empty() {
             list.push(format!("SSH Key: {} ({})", k.label, k.fingerprint));
         }
     }
-    for c in d.databases.iter().filter(|x| !x.deleted && x.team_id.as_deref() == Some(team_id) && !x.strip_secrets) {
+    for c in b.databases.iter().filter(|x| !x.deleted) {
         if c.password.is_some() {
             list.push(format!("Database: {} ({}:{})", c.label, c.host, c.port));
         }
     }
     list
+}
+
+/// Hapus semua data team dari vault perangkat ini (keluar / akses dicabut): item team ditandai terhapus (kredensialnya
+/// ikut dibuang saat disimpan), usulan ke team dibatalkan, dan kunci team dilupakan. Mengembalikan jumlah item team.
+fn purge_team_local(d: &mut VaultData, team_id: &str) -> usize {
+    let mut n = 0usize;
+    macro_rules! purge {
+        ($v:expr) => {
+            for x in $v.iter_mut() {
+                if x.team_id.as_deref() == Some(team_id) {
+                    if !x.deleted {
+                        n += 1;
+                    }
+                    x.touch(true);
+                } else if x.proposed_team_id.as_deref() == Some(team_id) {
+                    x.proposed_team_id = None;
+                    x.touch(false);
+                }
+            }
+        };
+    }
+    purge!(d.hosts);
+    purge!(d.keys);
+    purge!(d.snippets);
+    purge!(d.forwards);
+    purge!(d.databases);
+    if let Some(t) = d.teams.iter_mut().find(|x| x.id == team_id) {
+        t.team_key.clear();
+        t.prev_team_keys.clear();
+        t.member_snapshots.clear();
+        t.api_shared_json = None;
+        t.pending_removals.clear();
+        t.missing_share_syncs = 0;
+        t.touch(true);
+    }
+    n
 }
 
 // ---------------------------------------------------------------- API Sinkron (lokal) pada Vault
@@ -2022,6 +2129,7 @@ impl Vault {
                 .find(|x| !x.deleted && x.id == team_id && x.role.can_manage())
                 .ok_or_else(|| CoreError::Invalid { msg: "Hanya Ketua Tim atau Admin yang dapat membagikan koleksi API".into() })?;
             t.api_shared_json = json.filter(|s| !s.trim().is_empty());
+            t.api_shared_at = now_ms();
             t.last_pushed_hash = None;
             t.touch(false);
             Ok(())
@@ -2097,6 +2205,9 @@ impl Vault {
                 members: Vec::new(),
                 reviews: Vec::new(),
                 member_snapshots: Vec::new(),
+                pending_removals: Vec::new(),
+                missing_share_syncs: 0,
+                api_shared_at: 0,
                 last_pushed_hash: None,
                 api_shared_json: None,
                 updated_at: now_ms(),
@@ -2251,7 +2362,7 @@ impl Vault {
         }
         let (share, payload, mac_key) = matched.ok_or_else(|| {
             let diag = if total_shares == 0 {
-                format!("tidak ada folder share masuk di akun GoCloud '{}' — pastikan share dari master sudah masuk ke akun ini", account.login_name)
+                format!("tidak ada folder share masuk di akun GoCloud/Nextcloud '{}' — pastikan share dari master sudah masuk ke akun ini", account.login_name)
             } else if invite_files_tried == 0 {
                 format!("ditemukan {total_shares} share masuk ({team_shares_seen} folder team), tetapi belum ada berkas undangan yang terbaca")
             } else {
@@ -2322,6 +2433,9 @@ impl Vault {
                 members: Vec::new(),
                 reviews: Vec::new(),
                 member_snapshots: Vec::new(),
+                pending_removals: Vec::new(),
+                missing_share_syncs: 0,
+                api_shared_at: 0,
                 last_pushed_hash: None,
                 api_shared_json: None,
                 updated_at: now_ms(),
@@ -2329,7 +2443,7 @@ impl Vault {
             };
             upsert_by_id(&mut d.teams, t.clone());
             if let Some(bundle) = initial_bundle {
-                apply_master_bundle(d, &t.id, bundle)?;
+                apply_master_bundle(d, &t.id, bundle, false)?;
             }
             Ok(summarize_team(&t))
         })?;
@@ -2348,7 +2462,7 @@ impl Vault {
                 .collect()
         });
         if teams.is_empty() {
-            return Ok(TeamSyncReport { local_changed: false, new_proposals: 0, members_activated: 0, warnings: Vec::new() });
+            return Ok(TeamSyncReport { local_changed: false, new_proposals: 0, members_activated: 0, warnings: Vec::new(), revoked_teams: Vec::new() });
         }
 
         // Hanya cek endpoint /shares/pending bila ada anggota berstatus Pending pada team yang diketuai akun ini
@@ -2357,7 +2471,7 @@ impl Vault {
             .any(|t| t.role == TeamRole::Master && t.members.iter().any(|m| m.status == TeamMemberStatus::Pending));
         let shares = ocs_incoming_shares(&account, check_pending).await?;
         let identity = self.mutate(|d| Ok(ensure_identity(d)))?;
-        let mut report = TeamSyncReport { local_changed: false, new_proposals: 0, members_activated: 0, warnings: Vec::new() };
+        let mut report = TeamSyncReport { local_changed: false, new_proposals: 0, members_activated: 0, warnings: Vec::new(), revoked_teams: Vec::new() };
 
         for team in teams {
             match team.role {
@@ -2381,11 +2495,13 @@ impl Vault {
         member_login: String,
         account: NextcloudAccount,
     ) -> Result<Vec<String>, CoreError> {
-        let identity = self.mutate(|d| Ok(ensure_identity(d)))?;
-        let new_key: [u8; 32] = crypto::random();
-        let new_key_hex = crypto::hex(&new_key);
-
-        let (share_to_revoke, updated_team, bundle, exposed, caller_is_master) = self.mutate(|d| {
+        let is_master = self.read_data(|d| d.teams.iter().any(|t| !t.deleted && t.id == team_id && t.role == TeamRole::Master));
+        if is_master {
+            return self.remove_member_as_master(&team_id, &member_login, &account, None).await;
+        }
+        // Admin tidak memegang folder team maupun kunci tanda tangan Ketua, jadi pencabutan share, penghapusan berkas
+        // kunci, dan rotasi kunci dikerjakan Ketua Tim pada sync berikutnya (dikirim lewat `remove_requests`).
+        let (team_name, exposed) = self.mutate(|d| {
             let t = d
                 .teams
                 .iter_mut()
@@ -2394,59 +2510,26 @@ impl Vault {
             if member_login.eq_ignore_ascii_case(&t.master_login) {
                 return Err(CoreError::Invalid { msg: "Ketua Tim tidak dapat dihapus dari tim".into() });
             }
-            let caller_master = t.role == TeamRole::Master;
             let m = t
                 .members
                 .iter_mut()
                 .find(|m| m.login.eq_ignore_ascii_case(&member_login) && m.status != TeamMemberStatus::Removed)
                 .ok_or(CoreError::NotFound)?;
-            if !caller_master && m.role != TeamRole::Member {
+            if m.role != TeamRole::Member {
                 return Err(CoreError::Invalid { msg: "Admin tidak dapat menghapus Ketua Tim atau Admin lain".into() });
             }
-            let share_id = m.share_id.take();
             m.status = TeamMemberStatus::Removed;
-            m.invite_key_check = None;
-
-            if caller_master {
-                // Rotasi kunci team (epoch + 1); simpan kunci lama maks. 3 epoch untuk baca usulan transisi
-                t.prev_team_keys.push(TeamEpochKey { epoch: t.epoch, key_hex: t.team_key.clone() });
-                if t.prev_team_keys.len() > 3 {
-                    t.prev_team_keys.remove(0);
-                }
-                t.epoch += 1;
-                t.team_key = new_key_hex.clone();
+            let login = m.login.clone();
+            if !t.pending_removals.iter().any(|l| l.eq_ignore_ascii_case(&login)) {
+                t.pending_removals.push(login);
             }
-            t.member_snapshots.retain(|s| !s.member_login.eq_ignore_ascii_case(&member_login));
             t.last_pushed_hash = None;
             t.touch(false);
             let t_clone = t.clone();
-            let bundle = build_master_bundle(d, &t_clone);
-            let exposed = exposed_credentials(d, &team_id);
-            Ok((share_id, t_clone, bundle, exposed, caller_master))
+            Ok((t_clone.name.clone(), exposed_credentials(d, &t_clone)))
         })?;
-
-        if caller_is_master {
-            if let Some(sid) = share_to_revoke {
-                let _ = ocs_delete_share(&account, &sid).await;
-            }
-            let mhash = member_hash(&member_login);
-            let _ = nc_delete(&account, &format!("GoShell/teams/{}/invite-{mhash}.goshell", updated_team.folder_name)).await;
-            let _ = nc_delete(&account, &format!("GoShell/teams/{}/keys/{mhash}.json", updated_team.folder_name)).await;
-
-            // Bungkus ulang kunci baru untuk setiap member aktif yang tersisa
-            nc_mkcol_path(&account, &["GoShell", "teams", &updated_team.folder_name, "keys"]).await?;
-            for m in updated_team.members.iter().filter(|m| m.status == TeamMemberStatus::Active && !m.x25519_pk.is_empty()) {
-                let pkt = wrap_key_packet(&updated_team, &identity, &m.x25519_pk)?;
-                nc_put(&account, &format!("GoShell/teams/{}/keys/{}.json", updated_team.folder_name, member_hash(&m.login)), pkt).await?;
-            }
-
-            // Enkripsi ulang & unggah data.goshell dengan kunci baru
-            let env = seal_envelope("team_data", &updated_team.id, updated_team.epoch, &account.login_name, &identity, &updated_team.team_key, &bundle)?;
-            nc_put(&account, &format!("GoShell/teams/{}/data.goshell", updated_team.folder_name), env).await?;
-            audit::record("team.key_rotate", &updated_team.name, &format!("epoch={}", updated_team.epoch), true);
-        }
-
-        audit::record("team.remove", &member_login, &format!("team={} epoch={}", updated_team.name, updated_team.epoch), true);
+        let _ = account;
+        audit::record("team.remove_request", &member_login, &format!("team={team_name}; menunggu Ketua Tim merotasi kunci"), true);
         Ok(exposed)
     }
 
@@ -2461,29 +2544,9 @@ impl Vault {
             let name = t.name.clone();
             let sid = t.outbox_share_id.take();
             let short = t.id[..8].to_string();
-            t.touch(true);
 
             // Hapus semua record lokal milik team ini & batalkan usulan ke team ini
-            for h in d.hosts.iter_mut() {
-                if h.team_id.as_deref() == Some(&team_id) { h.touch(true); }
-                else if h.proposed_team_id.as_deref() == Some(&team_id) { h.proposed_team_id = None; h.touch(false); }
-            }
-            for k in d.keys.iter_mut() {
-                if k.team_id.as_deref() == Some(&team_id) { k.touch(true); }
-                else if k.proposed_team_id.as_deref() == Some(&team_id) { k.proposed_team_id = None; k.touch(false); }
-            }
-            for s in d.snippets.iter_mut() {
-                if s.team_id.as_deref() == Some(&team_id) { s.touch(true); }
-                else if s.proposed_team_id.as_deref() == Some(&team_id) { s.proposed_team_id = None; s.touch(false); }
-            }
-            for f in d.forwards.iter_mut() {
-                if f.team_id.as_deref() == Some(&team_id) { f.touch(true); }
-                else if f.proposed_team_id.as_deref() == Some(&team_id) { f.proposed_team_id = None; f.touch(false); }
-            }
-            for c in d.databases.iter_mut() {
-                if c.team_id.as_deref() == Some(&team_id) { c.touch(true); }
-                else if c.proposed_team_id.as_deref() == Some(&team_id) { c.proposed_team_id = None; c.touch(false); }
-            }
+            purge_team_local(d, &team_id);
             Ok((name, sid, short))
         })?;
 
@@ -2496,40 +2559,134 @@ impl Vault {
         Ok(())
     }
 
-    /// Master membubarkan team: cabut semua share, hapus folder team di Nextcloud, kembalikan record master ke pribadi.
-    pub async fn team_dissolve(self: Arc<Self>, team_id: String, account: NextcloudAccount) -> Result<(), CoreError> {
-        let (team_name, folder_name, share_ids) = self.mutate(|d| {
+    /// Master membubarkan team: cabut semua share, hapus folder team di Nextcloud. Aset team milik master dikembalikan
+    /// menjadi pribadi (`delete_assets == false`) atau ikut dihapus (`true`). Mengembalikan daftar kredensial yang
+    /// pernah terbagi ke anggota (perlu dirotasi), karena salinan lama bisa saja sudah disimpan anggota.
+    pub async fn team_dissolve(self: Arc<Self>, team_id: String, account: NextcloudAccount, delete_assets: bool) -> Result<Vec<String>, CoreError> {
+        let (team_name, folder_name, share_ids, exposed) = self.mutate(|d| {
             let t = d
                 .teams
-                .iter_mut()
+                .iter()
                 .find(|x| !x.deleted && x.id == team_id && x.role == TeamRole::Master)
+                .cloned()
                 .ok_or(CoreError::NotFound)?;
-            let name = t.name.clone();
-            let folder = t.folder_name.clone();
+            let exposed = exposed_credentials(d, &t);
             let sids: Vec<String> = t.members.iter().filter_map(|m| m.share_id.clone()).collect();
-            t.touch(true);
-
-            // Kembalikan item team milik master menjadi item pribadi (tidak hilang!)
-            for h in d.hosts.iter_mut().filter(|x| x.team_id.as_deref() == Some(&team_id)) { h.team_id = None; h.touch(false); }
-            for k in d.keys.iter_mut().filter(|x| x.team_id.as_deref() == Some(&team_id)) { k.team_id = None; k.touch(false); }
-            for s in d.snippets.iter_mut().filter(|x| x.team_id.as_deref() == Some(&team_id)) { s.team_id = None; s.touch(false); }
-            for f in d.forwards.iter_mut().filter(|x| x.team_id.as_deref() == Some(&team_id)) { f.team_id = None; f.touch(false); }
-            for c in d.databases.iter_mut().filter(|x| x.team_id.as_deref() == Some(&team_id)) { c.team_id = None; c.touch(false); }
-            Ok((name, folder, sids))
+            if let Some(tm) = d.teams.iter_mut().find(|x| x.id == team_id) {
+                tm.touch(true);
+            }
+            macro_rules! release {
+                ($v:expr) => {
+                    for x in $v.iter_mut().filter(|x| x.team_id.as_deref() == Some(team_id.as_str())) {
+                        if delete_assets {
+                            x.touch(true);
+                        } else {
+                            // Kembalikan menjadi item pribadi (tidak hilang)
+                            x.team_id = None;
+                            x.touch(false);
+                        }
+                    }
+                };
+            }
+            release!(d.hosts);
+            release!(d.keys);
+            release!(d.snippets);
+            release!(d.forwards);
+            release!(d.databases);
+            Ok((t.name, t.folder_name, sids, exposed))
         })?;
 
         for sid in share_ids {
             let _ = ocs_delete_share(&account, &sid).await;
         }
         let _ = nc_delete(&account, &format!("GoShell/teams/{folder_name}")).await;
-        audit::record("team.dissolve", &team_name, "", true);
-        Ok(())
+        audit::record("team.dissolve", &team_name, if delete_assets { "aset team dihapus" } else { "aset team dikembalikan ke pribadi" }, true);
+        Ok(exposed)
     }
 }
 
 // ---------------------------------------------------------------- Helper sync internal
 
 impl Vault {
+    /// Ketua mengeluarkan anggota: cabut share, hapus berkas kunci/undangan, rotasi kunci team (epoch+1), bungkus
+    /// ulang untuk anggota tersisa, lalu enkripsi ulang `data.goshell`. `requested_by` = login Admin yang meminta.
+    async fn remove_member_as_master(
+        &self,
+        team_id: &str,
+        member_login: &str,
+        account: &NextcloudAccount,
+        requested_by: Option<&str>,
+    ) -> Result<Vec<String>, CoreError> {
+        let identity = self.mutate(|d| Ok(ensure_identity(d)))?;
+        let new_key: [u8; 32] = crypto::random();
+        let new_key_hex = crypto::hex(&new_key);
+
+        let (share_to_revoke, updated_team, bundle, exposed) = self.mutate(|d| {
+            let t = d
+                .teams
+                .iter_mut()
+                .find(|x| !x.deleted && x.id == team_id && x.role == TeamRole::Master)
+                .ok_or_else(|| CoreError::Invalid { msg: "Hanya Ketua Tim yang dapat merotasi kunci team".into() })?;
+            if member_login.eq_ignore_ascii_case(&t.master_login) {
+                return Err(CoreError::Invalid { msg: "Ketua Tim tidak dapat dihapus dari tim".into() });
+            }
+            let m = t
+                .members
+                .iter_mut()
+                .find(|m| m.login.eq_ignore_ascii_case(member_login) && m.status != TeamMemberStatus::Removed)
+                .ok_or(CoreError::NotFound)?;
+            if requested_by.is_some() && m.role != TeamRole::Member {
+                return Err(CoreError::Invalid { msg: "Admin tidak dapat menghapus Ketua Tim atau Admin lain".into() });
+            }
+            let share_id = m.share_id.take();
+            m.status = TeamMemberStatus::Removed;
+            m.invite_key_check = None;
+
+            // Rotasi kunci team (epoch + 1); simpan kunci lama maks. 3 epoch untuk baca usulan transisi
+            t.prev_team_keys.push(TeamEpochKey { epoch: t.epoch, key_hex: t.team_key.clone() });
+            if t.prev_team_keys.len() > 3 {
+                t.prev_team_keys.remove(0);
+            }
+            t.epoch += 1;
+            t.team_key = new_key_hex.clone();
+            t.member_snapshots.retain(|s| !s.member_login.eq_ignore_ascii_case(member_login));
+            t.last_pushed_hash = None;
+            t.touch(false);
+            let t_clone = t.clone();
+            let bundle = build_master_bundle(d, &t_clone);
+            let exposed = exposed_credentials(d, &t_clone);
+            Ok((share_id, t_clone, bundle, exposed))
+        })?;
+
+        if let Some(sid) = share_to_revoke {
+            let _ = ocs_delete_share(account, &sid).await;
+        }
+        let mhash = member_hash(member_login);
+        let _ = nc_delete(account, &format!("GoShell/teams/{}/invite-{mhash}.goshell", updated_team.folder_name)).await;
+        let _ = nc_delete(account, &format!("GoShell/teams/{}/keys/{mhash}.json", updated_team.folder_name)).await;
+
+        // Bungkus ulang kunci baru untuk setiap member aktif yang tersisa
+        nc_mkcol_path(account, &["GoShell", "teams", &updated_team.folder_name, "keys"]).await?;
+        for m in updated_team.members.iter().filter(|m| m.status == TeamMemberStatus::Active && !m.x25519_pk.is_empty()) {
+            let pkt = wrap_key_packet(&updated_team, &identity, &m.x25519_pk)?;
+            nc_put(account, &format!("GoShell/teams/{}/keys/{}.json", updated_team.folder_name, member_hash(&m.login)), pkt).await?;
+        }
+
+        // Enkripsi ulang & unggah data.goshell dengan kunci baru
+        let env = seal_envelope("team_data", &updated_team.id, updated_team.epoch, &account.login_name, &identity, &updated_team.team_key, &bundle)?;
+        nc_put(account, &format!("GoShell/teams/{}/data.goshell", updated_team.folder_name), env).await?;
+        let _ = self.mutate(|d| {
+            if let Some(t) = d.teams.iter_mut().find(|x| !x.deleted && x.id == updated_team.id) {
+                t.last_pushed_hash = Some(bundle_hash(&bundle));
+            }
+            Ok(())
+        });
+        audit::record("team.key_rotate", &updated_team.name, &format!("epoch={}", updated_team.epoch), true);
+        let by = requested_by.map(|a| format!(" atas permintaan Admin {a}")).unwrap_or_default();
+        audit::record("team.remove", member_login, &format!("team={} epoch={}{by}", updated_team.name, updated_team.epoch), true);
+        Ok(exposed)
+    }
+
     async fn sync_as_master(
         &self,
         team: &TeamMembership,
@@ -2544,6 +2701,7 @@ impl Vault {
         let mut activated: Vec<(String, String, String, String, String)> = Vec::new();
         let mut new_snaps: Vec<MemberProposalSnapshot> = Vec::new();
         let mut admin_updates: Vec<TeamBundle> = Vec::new();
+        let mut admin_remove_requests: Vec<(String, String)> = Vec::new();
         let short_id = &team.id[..8];
 
         // 0. Lengkapi fullname/email Ketua & anggota lama yang belum terisi (best-effort)
@@ -2618,6 +2776,9 @@ impl Vault {
                 match open_envelope(&blob, "member_proposals", &team.id, ed_pk, &keys_by_epoch) {
                     Ok((bundle, _)) => {
                         if *m_role == TeamRole::Admin && bundle.is_admin_update {
+                            for l in &bundle.remove_requests {
+                                admin_remove_requests.push((sh.uid_owner.clone(), l.clone()));
+                            }
                             admin_updates.push(bundle);
                         } else {
                             new_snaps.push(MemberProposalSnapshot {
@@ -2688,7 +2849,7 @@ impl Vault {
             let prev = t.last_pushed_hash.clone();
             // Gabungkan pembaruan aset team yang dikirim oleh Admin terverifikasi
             for ab in admin_updates {
-                if apply_master_bundle(d, &team.id, ab)? {
+                if apply_master_bundle(d, &team.id, ab, true)? {
                     report.local_changed = true;
                 }
             }
@@ -2707,6 +2868,27 @@ impl Vault {
                 Ok(())
             });
         }
+
+        // 4. Permintaan Admin mengeluarkan anggota biasa: Ketua yang mencabut share, menghapus kunci & merotasi kunci
+        for (admin, login) in admin_remove_requests {
+            let still_member = self.read_data(|d| {
+                d.teams.iter().find(|t| !t.deleted && t.id == team.id).is_some_and(|t| {
+                    t.members.iter().any(|m| {
+                        m.login.eq_ignore_ascii_case(&login) && m.status != TeamMemberStatus::Removed && m.role == TeamRole::Member
+                    })
+                })
+            });
+            if !still_member {
+                continue;
+            }
+            match self.remove_member_as_master(&team.id, &login, account, Some(&admin)).await {
+                Ok(_) => {
+                    report.local_changed = true;
+                    report.warnings.push(format!("{login} dikeluarkan dari team '{}' atas permintaan Admin {admin}", team.name));
+                }
+                Err(e) => report.warnings.push(format!("Permintaan Admin {admin} mengeluarkan {login} gagal: {e}")),
+            }
+        }
         Ok(())
     }
 
@@ -2722,9 +2904,41 @@ impl Vault {
             s.uid_owner.eq_ignore_ascii_case(&team.master_login) && s.file_target.contains(&team.folder_name)
         });
         let Some(share) = share else {
-            report.warnings.push(format!("Folder team '{}' tidak ditemukan di share masuk (mungkin Anda dikeluarkan)", team.name));
+            // Share folder team hilang: team dibubarkan atau Anda dikeluarkan. Supaya gangguan sesaat tidak menghapus
+            // apa pun, data team baru dibersihkan setelah share tidak ada pada beberapa sync berturut-turut.
+            let purged = self.mutate(|d| {
+                let Some(t) = d.teams.iter_mut().find(|x| !x.deleted && x.id == team.id) else { return Ok(None) };
+                t.missing_share_syncs = t.missing_share_syncs.saturating_add(1);
+                if t.missing_share_syncs < REVOKE_AFTER_MISSING {
+                    return Ok(None);
+                }
+                let outbox = t.outbox_share_id.take();
+                Ok(Some((purge_team_local(d, &team.id), outbox)))
+            })?;
+            match purged {
+                Some((n, outbox)) => {
+                    if let Some(sid) = outbox {
+                        let _ = ocs_delete_share(account, &sid).await;
+                    }
+                    let my_login = team.member_login_id.as_deref().unwrap_or(&account.login_name);
+                    let outbox_name = format!("goshell-out-{}-{}", &team.id[..8], member_hash(my_login));
+                    let _ = nc_delete(account, &format!("GoShell/team-out/{outbox_name}")).await;
+                    report.local_changed = true;
+                    report.revoked_teams.push(team.name.clone());
+                    audit::record("team.revoked", &team.name, &format!("akses dicabut; {n} item team dihapus dari perangkat ini"), true);
+                }
+                None => report.warnings.push(format!("Folder team '{}' tidak ditemukan di share masuk (mungkin dibubarkan atau Anda dikeluarkan)", team.name)),
+            }
             return Ok(());
         };
+        if team.missing_share_syncs > 0 {
+            let _ = self.mutate(|d| {
+                if let Some(t) = d.teams.iter_mut().find(|x| !x.deleted && x.id == team.id) {
+                    t.missing_share_syncs = 0;
+                }
+                Ok(())
+            });
+        }
         let base = share.file_target.trim_start_matches('/');
         let my_login = team.member_login_id.as_deref().unwrap_or(&account.login_name);
         let mut cur_epoch = team.epoch;
@@ -2768,7 +2982,7 @@ impl Vault {
                 }
             }
             if let Some(bundle) = master_bundle {
-                if apply_master_bundle(d, &team.id, bundle)? {
+                if apply_master_bundle(d, &team.id, bundle, team.role == TeamRole::Admin)? {
                     report.local_changed = true;
                 }
             }
@@ -2823,7 +3037,7 @@ mod tests {
             ],
             ..Default::default()
         };
-        apply_master_bundle(&mut d, "t1", bundle).unwrap();
+        apply_master_bundle(&mut d, "t1", bundle, false).unwrap();
         let get = |id: &str| d.hosts.iter().find(|h| h.id == id).unwrap().clone();
         let p = get("pribadi-1");
         assert_eq!(p.label, "Server pribadi", "host pribadi tidak boleh tertimpa");
@@ -2836,6 +3050,62 @@ mod tests {
         }
         assert_eq!(get("tim-1").label, "Diperbarui");
         assert_eq!(d.hosts.iter().filter(|h| h.id == "pribadi-1").count(), 1, "tidak boleh ada duplikat ID");
+    }
+
+    fn snip(id: &str, label: &str, team: Option<&str>, ts: i64, deleted: bool) -> Snippet {
+        Snippet {
+            id: id.into(), label: label.into(), command: "uptime".into(), team_id: team.map(Into::into),
+            proposed_team_id: None, origin: None, strip_secrets: false, updated_at: ts, deleted,
+        }
+    }
+
+    fn snip_bundle(ts: i64, snippets: Vec<Snippet>) -> TeamBundle {
+        TeamBundle { team_id: "t1".into(), team_name: "Tim".into(), epoch: 1, updated_at: ts, snippets, ..Default::default() }
+    }
+
+    const MENIT: i64 = 60 * 1000;
+
+    #[test]
+    fn gabung_dua_arah_tidak_menghapus_item_baru_yang_belum_ada_di_paket() {
+        // Admin/ketua menambah snippet SESUDAH paket pihak lain dibuat → tidak boleh ikut terhapus
+        let t0 = 1_000 * MENIT;
+        let mut d = VaultData::default();
+        d.snippets.push(snip("lama", "Lama", Some("t1"), t0 - 60 * MENIT, false));
+        d.snippets.push(snip("baru", "Baru", Some("t1"), t0 + 2 * MENIT, false));
+        apply_master_bundle(&mut d, "t1", snip_bundle(t0, vec![snip("lama", "Lama", Some("t1"), t0 - 60 * MENIT, false)]), true).unwrap();
+        let baru = d.snippets.iter().find(|s| s.id == "baru").unwrap();
+        assert!(!baru.deleted, "snippet baru milik pengelola tidak boleh terhapus oleh paket lama");
+
+        // Item lama yang memang dicabut dari paket tetap dihapus
+        let mut d2 = VaultData::default();
+        d2.snippets.push(snip("dicabut", "Dicabut", Some("t1"), t0 - 60 * MENIT, false));
+        apply_master_bundle(&mut d2, "t1", snip_bundle(t0, vec![]), true).unwrap();
+        assert!(d2.snippets[0].deleted, "item yang dicabut sebelum paket dibuat harus terhapus");
+
+        // Anggota biasa (merge=false): paket ketua tetap berlaku penuh
+        let mut d3 = VaultData::default();
+        d3.snippets.push(snip("x", "X", Some("t1"), t0 + 2 * MENIT, false));
+        apply_master_bundle(&mut d3, "t1", snip_bundle(t0, vec![]), false).unwrap();
+        assert!(d3.snippets[0].deleted);
+    }
+
+    #[test]
+    fn gabung_dua_arah_versi_lokal_lebih_baru_dipertahankan() {
+        let t0 = 1_000 * MENIT;
+        let mut d = VaultData::default();
+        d.snippets.push(snip("a", "Editan terbaru", Some("t1"), t0 + 5 * MENIT, false));
+        d.snippets.push(snip("b", "Dihapus lokal", Some("t1"), t0 + 5 * MENIT, true));
+        d.snippets.push(snip("c", "Lama", Some("t1"), t0 - 10 * MENIT, false));
+        let bundle = snip_bundle(t0, vec![
+            snip("a", "Versi lama", Some("t1"), t0 - 10 * MENIT, false),
+            snip("b", "Hidup lagi?", Some("t1"), t0 - 10 * MENIT, false),
+            snip("c", "Diperbarui pihak lain", Some("t1"), t0 - 1 * MENIT, false),
+        ]);
+        apply_master_bundle(&mut d, "t1", bundle, true).unwrap();
+        let get = |id: &str| d.snippets.iter().find(|s| s.id == id).unwrap().clone();
+        assert_eq!(get("a").label, "Editan terbaru");
+        assert!(get("b").deleted, "tombstone lokal yang lebih baru tidak boleh dihidupkan lagi");
+        assert_eq!(get("c").label, "Diperbarui pihak lain");
     }
 
     #[test]

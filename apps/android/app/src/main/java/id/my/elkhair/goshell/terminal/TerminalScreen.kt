@@ -159,6 +159,7 @@ fun TerminalScreen(
     val useGoKeyboard = keyboardMode == Prefs.KeyboardMode.GOSHELL && !hardwareKeyboard
     var goKeyboardVisible by remember { mutableStateOf(true) }
     var snippets by remember { mutableStateOf(false) }
+    var cliDict by remember { mutableStateOf(false) }
     var themePicker by remember { mutableStateOf(false) }
     val showExtra = when (extraMode) {
         Prefs.ExtraKeysMode.ALWAYS -> true
@@ -184,6 +185,7 @@ fun TerminalScreen(
         ) {
             if (!wide) IconButton(onClick = onBack, modifier = noFocus) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Kembali ke host", tint = Color(0xFFB7ADCF)) }
             IconButton(onClick = { snippets = true }, modifier = noFocus) { Icon(Icons.Rounded.Bolt, "Snippet", tint = Color(0xFFFBBF24)) }
+            IconButton(onClick = { cliDict = true }, modifier = noFocus) { Icon(Icons.Rounded.MenuBook, "Kamus CLI", tint = Color(0xFF34D399)) }
             IconButton(onClick = { themePicker = true }, modifier = noFocus) { Icon(Icons.Rounded.Palette, "Tema terminal", tint = Color(0xFFC4B5FD)) }
             if (sessions.size > 1) {
                 IconButton(onClick = { manager.toggleBroadcast() }, modifier = noFocus) {
@@ -357,6 +359,22 @@ fun TerminalScreen(
         )
     }
 
+    if (cliDict) {
+        CliDictionaryDialog(
+            onSendShortcut = { seq ->
+                val bytes = seq.toByteArray(Charsets.UTF_8)
+                if (broadcast && sessions.size > 1) manager.broadcastBytes(bytes)
+                else session.writeDirect(bytes, trackSudoInput = true)
+                cliDict = false
+            },
+            onPasteCommand = { cmd ->
+                session.pasteText(cmd)
+                cliDict = false
+            },
+            onDismiss = { cliDict = false },
+        )
+    }
+
     if (themePicker) {
         AlertDialog(
             onDismissRequest = { themePicker = false },
@@ -389,6 +407,111 @@ fun TerminalScreen(
                 scope.launch { session.connect() }
             },
             onCancel = { manager.close(session.id) },
+        )
+    }
+}
+
+@Composable
+private fun CliDictionaryDialog(
+    onSendShortcut: (String) -> Unit,
+    onPasteCommand: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    var query by remember { mutableStateOf("") }
+    var category by remember { mutableStateOf("all") }
+    var custom by remember { mutableStateOf(id.my.elkhair.goshell.core.CliDictionary.loadCustom(context)) }
+    var showAdd by remember { mutableStateOf(false) }
+
+    val all = remember(custom) { custom + id.my.elkhair.goshell.core.CliDictionary.BUILT_IN }
+    val filtered = remember(all, query, category) {
+        all.filter { e ->
+            (category == "all" || e.category.equals(category, ignoreCase = true)) &&
+                (query.isBlank() || e.code.contains(query, true) || e.title.contains(query, true) || e.description.contains(query, true))
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Kamus CLI & Shortcut", modifier = Modifier.weight(1f))
+                TextButton(onClick = { showAdd = true }) { Text("+ Kustom") }
+            }
+        },
+        text = {
+            Column(Modifier.heightIn(max = 420.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    placeholder = { Text("Cari perintah atau shortcut…") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    id.my.elkhair.goshell.core.CliDictionary.CATEGORIES.forEach { (id, label) ->
+                        FilterChip(selected = category == id, onClick = { category = id }, label = { Text(label, fontSize = 12.sp) })
+                    }
+                }
+                androidx.compose.foundation.lazy.LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(filtered.size) { idx ->
+                        val e = filtered[idx]
+                        OutlinedCard(
+                            onClick = {
+                                if (e.isShortcut && !e.keystrokeSequence.isNullOrEmpty()) onSendShortcut(e.keystrokeSequence)
+                                else onPasteCommand(e.code)
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(e.code, fontFamily = FontFamily.Monospace, fontSize = 13.sp, color = if (e.isShortcut) Color(0xFF34D399) else Color(0xFFC4B5FD))
+                                    Text(e.title, style = MaterialTheme.typography.labelMedium)
+                                    if (e.description.isNotBlank()) Text(e.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
+                                }
+                                if (e.isCustom) {
+                                    IconButton(onClick = { custom = id.my.elkhair.goshell.core.CliDictionary.removeCustom(context, e.id) }) {
+                                        Icon(Icons.Rounded.DeleteOutline, "Hapus", tint = Color(0xFFF87171))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Tutup") } },
+    )
+
+    if (showAdd) {
+        var title by remember { mutableStateOf("") }
+        var code by remember { mutableStateOf("") }
+        var desc by remember { mutableStateOf("") }
+        var isShort by remember { mutableStateOf(true) }
+        var err by remember { mutableStateOf<String?>(null) }
+        AlertDialog(
+            onDismissRequest = { showAdd = false },
+            title = { Text("Tambah Kamus CLI Kustom") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Kirim sebagai shortcut tombol", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                        Switch(checked = isShort, onCheckedChange = { isShort = it; err = null })
+                    }
+                    OutlinedTextField(code, { code = it; err = null }, label = { Text(if (isShort) "Shortcut (mis. Ctrl+O, Alt+6, Esc :wq Enter)" else "Perintah shell") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(title, { title = it }, label = { Text("Judul singkat") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(desc, { desc = it }, label = { Text("Keterangan (opsional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    err?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+                }
+            },
+            confirmButton = {
+                Button(enabled = code.isNotBlank(), onClick = {
+                    val (updated, e) = id.my.elkhair.goshell.core.CliDictionary.addCustom(context, title, code, desc, isShort)
+                    if (updated != null) { custom = updated; showAdd = false }
+                    else err = e
+                }) { Text("Simpan") }
+            },
+            dismissButton = { TextButton(onClick = { showAdd = false }) { Text("Batal") } },
         )
     }
 }

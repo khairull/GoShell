@@ -118,7 +118,7 @@ fun DbEditor(vault: Vault, original: DbConnection, onDone: () -> Unit) {
                     Field(port, { port = it.filter(Char::isDigit) }, "Port", Modifier.width(100.dp), number = true)
                 }
                 Field(c.username, { c = c.copy(username = it) }, "Username")
-                Field(c.password ?: "", { c = c.copy(password = it.ifEmpty { null }) }, "Password (tersimpan di vault)", secret = true)
+                id.my.elkhair.goshell.core.SecretField(c.password ?: "", { c = c.copy(password = it.ifEmpty { null }) }, "Password (tersimpan di vault)", vault, "password database ${c.label.ifBlank { c.host }}")
                 Field(c.database, { c = c.copy(database = it) }, "Database")
                 Picker("Lewat tunnel SSH", listOf<String?>(null) + hosts.map { it.id }, c.sshHostId,
                     { id -> id?.let { i -> hosts.firstOrNull { it.id == i }?.label ?: "?" } ?: "Langsung (tanpa tunnel)" }) { c = c.copy(sshHostId = it) }

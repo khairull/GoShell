@@ -116,15 +116,28 @@ fun ServerInfoScreen(title: String, target: SshTarget, onTrusted: () -> Unit, on
                 updates?.let { u ->
                     ElevatedCard(colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)) {
                         Column(Modifier.padding(14.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            val mgr = u.manager.ifBlank { "tidak terdeteksi" }
-                            Text(
-                                if (u.total == 0u) "Semua paket mutakhir ($mgr)"
-                                else "${u.total} paket dapat diperbarui ($mgr)" + if (u.security > 0u) " · ${u.security} keamanan" else "",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = if (u.security > 0u) Brand.Danger else if (u.total > 0u) Brand.Warning else Brand.Success,
-                            )
+                            val titleText = when {
+                                u.error.isNotBlank() -> "Cek gagal: ${u.error}"
+                                u.manager.isBlank() -> "Tidak didukung (manajer paket tidak terdeteksi)"
+                                u.total == 0u && u.stale -> "0 paket tercatat (${u.manager}) — data cache lama"
+                                u.total == 0u -> "Semua paket mutakhir (${u.manager})"
+                                else -> "${u.total} paket dapat diperbarui (${u.manager})" + if (u.security > 0u) " · ${u.security} keamanan" else ""
+                            }
+                            val titleColor = when {
+                                u.error.isNotBlank() || u.security > 0u -> Brand.Danger
+                                u.manager.isBlank() || u.stale || u.total > 0u -> Brand.Warning
+                                else -> Brand.Success
+                            }
+                            Text(titleText, style = MaterialTheme.typography.titleSmall, color = titleColor)
+                            if (u.stale) {
+                                val age = u.cacheAgeSecs?.let { s ->
+                                    val hrs = s / 3600u
+                                    if (hrs > 0u) " (umur cache ±${hrs} jam)" else ""
+                                } ?: ""
+                                Text("⚠ Data lama$age — cache repo belum diperbarui (butuh akses root di server).", style = MaterialTheme.typography.bodySmall, color = Brand.Warning)
+                            }
                             if (u.rebootRequired) {
-                                Text("⚠ Server memerlukan restart (/var/run/reboot-required)", style = MaterialTheme.typography.bodySmall, color = Brand.Warning)
+                                Text("⚠ Server memerlukan restart", style = MaterialTheme.typography.bodySmall, color = Brand.Warning)
                             }
                             if (u.packages.isNotEmpty()) {
                                 Text(u.packages.joinToString("\n"), fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)

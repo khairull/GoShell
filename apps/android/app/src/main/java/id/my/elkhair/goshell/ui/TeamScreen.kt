@@ -49,7 +49,9 @@ fun TeamScreen(app: GoShellApp, vault: Vault, onChanged: () -> Unit, onBack: () 
     var showJoin by remember { mutableStateOf(false) }
     var showInvite by remember { mutableStateOf<TeamSummary?>(null) }
     var inviteResult by remember { mutableStateOf<String?>(null) }
-    var confirmAction by remember { mutableStateOf<Pair<String, suspend () -> Unit>?>(null) }
+    var dissolveTarget by remember { mutableStateOf<TeamSummary?>(null) }
+    var exposedCreds by remember { mutableStateOf<List<String>?>(null) }
+    var confirmAction by remember { mutableStateOf<Pair<String, suspend () -> String>?>(null) }
 
     BackHandler {
         if (!wide && selected != null) selectedId = null else onBack()
@@ -76,8 +78,8 @@ fun TeamScreen(app: GoShellApp, vault: Vault, onChanged: () -> Unit, onBack: () 
             if (account == null) {
                 ElevatedCard(colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Akun Nextcloud/GoCloud belum terhubung", style = MaterialTheme.typography.titleSmall)
-                        Text("Masuk ke Nextcloud/GoCloud di Pengaturan terlebih dahulu untuk membuat, bergabung, atau menyinkronkan Team.", style = MaterialTheme.typography.bodySmall)
+                        Text("Akun GoCloud/Nextcloud belum terhubung", style = MaterialTheme.typography.titleSmall)
+                        Text("Masuk ke GoCloud/Nextcloud di Pengaturan terlebih dahulu untuk membuat, bergabung, atau menyinkronkan Team.", style = MaterialTheme.typography.bodySmall)
                     }
                 }
             } else {
@@ -94,8 +96,9 @@ fun TeamScreen(app: GoShellApp, vault: Vault, onChanged: () -> Unit, onBack: () 
                     onClick = {
                         runTeam("Menyinkronkan semua team…") {
                             val r = vault.teamSyncAll(account)
+                            val revMsg = if (r.revokedTeams.isNotEmpty()) " · Akses dicabut: ${r.revokedTeams.joinToString(", ")}" else ""
                             val w = if (r.warnings.isNotEmpty()) " (${r.warnings.first()})" else ""
-                            "Sinkronisasi selesai · ${r.membersActivated} anggota aktif, ${r.newProposals} usulan baru$w"
+                            "Sinkronisasi selesai · ${r.membersActivated} anggota aktif, ${r.newProposals} usulan baru$revMsg$w"
                         }
                     },
                     modifier = Modifier.fillMaxWidth(),
@@ -106,7 +109,7 @@ fun TeamScreen(app: GoShellApp, vault: Vault, onChanged: () -> Unit, onBack: () 
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             status?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Brand.VioletLight) }
             if (teams.isEmpty()) {
-                EmptyState(Icons.Rounded.Groups, "Belum ada Team", "Gabung dengan kode undangan dari ketua, atau buat Team baru lewat Nextcloud/GoCloud.")
+                EmptyState(Icons.Rounded.Groups, "Belum ada Team", "Gabung dengan kode undangan dari ketua, atau buat Team baru lewat GoCloud/Nextcloud.")
             } else {
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(teams, key = { it.id }) { t ->
@@ -167,20 +170,16 @@ fun TeamScreen(app: GoShellApp, vault: Vault, onChanged: () -> Unit, onBack: () 
                             Button(enabled = !busy, onClick = { showInvite = t }) {
                                 Icon(Icons.Rounded.PersonAdd, null, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Undang anggota")
                             }
-                            OutlinedButton(enabled = !busy, onClick = {
-                                confirmAction = "Bubarkan team ${t.name}?" to {
-                                    vault.teamDissolve(t.id, account)
-                                    selectedId = null
-                                }
-                            }) { Text("Bubarkan") }
+                            OutlinedButton(enabled = !busy, onClick = { dissolveTarget = t }) { Text("Bubarkan") }
                         }
                     }
-                } else if (t.role == TeamRole.MEMBER && account != null) {
+                } else if (t.role != TeamRole.MASTER && account != null) {
                     item {
                         OutlinedButton(enabled = !busy, onClick = {
                             confirmAction = "Keluar dari team ${t.name}?" to {
                                 vault.teamLeave(t.id, account)
                                 selectedId = null
+                                "Berhasil keluar dari team ${t.name}"
                             }
                         }) { Text("Keluar dari Team") }
                     }
@@ -217,10 +216,14 @@ fun TeamScreen(app: GoShellApp, vault: Vault, onChanged: () -> Unit, onBack: () 
                                 )
                             },
                             trailingContent = {
-                                if (t.role == TeamRole.MASTER && account != null && m.status != TeamMemberStatus.REMOVED) {
+                                val canRemove = account != null && m.status != TeamMemberStatus.REMOVED &&
+                                    (t.role == TeamRole.MASTER || (t.role == TeamRole.ADMIN && m.role == TeamRole.MEMBER))
+                                if (canRemove) {
                                     IconButton(enabled = !busy, onClick = {
                                         confirmAction = "Cabut akses ${m.login} dari ${t.name}?" to {
-                                            vault.teamRemoveMember(t.id, m.login, account)
+                                            vault.teamRemoveMember(t.id, m.login, account!!)
+                                            if (t.role == TeamRole.ADMIN) "${m.login} dikeluarkan — menunggu Ketua merotasi kunci"
+                                            else "Akses ${m.login} dicabut & kunci dirotasi"
                                         }
                                     }) { Icon(Icons.Rounded.PersonRemove, "Cabut", tint = Brand.Danger) }
                                 }
@@ -369,15 +372,62 @@ fun TeamScreen(app: GoShellApp, vault: Vault, onChanged: () -> Unit, onBack: () 
         )
     }
 
+    dissolveTarget?.let { t ->
+        if (account != null) {
+            AlertDialog(
+                onDismissRequest = { dissolveTarget = null },
+                title = { Text("Bubarkan team ${t.name}?") },
+                text = { Text("Pilih perlakuan terhadap aset team (host, SSH key, snippet, forward, database) di perangkat Anda:") },
+                confirmButton = {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Button(onClick = {
+                            dissolveTarget = null
+                            runTeam("Membubarkan team…") {
+                                val creds = vault.teamDissolve(t.id, account, false)
+                                selectedId = null
+                                if (creds.isNotEmpty()) exposedCreds = creds
+                                "Team ${t.name} dibubarkan; aset dikembalikan ke pribadi"
+                            }
+                        }, modifier = Modifier.fillMaxWidth()) { Text("Kembalikan aset ke pribadi") }
+                        OutlinedButton(onClick = {
+                            dissolveTarget = null
+                            runTeam("Membubarkan team & menghapus aset…") {
+                                val creds = vault.teamDissolve(t.id, account, true)
+                                selectedId = null
+                                if (creds.isNotEmpty()) exposedCreds = creds
+                                "Team ${t.name} dibubarkan & aset team dihapus"
+                            }
+                        }, modifier = Modifier.fillMaxWidth()) { Text("Hapus aset team") }
+                    }
+                },
+                dismissButton = { TextButton(onClick = { dissolveTarget = null }) { Text("Batal") } },
+            )
+        }
+    }
+
+    exposedCreds?.let { creds ->
+        AlertDialog(
+            onDismissRequest = { exposedCreds = null },
+            title = { Text("Kredensial yang perlu dirotasi") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Kredensial berikut pernah dibagikan ke anggota team dan disarankan untuk diganti:", style = MaterialTheme.typography.bodySmall)
+                    Text(creds.joinToString("\n"), fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
+                }
+            },
+            confirmButton = { Button(onClick = { exposedCreds = null }) { Text("Mengerti") } },
+        )
+    }
+
     confirmAction?.let { (title, action) ->
         ConfirmDialog(
             title = title,
-            text = "Tindakan ini akan disinkronkan ke Nextcloud/GoCloud.",
+            text = "Tindakan ini akan disinkronkan ke GoCloud/Nextcloud.",
             confirm = "Lanjutkan",
             onConfirm = {
                 val fn = action
                 confirmAction = null
-                runTeam("Memproses…") { fn(); "Selesai" }
+                runTeam("Memproses…") { fn() }
             },
             onDismiss = { confirmAction = null },
         )

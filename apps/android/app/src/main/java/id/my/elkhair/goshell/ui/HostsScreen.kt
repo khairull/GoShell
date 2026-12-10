@@ -313,7 +313,7 @@ private fun HostsPane(vault: Vault, revision: Int, onHost: (HostAction) -> Unit)
         }
         if (hosts.isEmpty()) EmptyState(
             Icons.Rounded.Dns, "Belum ada host",
-            "Tambahkan host dengan tombol + Host, atau sync dari GoShell Windows lewat Nextcloud/GoCloud di Pengaturan.",
+            "Tambahkan host dengan tombol + Host, atau sync dari GoShell Windows lewat GoCloud/Nextcloud di Pengaturan.",
         )
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 96.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             grouped.forEach { (group, list) ->

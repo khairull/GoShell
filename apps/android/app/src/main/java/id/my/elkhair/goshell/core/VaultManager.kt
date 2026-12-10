@@ -102,6 +102,7 @@ class VaultManager(private val app: Application) {
     }
 
     fun lock(reason: String = "manual") {
+        RevealGuard.revoke()
         val v = _vault.value ?: return
         v.audit("vault.lock", "", reason, true)
         _vault.value = null

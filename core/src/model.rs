@@ -291,6 +291,11 @@ pub struct VaultData {
     pub api_store_json: Option<String>,
     #[serde(default)]
     pub api_store_updated_at: i64,
+    /// Metadata diagram database (tata letak, warna/grup tabel, keterangan tabel/kolom) per koneksi, JSON.
+    #[serde(default)]
+    pub db_meta_json: Option<String>,
+    #[serde(default)]
+    pub db_meta_updated_at: i64,
     /// Tingkat skema data. Versi app yang mengenal skema lebih rendah menolak membuka/menggabungkan
     /// vault ini agar tidak membuang data yang tidak dikenalnya. 0/kosong = skema 0.1.
     #[serde(default)]

@@ -41,6 +41,7 @@ fun SettingsScreen(app: GoShellApp, vault: Vault, onOpen: (String) -> Unit, onBa
     var keyboard by remember { mutableStateOf(Prefs.keyboardMode(activity)) }
     var extraKeys by remember { mutableStateOf(Prefs.extraKeysMode(activity)) }
     var autoSudo by remember { mutableStateOf(Prefs.autoSudo(activity)) }
+    var revealSecs by remember { mutableIntStateOf(Prefs.revealSeconds(activity)) }
     LaunchedEffect(Unit) {
         app.sync.refreshProfile()?.let { account = it }
     }
@@ -52,14 +53,14 @@ fun SettingsScreen(app: GoShellApp, vault: Vault, onOpen: (String) -> Unit, onBa
             SectionCard("Sinkronisasi", Icons.Rounded.CloudSync, Brand.VioletLight) {
                 if (account == null) {
                     Text("Belum terhubung — vault hanya ada di perangkat ini.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Button(onClick = { login = true }) { Icon(Icons.Rounded.Cloud, null); Spacer(Modifier.width(8.dp)); Text("Masuk GoCloud") }
+                    Button(onClick = { login = true }) { Icon(Icons.Rounded.Cloud, null); Spacer(Modifier.width(8.dp)); Text("Masuk GoCloud/Nextcloud") }
                 } else {
-                    SettingRow(Icons.Rounded.Cloud, "GoCloud", account ?: "")
+                    SettingRow(Icons.Rounded.Cloud, "GoCloud/Nextcloud", account ?: "")
                     SettingRow(Icons.Rounded.Schedule, "Status", when (val s = status) {
                         SyncManager.Status.Off, SyncManager.Status.Idle -> "Siap"
                         SyncManager.Status.Syncing -> "Menyinkronkan…"
                         is SyncManager.Status.Done -> "Tersinkron " + DateUtils.getRelativeTimeSpanString(s.atMs)
-                        SyncManager.Status.NeedsLogin -> "Login GoCloud berakhir — masuk lagi"
+                        SyncManager.Status.NeedsLogin -> "Login GoCloud/Nextcloud berakhir — masuk lagi"
                         SyncManager.Status.NeedsPassword -> "Master password diganti di perangkat lain"
                         is SyncManager.Status.Failed -> "Gagal: ${s.message}"
                     })
@@ -104,6 +105,16 @@ fun SettingsScreen(app: GoShellApp, vault: Vault, onOpen: (String) -> Unit, onBa
                     SettingRow(Icons.Rounded.Fingerprint, "Biometrik", "Biometrik kuat tidak tersedia di perangkat ini")
                 }
                 SettingRow(Icons.Rounded.LockClock, "Kunci otomatis", "1 menit di latar · 5 menit tanpa sentuhan")
+                Picker(
+                    "Lama kata sandi terlihat",
+                    id.my.elkhair.goshell.core.RevealGuardState.CHOICES,
+                    id.my.elkhair.goshell.core.RevealGuardState.CHOICES.firstOrNull { it.first == revealSecs }
+                        ?: (60 to "1 menit"),
+                    { it.second },
+                ) {
+                    revealSecs = it.first
+                    Prefs.setRevealSeconds(activity, it.first)
+                }
                 if (id.my.elkhair.goshell.core.LocalNetwork.needed()) {
                     val main = activity as id.my.elkhair.goshell.MainActivity
                     val lanOk by main.localNetworkGranted
@@ -112,7 +123,7 @@ fun SettingsScreen(app: GoShellApp, vault: Vault, onOpen: (String) -> Unit, onBa
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
                             Text("Akses jaringan lokal", style = MaterialTheme.typography.bodyMedium)
-                            Text(if (lanOk) "Diizinkan — server & GoCloud di jaringan kantor bisa dijangkau" else "Ditolak — server di IP lokal/kantor tidak bisa dijangkau",
+                            Text(if (lanOk) "Diizinkan — server & GoCloud/Nextcloud di jaringan kantor bisa dijangkau" else "Ditolak — server di IP lokal/kantor tidak bisa dijangkau",
                                 style = MaterialTheme.typography.bodySmall, color = if (lanOk) MaterialTheme.colorScheme.onSurfaceVariant else Brand.Warning)
                         }
                         if (!lanOk) FilledTonalButton(onClick = {

@@ -262,7 +262,7 @@ private fun LocalNetworkPrompt() {
         text = {
             androidx.compose.material3.Text(
                 "Android 16+ memblokir aplikasi menjangkau alamat jaringan lokal/kantor (10.x, 172.16.x, 192.168.x) " +
-                    "tanpa izin. GoShell membutuhkannya untuk server SSH di LAN dan GoCloud yang diakses lewat jaringan internal. " +
+                    "tanpa izin. GoShell membutuhkannya untuk server SSH di LAN dan GoCloud/Nextcloud yang diakses lewat jaringan internal. " +
                     "Izin ini tidak dipakai untuk lokasi."
             )
         },

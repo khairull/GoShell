@@ -90,7 +90,7 @@ fun HostEditor(vault: Vault, original: Host, onSaved: () -> Unit, onBack: () -> 
                 Field(user, { user = it }, "Username", Modifier.weight(1f))
             }
             Picker("Autentikasi", listOf(AuthMethod.PASSWORD, AuthMethod.KEY), auth, { if (it == AuthMethod.KEY) "SSH key" else "Password" }) { auth = it }
-            if (auth == AuthMethod.PASSWORD) Field(password, { password = it }, "Password (tersimpan di vault)", secret = true)
+            if (auth == AuthMethod.PASSWORD) id.my.elkhair.goshell.core.SecretField(password, { password = it }, "Password (tersimpan di vault)", vault, "password host ${label.ifBlank { hostname }}")
             else if (keys.isEmpty()) Text("Belum ada SSH key. Buat/impor key di GoShell Windows lalu sync.", style = MaterialTheme.typography.bodySmall)
             else Picker("SSH key", keys.map { it.id }, keyId ?: keys.first().id.also { keyId = it }, { id -> keys.first { it.id == id }.let { "${it.label} (${it.keyType})" } }) { keyId = it }
 

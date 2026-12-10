@@ -28,7 +28,7 @@ fun GoCloudLoginDialog(sync: SyncManager, onDone: (NextcloudAccount) -> Unit, on
 
     AlertDialog(
         onDismissRequest = { if (!waiting) onDismiss() },
-        title = { Text("Masuk Nextcloud / GoCloud") },
+        title = { Text("Masuk GoCloud/Nextcloud") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
