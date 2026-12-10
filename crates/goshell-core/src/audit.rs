@@ -257,10 +257,40 @@ pub(crate) fn write_csv(report: &AuditReport, path: &Path) -> Result<u32, CoreEr
         ));
         out += "\r\n";
     }
-    let tmp = path.with_extension("tmp");
-    fs::write(&tmp, out)?;
-    fs::rename(&tmp, path)?;
+    write_private_atomic(path, out.as_bytes())?;
     Ok(report.entries.len() as u32)
+}
+
+/// Tulis berkas secara atomik dengan standar yang sama seperti penyimpanan vault: berkas sementara bernama unik
+/// (`<nama>.<uuid>.tmp` di folder yang sama, dibuat `create_new`), izin 0600 di Unix sejak dibuat, `sync_all`,
+/// lalu rename. Bila gagal, berkas sementara dihapus. Berkas tujuan lama diganti seluruhnya (izinnya ikut menjadi 0600).
+pub(crate) fn write_private_atomic(path: &Path, data: &[u8]) -> Result<(), CoreError> {
+    let name = path
+        .file_name()
+        .ok_or_else(|| CoreError::Invalid {
+            msg: "path berkas tidak valid".into(),
+        })?
+        .to_string_lossy();
+    let tmp = path.with_file_name(format!(".{name}.{}.tmp", uuid::Uuid::new_v4()));
+    let written = (|| -> std::io::Result<()> {
+        let mut opts = OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let mut f = opts.open(&tmp)?;
+        f.write_all(data)?;
+        f.sync_all()?;
+        drop(f);
+        fs::rename(&tmp, path)
+    })();
+    if let Err(e) = written {
+        let _ = fs::remove_file(&tmp);
+        return Err(e.into());
+    }
+    Ok(())
 }
 
 /// Kutip field CSV dan cegah formula injection (=, +, -, @ di awal sel).
@@ -349,6 +379,48 @@ mod tests {
         assert_eq!(file_name_for(1_763_700_000_000), "audit-2025-11.log");
         assert_eq!(parse_file_month("audit-2025-11.log"), Some(2025 * 12 + 10));
         assert_eq!(parse_file_month("audit-2025-13.log"), None);
+    }
+
+    /// Ekspor (CSV audit, known_hosts) memakai standar simpan vault: nama sementara unik, tanpa sisa, 0600 di Unix.
+    #[test]
+    fn tulis_atomik_privat() {
+        let dir = std::env::temp_dir().join(format!("goshell-atomic-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let sisa = || {
+            fs::read_dir(&dir)
+                .unwrap()
+                .filter_map(|e| e.ok())
+                .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+                .count()
+        };
+        let f = dir.join("ekspor.csv");
+        fs::write(&f, "lama").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&f, fs::Permissions::from_mode(0o644)).unwrap();
+        }
+        // Berkas lain dengan nama dasar sama tidak bentrok (dulu keduanya memakai `ekspor.tmp`)
+        let g = dir.join("ekspor.txt");
+        write_private_atomic(&f, b"baru").unwrap();
+        write_private_atomic(&g, b"lain").unwrap();
+        assert_eq!(fs::read_to_string(&f).unwrap(), "baru");
+        assert_eq!(fs::read_to_string(&g).unwrap(), "lain");
+        assert_eq!(sisa(), 0);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode(&f), 0o600, "berkas lama 0644 diganti menjadi 0600");
+            assert_eq!(mode(&g), 0o600);
+        }
+        // Rename gagal (tujuan berupa folder) → galat, berkas sementara dihapus
+        let blok = dir.join("folder");
+        fs::create_dir(&blok).unwrap();
+        fs::write(blok.join("isi"), "x").unwrap();
+        assert!(write_private_atomic(&blok, b"data").is_err());
+        assert_eq!(sisa(), 0);
+        fs::remove_dir_all(dir).ok();
     }
 
     #[test]

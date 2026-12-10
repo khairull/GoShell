@@ -180,7 +180,7 @@ Core Linux sudah **identik dengan Windows** dalam format dan aturan merge (uji 2
 
 | # | Tindakan | Prioritas | Catatan |
 |---|---|---|---|
-| L1 | Pertahankan perilaku yang menjadi standar, dan beri tes bila belum ada | P2 | (a) `audit_key` dari remote → `local_changed`, (b) pola `staged` di `mutate`/`merge_data`, (c) berkas sementara unik + izin 0600/0700, (d) unduh semua salinan Drive bernama sama (`download_all`). **Tes ditambahkan 2026-12-10** (lihat `CHANGELOG.md`). Belum: nama sementara tetap di `export_known_hosts_file` dan ekspor CSV audit |
+| L1 | Pertahankan perilaku yang menjadi standar, dan beri tes bila belum ada | P2 | (a) `audit_key` dari remote → `local_changed`, (b) pola `staged` di `mutate`/`merge_data`, (c) berkas sementara unik + izin 0600/0700, (d) unduh semua salinan Drive bernama sama (`download_all`). **Tes ditambahkan 2026-12-10** (lihat `CHANGELOG.md`). Nama sementara tetap di `export_known_hosts_file` dan ekspor CSV audit diperbaiki (`audit::write_private_atomic`). Windows & Android masih memakai nama tetap, termasuk `vault.tmp` saat menyimpan vault |
 | L2 | Schema 4 fase A lalu fase B, bersama Windows dan Android (§3.1). Pesan `VaultTooNew` di UI Svelte | P2 | — |
 | L3 | Jalankan `scripts\uji-kompat-vault.ps1` (repo Windows) sebelum rilis yang menyentuh `model.rs`/`vault.rs`/`team.rs`/`sync.rs` | P3 | `api_store.rs` tetap wajib identik dengan Windows (`ARSITEKTUR-LINUX.md` §5). **2026-12-10:** Linux identik dengan Windows 0.8.7 di semua skenario; 6 masalah tersisa ada di Android |
 | L4 | F0 penyatuan core: `rustfmt.toml` yang sama dengan Windows, lalu satu commit "format saja". Saat ini sebagian besar selisih ±1.285 baris di `vault.rs` hanyalah format | P4 | §3.2 |

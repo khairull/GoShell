@@ -717,9 +717,7 @@ impl Vault {
         if let Some(dir) = p.parent() {
             fs::create_dir_all(dir)?;
         }
-        let tmp = p.with_extension("tmp");
-        fs::write(&tmp, out)?;
-        fs::rename(&tmp, p)?;
+        audit::write_private_atomic(p, out.as_bytes())?;
         Ok(n)
     }
 }

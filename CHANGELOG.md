@@ -40,10 +40,21 @@ Tidak ada perubahan perilaku; tes baru mengunci perilaku yang sudah ada agar tid
 - Catatan menjalankan: work folder bawaan (`%TEMP%\goshell-kompat-vault`) berisi cache build `libsqlite3-sys` yang rusak
   (`bindgen.rs` tidak ditemukan); jalankan dengan `-DirKerja <folder baru>` bila terjadi.
 
-### Ditemukan, belum diperbaiki
-- Dua penulisan berkas masih memakai nama sementara tetap (`<berkas>.tmp`) tanpa izin khusus, berbeda dari standar penyimpanan vault:
-  `Vault::export_known_hosts_file` (`vault.rs`) dan ekspor CSV audit (`audit.rs`). Dua proses yang menulis bersamaan bisa saling
-  menimpa berkas sementara, dan CSV audit dibuat dengan izin bawaan (umumnya 0644 di Linux).
+### Diperbaiki — ekspor known_hosts & CSV audit memakai nama sementara tetap
+- **Masalah (ditemukan saat Tahap 2):** `Vault::export_known_hosts_file` (`vault.rs`) dan ekspor CSV audit (`audit::write_csv`)
+  menulis ke `<berkas>.tmp` (nama tetap, ekstensi diganti) dengan izin bawaan lalu rename. Dua penulisan bersamaan bisa saling
+  menimpa berkas sementara, `ekspor.csv` dan `ekspor.txt` di folder yang sama memakai `ekspor.tmp` yang sama, berkas sementara
+  tertinggal bila rename gagal, dan CSV audit (berisi target & detail kueri) dibuat 0644 di Linux.
+- **Perbaikan:** helper baru `audit::write_private_atomic` dengan standar yang sama seperti penyimpanan vault: berkas sementara
+  `.<nama>.<uuid>.tmp` di folder yang sama (`create_new`), izin **0600** di Unix sejak dibuat, `sync_all`, lalu rename; bila gagal,
+  berkas sementara dihapus. Kedua ekspor memakai helper ini. Berkas tujuan yang sudah ada diganti seluruhnya, sehingga izinnya ikut
+  menjadi 0600 (OpenSSH menerima `known_hosts` 0600).
+- **Tes:** `audit::tests::tulis_atomik_privat` (isi diganti, nama dasar sama tidak bentrok, tanpa sisa `.tmp`, 0644 → 0600 di Unix,
+  rename gagal tidak meninggalkan berkas sementara). `cargo test -p goshell-core --lib` 69/69 di Windows; `audit::` + `known_hosts`
+  6/6 di WSL `goshell-ubuntu`.
+- **Lintas platform:** core Windows (`goshell/core`) dan Android (`goshell-android/core`) masih memakai pola lama di `audit.rs`
+  (ekspor CSV) dan `export_known_hosts_file`, dan **penyimpanan vault mereka sendiri** (`persist_with`/`persist`) juga masih menulis
+  ke `vault.tmp` bernama tetap. Belum diubah di sana; bawa helper ini saat core disatukan (Tahap 4) atau lebih awal bila diminta.
 
 ---
 
