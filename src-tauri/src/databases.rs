@@ -1,5 +1,5 @@
 use crate::state::{ApiError, ApiResult, Runtime};
-use goshell_core::{DbConnection, DbEngine, DbSession, QueryResult};
+use goshell_core::{CoreError, DbConnection, DbEngine, DbRelation, DbSession, QueryResult};
 use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
 use tauri::State;
@@ -209,8 +209,16 @@ pub async fn db_run(
         _ = w.cancel.cancelled() => Err(ApiError::locked()),
         _ = cancel_tok.cancelled() => Err(ApiError::new("cancelled", "Kueri dibatalkan")),
         r = tokio::time::timeout(Duration::from_secs(60), s.run(sql)) => match r {
+            Ok(Err(CoreError::Db { msg })) if msg == "Kueri dibatalkan" => {
+                Err(ApiError::new("cancelled", "Kueri dibatalkan"))
+            }
             Ok(result) => result.map_err(|e| w.error(e)),
             Err(_) => {
+                // Hentikan juga di server (PostgreSQL/MySQL/SQLite) sebelum sesi ditutup,
+                // agar kueri tidak terus berjalan tanpa pemilik.
+                if s.can_cancel() {
+                    let _ = s.cancel().await;
+                }
                 w.db_sessions.lock().unwrap().remove(&session_id);
                 Err(ApiError::new(
                     "timeout",
@@ -223,14 +231,67 @@ pub async fn db_run(
     res
 }
 
+/// Batalkan kueri yang sedang berjalan. PostgreSQL, MySQL/MariaDB, dan SQLite dihentikan di server
+/// (`DbSession::cancel`), lalu `db_run` selesai dengan galat `cancelled` dan koneksi tetap bisa dipakai.
+/// Engine lain, atau bila pembatalan di server gagal: berhenti menunggu hasil (kueri mungkin tetap
+/// berjalan di server).
 #[tauri::command]
-pub fn db_cancel(state: State<'_, Runtime>, session_id: String) -> ApiResult<()> {
+pub async fn db_cancel(state: State<'_, Runtime>, session_id: String) -> ApiResult<()> {
     let w = state.work()?;
+    if !w.db_cancels.lock().unwrap().contains_key(&session_id) {
+        return Ok(());
+    }
+    if let Ok(s) = session(&w, &session_id) {
+        // `cancel` mencatat `db.cancel` di audit sendiri (berhasil maupun gagal)
+        if s.can_cancel() && matches!(s.cancel().await, Ok(true)) {
+            return Ok(());
+        }
+    }
     if let Some(tok) = w.db_cancels.lock().unwrap().remove(&session_id) {
         tok.cancel();
-        w.vault.audit("db.cancel".into(), session_id, "Kueri dibatalkan pengguna".into(), true);
+        w.vault.audit(
+            "db.cancel".into(),
+            session_id,
+            "Berhenti menunggu hasil kueri (pembatalan di server tidak tersedia)".into(),
+            true,
+        );
     }
     Ok(())
+}
+
+/// DDL asli dari server (MySQL/MariaDB, SQLite). `None` = UI memakai DDL sintesis dari struktur kolom.
+#[tauri::command]
+pub async fn db_table_ddl(
+    state: State<'_, Runtime>,
+    session_id: String,
+    schema: String,
+    table: String,
+) -> ApiResult<Option<String>> {
+    let w = state.work()?;
+    let s = session(&w, &session_id)?;
+    tokio::select! {
+        _ = w.cancel.cancelled() => Err(ApiError::locked()),
+        r = tokio::time::timeout(Duration::from_secs(30), s.table_ddl(schema, table)) => r
+            .map_err(|_| ApiError::new("timeout", "Waktu pembacaan DDL habis"))?
+            .map_err(|e| w.error(e)),
+    }
+}
+
+/// Relasi Foreign Key pada `database` (lihat `DbSession::foreign_keys`).
+#[tauri::command]
+pub async fn db_foreign_keys(
+    state: State<'_, Runtime>,
+    session_id: String,
+    database: String,
+) -> ApiResult<Vec<DbRelation>> {
+    let w = state.work()?;
+    let s = session(&w, &session_id)?;
+    tokio::select! {
+        _ = w.cancel.cancelled() => Err(ApiError::locked()),
+        r = tokio::time::timeout(Duration::from_secs(30), s.foreign_keys(database)) => r
+            .map_err(|_| ApiError::new("timeout", "Waktu pembacaan relasi habis"))?
+            .map_err(|e| w.error(e)),
+    }
 }
 
 #[tauri::command]

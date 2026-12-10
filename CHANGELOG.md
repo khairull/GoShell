@@ -6,6 +6,28 @@ Seluruh perubahan penting untuk **GoShell Linux** (`id.my.elkhair.goshell`) dica
 
 ## [Belum dirilis]
 
+### Ditambahkan — paritas fungsi database dengan core Windows (L12)
+- **Batal kueri dihentikan di server.** Sebelumnya tombol Batal hanya membuat aplikasi berhenti menunggu: kueri tetap berjalan
+  di server, dan koneksi MySQL bisa rusak karena kueri dihentikan di tengah jalan. Kini `DbSession::cancel` (port dari core
+  Windows) membuka koneksi kedua lewat tunnel yang sama dan menjalankan `pg_cancel_backend(pid)` (PostgreSQL) atau
+  `KILL QUERY id` (MySQL/MariaDB), atau memakai interrupt handle (SQLite). Kueri berakhir dengan galat `cancelled`
+  ("Kueri dibatalkan") dan koneksi tetap bisa dipakai. `db_cancel` memakai pembatalan token lama sebagai cadangan untuk
+  SQL Server, Redis, MongoDB, ClickHouse, atau bila server menolak. Pada batas waktu 60 detik, kueri juga dihentikan di server
+  sebelum sesi ditutup. Hasil pembatalan dicatat di audit (`db.cancel`).
+- **DDL asli di tab Struktur.** Perintah baru `db_table_ddl` (`DbSession::table_ddl`): `SHOW CREATE TABLE` untuk MySQL/MariaDB
+  dan `sqlite_master` untuk SQLite, jadi index, foreign key, engine, dan charset ikut. Engine lain tetap memakai DDL yang disusun
+  dari struktur kolom; label pratinjau menyebut sumbernya.
+- **Relasi Foreign Key.** Perintah baru `db_foreign_keys` (`DbSession::foreign_keys`, struct `DbRelation`) untuk PostgreSQL,
+  MySQL/MariaDB, SQL Server, dan SQLite; tab Struktur menampilkan relasi masuk/keluar tabel. Dibanding Windows: PostgreSQL
+  memakai `pg_constraint` (FK komposit tidak menjadi perkalian silang kolom), SQLite mengisi kolom tujuan yang merujuk
+  PRIMARY KEY, dan kueri bantu tidak dicatat satu per satu di audit.
+- `supply_next_otp` (Windows) tidak di-port: broker autentikasi interaktif Linux sudah meneruskan setiap prompt OTP/MFA ke UI.
+- **Verifikasi (2026-12-10):** tes baru `crates/goshell-core/tests/db_sqlite_tools.rs` (pembatalan kueri SQLite, DDL, FK
+  tunggal & komposit); `cargo test --locked -p goshell-core` di Windows (lib 69/69 + semua tes integrasi), di WSL `goshell-ubuntu`
+  lib 70/70 + `db_sqlite_tools` 2/2, `cargo test -p goshell` (Tauri) 22/22 di WSL, `npm run check`
+  0 error, `npm test` 29/29. **Belum diuji:** pembatalan di server PostgreSQL/MySQL sungguhan dan kueri FK PostgreSQL/SQL Server
+  (tidak ada server uji), serta tampilan UI.
+
 ### Diperbaiki — `npm test` lintas shell
 - Pola berkas tes di skrip `test` kini dikutip (`node --test "tests/*.test.mjs"`), sehingga glob selalu diekspansi oleh Node
   (didukung sejak Node 21; proyek memakai Node 22 lewat `.node-version`), bukan oleh shell. Hasilnya sama di `sh`/`bash` Linux,

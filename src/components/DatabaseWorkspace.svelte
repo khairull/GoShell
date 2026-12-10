@@ -101,6 +101,9 @@
     truncated: boolean;
   };
   type Table = { schema: string; name: string; is_view: boolean };
+  type Relation = { from_table: string; from_column: string; to_table: string; to_column: string; constraint_name: string };
+  /** DDL asli & relasi FK dari core untuk tabel `key` (`db\u0000schema\u0000tabel`), dimuat saat tab Struktur dibuka. */
+  type StructureExtra = { key: string; ddl: string | null; relations: Relation[] };
 
   interface WorkspaceTab {
     id: string;
@@ -120,6 +123,7 @@
     sql: string;
     result: Result | null;
     structure: Result | null;
+    structureExtra: StructureExtra | null;
     offset: number;
     pageSize: number;
     treeFilter: string;
@@ -277,6 +281,7 @@
       sql: c.engine === 'mongodb' ? '{"ping":1}' : c.engine === 'redis' ? 'PING' : 'SELECT 1;',
       result: null,
       structure: null,
+      structureExtra: null,
       offset: 0,
       pageSize: 200,
       treeFilter: '',
@@ -529,6 +534,10 @@
         [connId]: nextList,
       },
     });
+  }
+
+  function structureKey(db: string | null, table: Table | null): string {
+    return `${db ?? ''}\u0000${table?.schema ?? ''}\u0000${table?.name ?? ''}`;
   }
 
   async function cancelActiveQuery(wsId: string) {
@@ -826,8 +835,23 @@
           schema,
           table: table.name,
         });
+        // DDL asli (MySQL/MariaDB, SQLite) & relasi FK; kegagalan tidak menghalangi tampilan struktur
+        const ddl = await invoke<string | null>('db_table_ddl', {
+          sessionId: ws.sessionId,
+          schema,
+          table: table.name,
+        }).catch(() => null);
+        const rels = await invoke<Relation[]>('db_foreign_keys', {
+          sessionId: ws.sessionId,
+          database: dbName,
+        }).catch(() => [] as Relation[]);
         patchWs(wsId, w => {
           w.structure = st;
+          w.structureExtra = {
+            key: structureKey(dbName, table),
+            ddl,
+            relations: rels.filter(r => r.from_table === table.name || r.to_table === table.name),
+          };
         });
       } else {
         const latestWs = workspaces.find(x => x.id === wsId) ?? ws;
@@ -1711,7 +1735,10 @@
             </section>
           {:else if ws.viewMode === 'structure'}
             {@const structMeta = parseStructureMeta(ws.structure)}
-            {@const ddlText = ws.selectedTable && structMeta.length ? buildCreateTableDdl(ws.conn.engine, ws.selectedTable.schema || ws.selectedDb, ws.selectedTable.name, structMeta) : ''}
+            {@const extra = ws.structureExtra?.key === structureKey(ws.selectedDb, ws.selectedTable) ? ws.structureExtra : null}
+            {@const ddlFromServer = !!extra?.ddl}
+            {@const ddlText = extra?.ddl ? extra.ddl : ws.selectedTable && structMeta.length ? buildCreateTableDdl(ws.conn.engine, ws.selectedTable.schema || ws.selectedDb, ws.selectedTable.name, structMeta) : ''}
+            {@const relations = extra?.relations ?? []}
             {@const dbmlText = ws.selectedTable && structMeta.length ? buildTableDbml(ws.selectedTable.name, structMeta) : ''}
             <section class="panel results-panel">
               <div class="section-heading" style="flex-wrap:wrap;gap:8px">
@@ -1788,9 +1815,31 @@
                     </tbody>
                   </table>
                 </div>
+                {#if relations.length}
+                  <div class="db-ddl-box">
+                    <div class="db-ddl-head"><span>Relasi (Foreign Key) · {relations.length}</span></div>
+                    <div class="result-scroll">
+                      <table>
+                        <thead><tr><th>Constraint</th><th>Kolom</th><th>Merujuk</th><th>Arah</th></tr></thead>
+                        <tbody>
+                          {#each relations as r}
+                            <tr>
+                              <td>{r.constraint_name}</td>
+                              <td>{r.from_table}.{r.from_column}</td>
+                              <td>{r.to_table}.{r.to_column}</td>
+                              <td>{r.from_table === ws.selectedTable?.name ? 'keluar' : 'masuk'}</td>
+                            </tr>
+                          {/each}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                {/if}
                 {#if ddlText}
                   <div class="db-ddl-box">
-                    <div class="db-ddl-head"><span>Pratinjau DDL (CREATE TABLE)</span></div>
+                    <div class="db-ddl-head">
+                      <span>Pratinjau DDL (CREATE TABLE){ddlFromServer ? ' · dari server' : ' · disusun dari struktur kolom'}</span>
+                    </div>
                     <pre>{ddlText}</pre>
                   </div>
                 {/if}

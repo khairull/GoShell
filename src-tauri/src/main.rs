@@ -92,6 +92,8 @@ fn main() {
             databases::db_tables,
             databases::db_run,
             databases::db_cancel,
+            databases::db_table_ddl,
+            databases::db_foreign_keys,
             databases::db_meta_load,
             databases::db_meta_save,
             databases::db_preview,

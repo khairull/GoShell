@@ -55,6 +55,17 @@ pub struct DbTable {
     pub size_bytes: Option<u64>,
 }
 
+/// Relasi Foreign Key antar tabel (untuk daftar relasi di tab Struktur dan diagram ERD).
+/// Satu baris per pasangan kolom; FK komposit menjadi beberapa baris dengan `constraint_name` sama.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct DbRelation {
+    pub from_table: String,
+    pub from_column: String,
+    pub to_table: String,
+    pub to_column: String,
+    pub constraint_name: String,
+}
+
 fn db_err(e: impl std::fmt::Display) -> CoreError {
     CoreError::Db { msg: e.to_string() }
 }
@@ -139,6 +150,18 @@ pub struct DbSession {
     _tunnel: Option<Tunnel>,
     /// Ringkasan koneksi untuk audit log.
     who: String,
+    /// Konfigurasi & alamat yang dipakai `connect_engine`, agar koneksi kedua (untuk membatalkan
+    /// kueri) bisa dibuka lewat tunnel yang sama (listener tunnel menerima banyak koneksi).
+    cfg: DbConnection,
+    host: String,
+    port: u16,
+    tunneled: bool,
+    /// PID backend PostgreSQL / id koneksi MySQL-MariaDB untuk `pg_cancel_backend` / `KILL QUERY`.
+    backend_id: Option<u64>,
+    /// Pemutus kueri SQLite yang sedang berjalan (tidak perlu mengunci koneksi).
+    lite_interrupt: Option<rusqlite::InterruptHandle>,
+    /// Diset oleh `cancel()`; kueri yang gagal setelahnya dilaporkan sebagai "Kueri dibatalkan".
+    cancel_requested: std::sync::atomic::AtomicBool,
 }
 
 impl DbSession {
@@ -159,7 +182,7 @@ impl DbSession {
             None => (conn.host.clone(), conn.port),
         };
         let who = describe(&conn);
-        let fut = connect_engine(&conn, host, port, tunnel.is_some());
+        let fut = connect_engine(&conn, host.clone(), port, tunnel.is_some());
         let res = tokio::time::timeout(Duration::from_secs(25), fut)
             .await
             .map_err(|_| db_err("waktu koneksi habis (25 detik)"))
@@ -180,18 +203,123 @@ impl DbSession {
             Ok(_) => crate::audit::record("db.connect", &who, &format!("{tls}{via}"), true),
             Err(e) => crate::audit::record("db.connect", &who, &format!("{tls}{via} — {e}"), false),
         }
+        let c = res?;
+        let (backend_id, lite_interrupt) = match &c {
+            Conn::Pg(pg) => {
+                let pid = pg
+                    .query_one("SELECT pg_backend_pid()", &[])
+                    .await
+                    .ok()
+                    .and_then(|r| r.try_get::<_, i32>(0).ok());
+                (pid.and_then(|p| u64::try_from(p).ok()), None)
+            }
+            Conn::My(my) => (Some(u64::from(my.id())), None),
+            Conn::Lite(l) => (None, Some(l.lock().unwrap().get_interrupt_handle())),
+            _ => (None, None),
+        };
+        let tunneled = tunnel.is_some();
         Ok(Arc::new(Self {
             engine: conn.engine,
-            conn: Mutex::new(res?),
+            conn: Mutex::new(c),
             _tunnel: tunnel,
             who,
+            cfg: conn,
+            host,
+            port,
+            tunneled,
+            backend_id,
+            lite_interrupt,
+            cancel_requested: std::sync::atomic::AtomicBool::new(false),
         }))
+    }
+
+    /// `true` bila kueri yang sedang berjalan bisa dihentikan di server lewat `cancel()`
+    /// (PostgreSQL, MySQL/MariaDB, SQLite).
+    pub fn can_cancel(&self) -> bool {
+        match self.engine {
+            DbEngine::Postgres | DbEngine::Mysql | DbEngine::Mariadb => self.backend_id.is_some(),
+            DbEngine::Sqlite => self.lite_interrupt.is_some(),
+            _ => false,
+        }
+    }
+
+    /// Minta server menghentikan kueri yang sedang berjalan di sesi ini. Tidak mengunci koneksi utama
+    /// (mutex-nya sedang dipegang kueri tersebut): PostgreSQL/MySQL memakai koneksi kedua yang langsung
+    /// ditutup lagi, SQLite memakai interrupt handle. Koneksi utama tetap bisa dipakai sesudahnya.
+    /// `Ok(false)` = engine tidak mendukung pembatalan di server. Port dari core Windows.
+    pub async fn cancel(&self) -> Result<bool, CoreError> {
+        use std::sync::atomic::Ordering;
+        if !self.can_cancel() {
+            return Ok(false);
+        }
+        self.cancel_requested.store(true, Ordering::SeqCst);
+        let res: Result<String, CoreError> = match (
+            self.engine,
+            self.backend_id,
+            &self.lite_interrupt,
+        ) {
+            (DbEngine::Sqlite, _, Some(h)) => {
+                h.interrupt();
+                Ok("interrupt SQLite".into())
+            }
+            (DbEngine::Postgres | DbEngine::Mysql | DbEngine::Mariadb, Some(id), _) => {
+                let work = async {
+                    let c = connect_engine(&self.cfg, self.host.clone(), self.port, self.tunneled)
+                        .await?;
+                    match c {
+                        Conn::Pg(pg) => {
+                            let sql = format!("SELECT pg_cancel_backend({id})");
+                            let rows = pg.simple_query(&sql).await.map_err(db_err)?;
+                            let accepted = rows.iter().any(|m| match m {
+                                tokio_postgres::SimpleQueryMessage::Row(r) => r.get(0) == Some("t"),
+                                _ => false,
+                            });
+                            if !accepted {
+                                return Err(db_err(
+                                    "server menolak pembatalan (proses tidak ditemukan atau tidak ada izin)",
+                                ));
+                            }
+                            Ok(sql)
+                        }
+                        Conn::My(mut my) => {
+                            use mysql_async::prelude::Queryable;
+                            let sql = format!("KILL QUERY {id}");
+                            let r = my.query_drop(&sql).await.map_err(db_err);
+                            let _ = my.disconnect().await;
+                            r.map(|_| sql)
+                        }
+                        _ => Err(db_err("engine tidak mendukung pembatalan")),
+                    }
+                };
+                tokio::time::timeout(Duration::from_secs(15), work)
+                    .await
+                    .map_err(|_| db_err("waktu koneksi pembatalan habis (15 detik)"))
+                    .and_then(|r| r)
+            }
+            _ => Err(db_err("engine tidak mendukung pembatalan")),
+        };
+        match &res {
+            Ok(d) => crate::audit::record("db.cancel", &self.who, d, true),
+            Err(e) => {
+                // Pembatalan gagal: kueri tetap berjalan, jangan labeli kegagalan lain sebagai "dibatalkan"
+                self.cancel_requested.store(false, Ordering::SeqCst);
+                crate::audit::record("db.cancel", &self.who, &e.to_string(), false);
+            }
+        }
+        res.map(|_| true)
     }
 
     /// Jalankan SQL dari pengguna (dicatat di audit log); mengembalikan hasil dari statement
     /// terakhir yang mengembalikan baris.
     pub async fn run(&self, sql: String) -> Result<QueryResult, CoreError> {
-        let r = self.run_inner(sql.clone()).await;
+        use std::sync::atomic::Ordering;
+        self.cancel_requested.store(false, Ordering::SeqCst);
+        let mut r = self.run_inner(sql.clone()).await;
+        if r.is_err() && self.cancel_requested.swap(false, Ordering::SeqCst) {
+            r = Err(CoreError::Db {
+                msg: "Kueri dibatalkan".into(),
+            });
+        }
         let detail = match &r {
             Ok(q) => format!("{} baris", q.affected.unwrap_or(q.rows.len() as u64)),
             Err(_) => "Query gagal; lihat hasil di panel database".into(),
@@ -649,6 +777,101 @@ impl DbSession {
                 }
             })
             .collect())
+    }
+}
+
+impl DbSession {
+    /// Relasi Foreign Key di `database` (MySQL/MariaDB: nama database; PostgreSQL/SQL Server: database
+    /// aktif, semua schema pengguna; SQLite: berkas yang dibuka). Engine lain: daftar kosong.
+    /// Port dari core Windows; kueri bantu memakai `run_inner` agar tidak dicatat per kueri di audit.
+    pub async fn foreign_keys(&self, database: String) -> Result<Vec<DbRelation>, CoreError> {
+        let rows_to_rel = |r: QueryResult| -> Vec<DbRelation> {
+            r.rows
+                .into_iter()
+                .filter_map(|row| {
+                    let get = |i: usize| row.get(i).and_then(|x| x.clone());
+                    Some(DbRelation {
+                        from_table: get(0)?,
+                        from_column: get(1)?,
+                        to_table: get(2)?,
+                        to_column: get(3)?,
+                        constraint_name: get(4).unwrap_or_default(),
+                    })
+                })
+                .collect()
+        };
+        let sql = match self.engine {
+            DbEngine::Postgres => "SELECT cl.relname, a.attname, rcl.relname, ra.attname, c.conname \
+                FROM pg_constraint c \
+                JOIN pg_class cl ON cl.oid = c.conrelid \
+                JOIN pg_namespace n ON n.oid = cl.relnamespace \
+                JOIN pg_class rcl ON rcl.oid = c.confrelid \
+                CROSS JOIN LATERAL unnest(c.conkey, c.confkey) WITH ORDINALITY AS k(col, rcol, ord) \
+                JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = k.col \
+                JOIN pg_attribute ra ON ra.attrelid = c.confrelid AND ra.attnum = k.rcol \
+                WHERE c.contype = 'f' AND n.nspname NOT IN ('pg_catalog', 'information_schema') \
+                ORDER BY cl.relname, c.conname, k.ord"
+                .to_string(),
+            DbEngine::Mysql | DbEngine::Mariadb => format!(
+                "SELECT TABLE_NAME, COLUMN_NAME, REFERENCED_TABLE_NAME, REFERENCED_COLUMN_NAME, CONSTRAINT_NAME \
+                 FROM information_schema.KEY_COLUMN_USAGE \
+                 WHERE TABLE_SCHEMA = {} AND REFERENCED_TABLE_NAME IS NOT NULL \
+                 ORDER BY TABLE_NAME, CONSTRAINT_NAME, ORDINAL_POSITION",
+                self.lit(&database)
+            ),
+            DbEngine::Sqlserver => "SELECT tp.name, cp.name, tr.name, cr.name, fk.name \
+                FROM sys.foreign_keys fk \
+                JOIN sys.foreign_key_columns fkc ON fk.object_id = fkc.constraint_object_id \
+                JOIN sys.tables tp ON fkc.parent_object_id = tp.object_id \
+                JOIN sys.columns cp ON fkc.parent_object_id = cp.object_id AND fkc.parent_column_id = cp.column_id \
+                JOIN sys.tables tr ON fkc.referenced_object_id = tr.object_id \
+                JOIN sys.columns cr ON fkc.referenced_object_id = cr.object_id AND fkc.referenced_column_id = cr.column_id \
+                ORDER BY tp.name, fk.name, fkc.constraint_column_id"
+                .to_string(),
+            DbEngine::Sqlite => {
+                // pragma_foreign_key_list: id, seq, table, from, to, ...; `to` NULL = merujuk PRIMARY KEY
+                "SELECT m.name, f.\"from\", f.\"table\", \
+                 COALESCE(f.\"to\", (SELECT p.name FROM pragma_table_info(f.\"table\") p WHERE p.pk = f.seq + 1)), \
+                 'fk_' || m.name || '_' || f.id \
+                 FROM sqlite_master m, pragma_foreign_key_list(m.name) f \
+                 WHERE m.type = 'table' AND m.name NOT LIKE 'sqlite_%' \
+                 ORDER BY m.name, f.id, f.seq"
+                    .to_string()
+            }
+            _ => return Ok(Vec::new()),
+        };
+        Ok(rows_to_rel(self.run_inner(sql).await?))
+    }
+
+    /// DDL (`CREATE TABLE ...`) satu tabel. MySQL/MariaDB (`SHOW CREATE TABLE`) dan SQLite (`sqlite_master`)
+    /// memakai DDL asli dari server, termasuk index/FK/engine; engine lain `Ok(None)` sehingga UI memakai
+    /// DDL sintesis dari struktur kolom. Port dari core Windows (fallback sintesisnya tetap di frontend).
+    pub async fn table_ddl(
+        &self,
+        schema: String,
+        table: String,
+    ) -> Result<Option<String>, CoreError> {
+        let first = |r: QueryResult, col: usize| {
+            r.rows
+                .into_iter()
+                .next()
+                .and_then(|row| row.into_iter().nth(col).flatten())
+                .map(|s| format!("{};", s.trim_end().trim_end_matches(';')))
+        };
+        match self.engine {
+            DbEngine::Sqlite => {
+                let sql = format!(
+                    "SELECT sql FROM sqlite_master WHERE type IN ('table', 'view') AND name = {}",
+                    self.lit(&table)
+                );
+                Ok(first(self.run_inner(sql).await?, 0))
+            }
+            DbEngine::Mysql | DbEngine::Mariadb => {
+                let sql = format!("SHOW CREATE TABLE {}", self.qualified(&schema, &table));
+                Ok(first(self.run_inner(sql).await?, 1))
+            }
+            _ => Ok(None),
+        }
     }
 }
 
