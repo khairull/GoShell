@@ -35,6 +35,27 @@ Seluruh perubahan penting untuk **GoShell Linux** (`id.my.elkhair.goshell`) dica
 - **Verifikasi (2026-12-10, Windows, Node 26):** `npm ci` bersih, `npm test` 27/27 lolos (lewat `npm` maupun `sh`),
   `npm run check` (svelte-check) 0 error/0 peringatan.
 
+### Ditambahkan — Agen AI, bagian 1: kebijakan perintah & pengaman di core Rust (Tahap 5, L10)
+- Modul baru `crates/goshell-core/src/ai/` (`pub mod ai`), port dari GoShell Windows 0.8.5 sesuai `RENCANA-AGEN-AI.md` §0.2
+  (kebijakan dipindah ke core agar satu sumber untuk semua platform):
+  - `ai::policy` — `classify` (kelas baca-saja / normal / sensitif / tidak pasti / berbahaya / interaktif, dari
+    `AgentPolicy.cs`), `command_danger_reason` (`CommandSafety.cs`), `unsupported_os` (server non-POSIX ditolak).
+  - `ai::text` — `hidden_chars_reason` (karakter kontrol, Tab, Unicode tak terlihat/pembalik arah, spasi tidak standar
+    ditolak), `visible`, `wrap` (pembungkus bernonce + OSC 133), `ENV_COMMAND` (persiapan tab + uji shell POSIX + riwayat
+    shell), `for_agent` (buang ANSI, saring rahasia, potong kepala+ekor), deteksi prompt shell/input, `server_name`.
+  - `ai::redact` — `redact_secrets` (`SecretRedact.cs`: kunci PEM, token berformat dikenal, `kunci=nilai`, `--password x`,
+    `mysql -pX`, `define()`, `IDENTIFIED BY`, hash crypt) dan `log_redact` (`LogRedact.cs`).
+- Pola regex dipindah apa adanya; karena versi C# memakai lookaround/backreference, core kini memakai `fancy-regex`
+  (plus `regex` dan `unicode-properties` untuk kategori Unicode). Bila mesin regex menyerah, hasilnya selalu ke arah yang
+  lebih ketat (perintah dianggap cocok aturan; teks disamarkan seluruhnya).
+- **Tes:** `ai::tests` — port `AgentPolicyTests.cs`: tabel kasus klasifikasi yang sama persis (≥189 perintah), pembungkus,
+  output untuk agen (termasuk pemotongan teks multibyte), karakter tersembunyi, 19 contoh kebocoran + 5 teks biasa, OS
+  non-POSIX, deteksi prompt, persiapan tab. `cargo test -p goshell-core --lib` 79/79 di Windows.
+- Tidak menyentuh vault, format data sinkron, atau `TeamBundle` (konfigurasi agen tetap lokal per perangkat, §8). Belum ada
+  yang memakai modul ini dari aplikasi; bridge, backend Tauri, dan UI menyusul di bagian berikutnya.
+- **Lintas platform:** Windows masih memakai versi C#. Saat core disatukan, Windows bisa memanggil `ai::*` lewat UniFFI;
+  sampai itu, perubahan aturan wajib diterapkan di kedua tempat dan tabel kasus uji harus tetap sama.
+
 ### Perapian — format core Rust disamakan (Tahap 4, L4 / F0 penyatuan core)
 - `crates/goshell-core/rustfmt.toml` baru (`edition = "2024"`), isinya harus sama di ketiga core (Windows `core/`, Android `core/`).
 - Satu commit **format saja** (`cargo fmt -p goshell-core`): 9 berkas, tanpa perubahan perilaku. Terbesar `team.rs`, `tests/team_nextcloud.rs`,

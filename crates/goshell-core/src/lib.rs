@@ -1,4 +1,5 @@
 //! GoShell Linux shared Rust core (`VAULT_SCHEMA = 3`). Lihat NOTICE.md.
+pub mod ai;
 mod api_store;
 mod audit;
 mod crypto;
