@@ -89,11 +89,15 @@ ssh, sftp, terminal, ssh client, database client, port forwarding, devops
 | Submission | Versi | Tanggal | Status |
 |---|---|---|---|
 | 1 | 0.7.7.0 | 2026-11-28 | Terbit |
-| 2 | 0.8.2.0 | 2026-12-01 | Dikirim ke sertifikasi |
-| 3 | 0.9.0.0 | — | Disiapkan |
+| 2 | 0.8.2.0 | 2026-12-01 | Terbit |
+| 3 | 0.9.0.0 | 2026-12-11 | Dikirim ke sertifikasi (bundle dari `f2c621b`, termasuk sync Drive langkah 2) |
 
-Status submission 2 belum diperbarui di dokumen ini — cek status di Partner Center sebelum memulai submission 3 (update
-baru hanya bisa dibuat setelah submission sebelumnya selesai sertifikasi/terbit atau dibatalkan).
+Update baru hanya bisa dibuat setelah submission sebelumnya selesai sertifikasi/terbit atau dibatalkan — cek status di
+Partner Center dulu.
+
+Submission 3 juga memperbarui: deskripsi (bagian Agen AI), 12 fitur produk, alasan `runFullTrust` versi bahasa Inggris
+495 karakter (menyebut CLI agen AI & goshell-bridge.exe), dan *Notes for certification* (catatan lama + draf 0.9.0 di
+bawah, digabung).
 
 ## Catatan rilis (What's new) — 0.9.0
 Panjang: 1.357 karakter (batas Partner Center 1.500).
