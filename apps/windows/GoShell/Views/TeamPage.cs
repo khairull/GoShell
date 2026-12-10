@@ -90,23 +90,23 @@ internal sealed class TeamPage : PageBase
         if (!Connected)
         {
             var goAcc = Ui.Primary("Buka pengaturan akun", G.Cloud, () => M.Navigate(Section.Account));
-            Children.Add(Ui.Scroll(Ui.Col(20,
+            Children.Add(Ui.Page(
                 Ui.Header("Team", "Berbagi host, SSH key, snippet, forwarding, database, dan koleksi API secara terenkripsi."),
                 Ui.Card(Ui.Col(10,
                     Ui.Row(8, Ui.Icon(G.Cloud, 18, Theme.AccentBrush), Ui.Text("Hubungkan GoCloud/Nextcloud terlebih dahulu", 15, FontWeights.SemiBold)),
                     Ui.Secondary("Team memakai folder terenkripsi di akun GoCloud/Nextcloud Ketua. Anggota harus login di server yang sama.", 13, true),
-                    goAcc.With(b => b.HorizontalAlignment = HorizontalAlignment.Left))))));
+                    goAcc.With(b => b.HorizontalAlignment = HorizontalAlignment.Left))), gap: 20));
             return;
         }
 
         var teams = Teams;
         if (teams.Length == 0)
         {
-            Children.Add(Ui.Scroll(Ui.Col(20,
+            Children.Add(Ui.Page(
                 Ui.Header("Team", "Berbagi host, SSH key, snippet, forwarding, database, dan koleksi API secara terenkripsi."),
                 Ui.EmptyState(G.Team, "Mulai team pertama Anda",
                     "Buat team untuk menjadi Ketua dan membagikan konfigurasi server ke rekan kerja, atau gabung ke team yang sudah ada dengan kode undangan dari Ketua.",
-                    Ui.Row(10, Ui.Primary("Buat team", G.Add, () => _ = CreateDialog()), Ui.Secondary("Gabung dengan kode", G.Link, () => _ = JoinDialog()))))));
+                    Ui.Row(10, Ui.Primary("Buat team", G.Add, () => _ = CreateDialog()), Ui.Secondary("Gabung dengan kode", G.Link, () => _ = JoinDialog()))), gap: 20));
             return;
         }
 

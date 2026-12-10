@@ -18,7 +18,7 @@ internal sealed class ForwardingPage : PageBase
 
     public ForwardingPage() : base("data", "tunnels")
     {
-        Children.Add(Ui.Scroll(Ui.Col(22, _headerHost, _list)));
+        Children.Add(Ui.Page(_headerHost, _list));
         Render();
     }
 

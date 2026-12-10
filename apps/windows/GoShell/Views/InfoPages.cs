@@ -27,7 +27,7 @@ internal sealed class KnownHostsPage : PageBase
                 M.Flash(n > 0 ? $"{n} kunci host diimpor" : "Tidak ada kunci baru untuk diimpor");
                 Render();
             }));
-        Children.Add(Ui.Scroll(Ui.Col(22, header, _list)));
+        Children.Add(Ui.Page(header, _list));
         Render();
     }
 
@@ -94,7 +94,7 @@ internal sealed class LogsPage : PageBase
             if (await Ui.Confirm("Hapus semua riwayat sesi?", "Riwayat di semua perangkat yang tersinkron ikut terhapus.", "Hapus semua")) M.ClearLogs();
         });
         var header = Ui.Header("Logs", "Riwayat sesi SSH di semua perangkat yang tersinkron", clear);
-        Children.Add(Ui.Scroll(Ui.Col(22, header, _list)));
+        Children.Add(Ui.Page(header, _list));
         Render();
     }
 

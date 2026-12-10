@@ -66,7 +66,7 @@ internal sealed class SftpPage : PageBase
     private void RenderPicker()
     {
         var header = Ui.Header("SFTP", "Kelola file di server: upload, download, ganti nama, atur izin.");
-        var col = Ui.Col(22, header);
+        var col = Ui.Col(22);
         if (M.Hosts.Length == 0)
             col.Children.Add(Ui.EmptyState(G.Folder, "Belum ada host", "Tambahkan host dulu di menu Hosts, lalu buka SFTP-nya di sini."));
         else
@@ -89,7 +89,7 @@ internal sealed class SftpPage : PageBase
             };
             col.Children.Add(rep);
         }
-        _picker.Child = Ui.Scroll(col);
+        _picker.Child = Ui.Page(header, col);
     }
 
     // MARK: Bar atas

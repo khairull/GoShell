@@ -19,7 +19,7 @@ internal sealed class KeychainPage : PageBase
 
     public KeychainPage() : base("data")
     {
-        Children.Add(Ui.Scroll(Ui.Col(22, _headerHost, _list)));
+        Children.Add(Ui.Page(_headerHost, _list));
         Render();
     }
 

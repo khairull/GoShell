@@ -50,7 +50,7 @@ internal sealed class AuditPage : PageBase
         var filters = Ui.Row(10, _rangeHost, kind, failed, search);
         filters.VerticalAlignment = VerticalAlignment.Center;
 
-        Children.Add(Ui.Scroll(Ui.Col(18, header, filters, _summary, _list)));
+        Children.Add(Ui.Page(Ui.Col(18, header, filters), Ui.Col(18, _summary, _list), gap: 18));
         Load();
     }
 

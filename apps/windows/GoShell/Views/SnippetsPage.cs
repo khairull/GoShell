@@ -79,7 +79,7 @@ internal sealed class SnippetsPage : PageBase
 
     public SnippetsPage() : base("data", "sessions")
     {
-        Children.Add(Ui.Scroll(Ui.Col(22, _headerHost, _list)));
+        Children.Add(Ui.Page(_headerHost, _list));
         Render();
     }
 

@@ -388,6 +388,22 @@ internal static class Ui
         VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollMode = ScrollMode.Disabled
     };
 
+    /// <summary>
+    /// Tata letak halaman: header (judul + toolbar) tetap di atas, hanya <paramref name="body"/> yang menggulir.
+    /// Jarak header→isi sama dengan <c>Scroll(Col(gap, header, body))</c> agar tampilan awal tidak berubah.
+    /// </summary>
+    public static Grid Page(UIElement header, UIElement body, double gap = 22, double pad = 28, double padTop = 28, double padBottom = 28)
+    {
+        const double headGap = 14; // sisa jarak di bawah header; isi terpotong di garis ini saat digulir
+        var top = new Border { Child = header, Padding = new Thickness(pad, padTop, pad, Math.Min(gap, headGap)) };
+        var scroll = new ScrollViewer
+        {
+            Content = new Border { Child = body, Padding = new Thickness(pad, Math.Max(0, gap - headGap), pad, padBottom) },
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollMode = ScrollMode.Disabled
+        };
+        return Rows("Auto,*", 0, top, scroll);
+    }
+
     public static Border Divider() => new() { Height = 1, Background = Theme.Ink(0.07) };
 
     /// <summary>Saklar segmen (mis. Password / SSH Key / Agent).</summary>

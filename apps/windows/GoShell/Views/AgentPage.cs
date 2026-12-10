@@ -28,7 +28,7 @@ internal sealed class AgentPage : PageBase
             "CLI agen AI resmi bekerja di servermu lewat tab terminal yang terlihat — setiap perintah menunggu persetujuanmu", refresh);
         var auditLink = Ui.Secondary("Lihat semua di Audit", G.Shield, () => M.Navigate(Section.Audit));
         var historyHead = Ui.Columns("*,Auto", 8, Heading("Riwayat perintah agen (7 hari)"), auditLink);
-        Children.Add(Ui.Scroll(Ui.Col(22, header,
+        Children.Add(Ui.Page(header, Ui.Col(22,
             Ui.Col(10, Heading("Mulai agen"), _launch),
             Ui.Col(10, Heading("Agen aktif"), _active),
             Ui.Col(10, historyHead, _history),

@@ -154,7 +154,7 @@ internal sealed class DatabasePage : PageBase
             snapDiffBtn,
             importBtn,
             Ui.Primary("Baru", G.Add, () => _ = PickEngine()).With(b => ToolTipService.SetToolTip(b, "Tambah Koneksi Database Baru")));
-        var col = Ui.Col(22, header);
+        var col = Ui.Col(22);
         var dbs = M.DatabasesShown.Where(c => AppModel.MatchScope(_scopeFilter, M.SourcesOf(c))).ToArray();
         if (M.Databases.Length == 0)
             col.Children.Add(Ui.EmptyState(G.Database, "Belum ada koneksi database", "Simpan koneksi database (password ikut terenkripsi di vault), atau impor langsung dari Navicat, TablePlus, DBX, DBeaver, maupun Connection URI.",
@@ -171,7 +171,7 @@ internal sealed class DatabasePage : PageBase
             };
             col.Children.Add(rep);
         }
-        var scroll = Ui.Scroll(col);
+        var scroll = Ui.Page(header, col);
         if (BuildConnectionTabBar() is { } tabBar)
             Children.Add(Ui.Rows("Auto,*", 0, tabBar, scroll));
         else

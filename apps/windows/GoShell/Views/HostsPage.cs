@@ -19,6 +19,7 @@ internal sealed class HostsPage : PageBase
     private string _query = "";
     private int _scopeFilter; // 0 = Semua, 1 = Pribadi, 2 = Team
     private readonly StackPanel _groups = new() { Spacing = 26 };
+    private readonly Border _headerHost = new();
     private readonly Border _selectionBar = new() { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 24) };
     private TextBlock? _subtitle;
 
@@ -41,13 +42,9 @@ internal sealed class HostsPage : PageBase
         };
         Unloaded += (_, _) => { HostStatus.Changed -= OnStatus; HostUpdates.Changed -= OnUpdateStatus; _statusTimer.Stop(); };
         _statusTimer.Tick += (_, _) => HostStatus.CheckAll(M.Hosts);
-        var scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
-        var body = Ui.Col(26);
-        body.Padding = new Thickness(28, 24, 28, 100);
-        body.Children.Add(Header());
-        body.Children.Add(_groups);
-        scroll.Content = body;
-        Children.Add(scroll);
+        // Header & toolbar tetap di atas; hanya daftar host yang menggulir
+        _headerHost.Child = Header();
+        Children.Add(Ui.Page(_headerHost, _groups, gap: 26, padTop: 24, padBottom: 100));
         Children.Add(_selectionBar);
         Render();
     }
@@ -193,11 +190,8 @@ internal sealed class HostsPage : PageBase
 
     private void RerenderHeader()
     {
-        if (Children[0] is ScrollViewer { Content: StackPanel body })
-        {
-            body.Children[0] = Header();
-            Render();
-        }
+        _headerHost.Child = Header();
+        Render();
     }
 
     private Host[] Filtered()
