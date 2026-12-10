@@ -108,3 +108,6 @@ dialog{color:var(--text);background:var(--floating);border:1px solid var(--borde
   color: #1e293b;
   border-color: #cbd5e1;
 }
+/* AGEN-AI: penanda tab server yang dipakai agen */
+.agent-tab-mark{display:inline-flex;align-items:center;margin-left:4px;padding:1px 4px;border-radius:4px;font-size:10px;color:var(--c);background:color-mix(in srgb,var(--c) 16%,transparent)}
+.agent-tab-mark.running{animation:agent-pulse 1.2s ease-in-out infinite}@keyframes agent-pulse{50%{opacity:.35}}

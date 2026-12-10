@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { invoke, isTauri } from '@tauri-apps/api/core';
+  import { listen } from '@tauri-apps/api/event';
   import {
     Plug,
     Cloud,
@@ -11,6 +12,7 @@
     ArrowRight,
     ArrowUpRight,
     BookOpen,
+    Bot,
     Check,
     ChevronRight,
     Clock3,
@@ -43,7 +45,9 @@
     SquareTerminal,
     Sun,
     Terminal,
+    Square,
     Trash2,
+    Undo2,
     Upload,
     Users,
     X,
@@ -78,6 +82,10 @@
   import DatabasePage from './components/DatabaseWorkspace.svelte';
   import ForwardingPage from './components/ForwardingPage.svelte';
   import AccountPage from './components/AccountPage.svelte';
+  import AgentPage from './components/AgentPage.svelte';
+  import AgentApproval from './components/AgentApproval.svelte';
+  import { agentColor } from './lib/agent';
+  import type { AgentOpenTab, AgentView, ApprovalRequest } from './lib/agent';
   import logo from './assets/logo.png';
   import { defaultPreferences, errorText } from './lib/types';
   import type {
@@ -234,6 +242,7 @@
     { id: 'api_client' as Page, label: 'API Client', icon: Globe, key: '', color: '#0EA5E9' },
     { id: 'team' as Page, label: 'Team', icon: Users, key: '', color: '#6366F1' },
     { id: 'cli_dict' as Page, label: 'Kamus CLI', icon: BookOpen, key: '', color: '#22C55E' },
+    { id: 'agent' as Page, label: 'Agen AI', icon: Bot, key: '', color: '#A78BFA' },
     { id: 'snippets' as Page, label: 'Snippets', icon: FileCode2, key: '6', color: '#8B5CF6' },
     { id: 'known' as Page, label: 'Known Hosts', icon: Fingerprint, key: '7', color: '#EC4899' },
     { id: 'connections' as Page, label: 'Telnet / Serial', icon: Plug, key: '0', color: '#14B8A6' },
@@ -491,6 +500,8 @@
     try {
       await invoke('vault_lock');
       tabs = [];
+      agentViews = [];
+      approvals = [];
       activeTab = '';
       focusMode = false;
       sidePanel = null;
@@ -528,6 +539,7 @@
     if (next !== 'terminal') broadcastTargets = [];
     page = next;
     if (next === 'audit') void loadAudit();
+    if (next === 'agent') void refreshAgents();
     if (next === 'known') keyTab = 'known';
     if (next === 'keys') keyTab = 'keys';
     if (next === 'logs') void loadLogs();
@@ -604,6 +616,96 @@
     if (activeTab === id) activeTab = tabs[Math.max(0, index - 1)]?.id ?? '';
     if (tabs.length < 2) split = false;
   }
+
+  // ---------------------------------------------------------------- AGEN-AI
+  let agentViews = $state<AgentView[]>([]);
+  let approvals = $state<ApprovalRequest[]>([]);
+  const approval = $derived(approvals[0] ?? null);
+  /** Status hub per ID sesi tab server (diambil alih / perintah berjalan). */
+  const agentTabState = $derived(
+    new Map(agentViews.flatMap(a => a.tabs.map(t => [t.sessionId, { ...t, agent: a.agent, label: a.label }] as const)))
+  );
+  const agentTabs = $derived(new Set(agentViews.map(a => a.agentTab).filter(Boolean)));
+
+  async function refreshAgents() {
+    if (!native || !unlocked) return;
+    try {
+      agentViews = await invoke<AgentView[]>('agent_status');
+    } catch {
+      agentViews = [];
+    }
+  }
+
+  function openAgent(agent: string, label: string) {
+    if (tabs.length >= 24) {
+      notify('Batas 24 tab tercapai. Tutup salah satu tab terlebih dahulu.');
+      return;
+    }
+    const id = crypto.randomUUID();
+    tabs = [...tabs, { id, sessionId: id, title: label, kind: `agent:${agent}`, state: 'connecting', color: agentColor(agent) }];
+    activeTab = id;
+    page = 'terminal';
+  }
+
+  /** Agen meminta tab server baru: buka di sebelah kiri tab agen dan tampilkan berdampingan (split). */
+  function agentOpenTab(req: AgentOpenTab) {
+    const host = hosts.find(h => h.id === req.hostId);
+    if (!host || tabs.some(t => t.id === req.sessionId)) return;
+    if (tabs.length >= 24) {
+      notify('Agen AI tidak bisa membuka tab baru: batas 24 tab tercapai.');
+      return;
+    }
+    const tab: Tab = {
+      id: req.sessionId,
+      sessionId: req.sessionId,
+      title: host.label || host.hostname,
+      kind: 'ssh',
+      hostId: host.id,
+      terminalTheme: host.terminalTheme,
+      state: 'connecting',
+      color: host.color || '#79a9ff',
+    };
+    const at = req.beside ? tabs.findIndex(t => t.id === req.beside) : -1;
+    tabs = at >= 0 ? [...tabs.slice(0, at), tab, ...tabs.slice(at)] : [...tabs, tab];
+    if (at >= 0) {
+      split = true;
+      activeTab = req.beside!;
+    } else {
+      activeTab = tab.id;
+    }
+  }
+
+  function answerApproval(command: string | null) {
+    const req = approvals[0];
+    if (!req) return;
+    approvals = approvals.slice(1);
+    void invoke('agent_approval_answer', { id: req.id, command }).catch(e => notify(errorText(e)));
+  }
+
+  async function agentTabAction(sessionId: string, action: 'agent_give_back' | 'agent_interrupt') {
+    try {
+      await invoke(action, { sessionId });
+      await refreshAgents();
+    } catch (e) {
+      notify(errorText(e));
+    }
+  }
+
+  onMount(() => {
+    if (!isTauri()) return;
+    const offs = [
+      listen<AgentOpenTab>('agent-open-tab', e => agentOpenTab(e.payload)),
+      listen<ApprovalRequest>('agent-approval', e => {
+        if (!approvals.some(a => a.id === e.payload.id)) approvals = [...approvals, e.payload];
+      }),
+      listen<{ id: string }>('agent-approval-closed', e => {
+        approvals = approvals.filter(a => a.id !== e.payload.id);
+      }),
+      listen<string>('agent-flash', e => notify(e.payload, 'success')),
+      listen('agent-changed', () => void refreshAgents()),
+    ];
+    return () => offs.forEach(p => void p.then(off => off()));
+  });
 
   async function saveHost(draft: HostDraft) {
     const saved = await invoke<Host>('host_save', { draft });
@@ -1307,9 +1409,40 @@
                 }}
               >
                 <span class="tab-dot" style={`background:${tab.state === 'connected' ? tab.color : 'var(--muted)'}`}></span>
+                {#if agentTabs.has(tab.id)}<Bot size={12} />{/if}
                 {tab.title}
                 {#if tab.state === 'connecting'}<LoaderCircle size={12} class="spin" />{/if}
+                {#if agentTabState.get(tab.id)}
+                  {@const st = agentTabState.get(tab.id)!}
+                  <span
+                    class="agent-tab-mark"
+                    class:running={!!st.running && !st.takenOver}
+                    style={`--c:${st.takenOver ? '#F97316' : agentColor(st.agent)}`}
+                    title={`Dipakai ${st.label} (${st.tabId})${st.takenOver ? ' · diambil alih pengguna' : st.running ? ` · menjalankan: ${st.running}` : ''}`}
+                  >
+                    <Bot size={11} />
+                  </span>
+                {/if}
               </button>
+              {#if agentTabState.get(tab.id)?.takenOver}
+                <button
+                  class="tab-close"
+                  title="Kembalikan tab ini ke agen"
+                  aria-label="Kembalikan tab ini ke agen"
+                  onclick={() => agentTabAction(tab.id, 'agent_give_back')}
+                >
+                  <Undo2 size={13} />
+                </button>
+              {:else if agentTabState.get(tab.id)?.running}
+                <button
+                  class="tab-close"
+                  title="Batalkan perintah agen (Ctrl+C)"
+                  aria-label="Batalkan perintah agen"
+                  onclick={() => agentTabAction(tab.id, 'agent_interrupt')}
+                >
+                  <Square size={12} />
+                </button>
+              {/if}
               <button class="tab-close" aria-label={`Tutup ${tab.title}`} onclick={() => closeTab(tab.id)}>
                 <X size={13} />
               </button>
@@ -1741,6 +1874,20 @@
         {/if}
 
         {#if page === 'forwards'}<ForwardingPage {hosts} {requestTrust} onerror={notify} confirm={confirmAction} />{/if}
+        {#if page === 'agent'}
+          <AgentPage
+            agents={agentViews}
+            {tabs}
+            onopen={openAgent}
+            onshowtab={sid => {
+              if (tabs.some(t => t.id === sid)) {
+                activeTab = sid;
+                page = 'terminal';
+              }
+            }}
+            onerror={notify}
+          />
+        {/if}
         {#if page === 'connections'}<ConnectionsPage onconnect={openAdditional} onerror={notify} confirm={confirmAction} />{/if}
         {#if page === 'account'}<AccountPage onerror={notify} onchange={refresh} confirm={confirmAction} />{/if}
         {#if page === 'recordings'}
@@ -2021,6 +2168,9 @@
       </div>
     </form>
   </Modal>
+{/if}
+{#if unlocked && approval}
+  {#key approval.id}<AgentApproval request={approval} onanswer={answerApproval} />{/key}
 {/if}
 {#if unlocked && native}<AuthChallenge /><UpdateNotifier onavailable={v => (updateVersion = v)} />{/if}
 {#if editingHost !== undefined}

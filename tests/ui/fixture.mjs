@@ -17,6 +17,10 @@ export function installFixture() {
   let profiles=[];let x11={display:0,hasCookie:false};let google={clientId:'',hasSecret:false,connected:false};let updates={url:'',publicKey:'',autoHours:0,lastChecked:0};let proposal={state:'idle'};let jobNumber=0;let pausedJobs=new Set();fixture.transferJobs=JSON.parse(localStorage.getItem('fixture-transfers')||'[]').map(j=>({...j,state:j.state==='running'?'paused':j.state}));const saveJobs=()=>localStorage.setItem('fixture-transfers',JSON.stringify(fixture.transferJobs));let helloEnabled=false;let recordings=[];fixture.authRequests=[];fixture.transferResolvers=[];let snippetList = [];let dbList=[];let rules=[];let running=[];
   function send(id, text) { const stream = streams.get(id); if (stream) stream.onmessage({ type:'data',seq:++stream.sequence,data:[...new TextEncoder().encode(text)] }); }
   fixture.emitOutput = send;
+  // AGEN-AI: event Tauri (listen) dan status agen tiruan
+  const listeners = [];
+  fixture.emitEvent = (event, payload) => { for (const l of listeners) if (l.event === event) callbacks.get(l.handler)?.({ event, id: l.id, payload }); };
+  fixture.agentViews = []; fixture.agentCatalog = { enabled: true, bridge: true, agents: [{ id: 'claude', label: 'Claude Code', program: 'claude', path: '/home/fixture/.local/bin/claude' }, { id: 'codex', label: 'Codex', program: 'codex', path: null }, { id: 'antigravity', label: 'Antigravity', program: 'agy', path: null }] };
   window.__TAURI_INTERNALS__ = {
     transformCallback(fn) { const id = callbackId++; callbacks.set(id,fn); return id; },
     unregisterCallback(id) { callbacks.delete(id); },
@@ -109,7 +113,7 @@ export function installFixture() {
         case 'terminal_input': {const text=new TextDecoder().decode(new Uint8Array(args.data));fixture.input+=text;send(args.sessionId,text);return;}
         case 'terminal_ack': case 'terminal_resize': return;
         case 'terminal_close': streams.delete(args.sessionId);return;
-        case 'audit_list': return {verified:true,problems:[],entries:[{seq:1,ts:1795392000000,device:'fixture',kind:'vault.unlock',target:'fixture',detail:'',ok:true}]};
+        case 'audit_list': return {verified:true,problems:[],entries:[{seq:1,ts:1795392000000,device:'fixture',kind:'vault.unlock',target:'fixture',detail:'',ok:true},...(fixture.auditExtra??[])]};
         case 'database_open': return {id:'db-fixture',name:'fixture.sqlite'};
         case 'database_query': return {columns:['name','type'],rows:[['hosts','table']],limited:false,elapsedMs:2};
         case 'database_close': return;
@@ -117,6 +121,11 @@ export function installFixture() {
         case 'sftp_open': return {id:'sftp-fixture',home:'/home/fixture'};
         case 'sftp_list': return [{name:'documents',path:'/home/fixture/documents',isDir:true,isSymlink:false,size:0,modified:0,permissions:493},{name:'readme.txt',path:'/home/fixture/readme.txt',isDir:false,isSymlink:false,size:128,modified:0,permissions:420}];
         case 'sftp_close': return;
+        case 'plugin:event|listen': { const id = listeners.length + 1; listeners.push({ id, event: args.event, handler: args.handler }); return id; }
+        case 'plugin:event|unlisten': return;
+        case 'agent_catalog': return structuredClone(fixture.agentCatalog);
+        case 'agent_status': return structuredClone(fixture.agentViews);
+        case 'agent_approval_answer': case 'agent_stop': case 'agent_give_back': case 'agent_interrupt': return true;
         default: throw {code:'fixture',message:`Unmocked command ${command}`};
       }
     },

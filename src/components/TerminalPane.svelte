@@ -51,6 +51,7 @@
 
   let sessionId = $state('');
   let pendingId = '';
+  let fixedUsed = false;
   let currentAttempt = '';
   let destroyed = false;
   let opening = false;
@@ -320,7 +321,11 @@
     highlighter?.reset();
     utf8Decoder = new TextDecoder('utf-8', { fatal: false });
     onstate('connecting');
-    const attemptId = crypto.randomUUID();
+    // AGEN-AI: tab agen selalu memakai ID sesi tetap (= ID tab, untuk kill switch); tab server yang dibuka agen
+    // memakai ID sesi dari hub hanya pada pembukaan pertama.
+    const fixedId = tab.sessionId && (tab.kind.startsWith('agent:') || !fixedUsed) ? tab.sessionId : '';
+    fixedUsed = true;
+    const attemptId = fixedId || crypto.randomUUID();
     pendingId = currentAttempt = attemptId;
     lastAck = 0;
     lastSize = '';
@@ -394,10 +399,13 @@
       connectionMessage = '';
       onstate('connected');
       refit();
-      term.focus();
+      // Tab yang dibuka di latar (mis. tab server yang dibuka Agen AI) tidak boleh merebut fokus keyboard
+      if (active) term.focus();
     } catch (e) {
       const error = e as ApiError;
       if (!destroyed && error.code === 'unknown_host' && (await requestTrust(error))) {
+        // Sesi belum pernah terbuka: percobaan ulang setelah fingerprint dipercaya tetap memakai ID sesi tetap
+        if (fixedId) fixedUsed = false;
         queueMicrotask(() => void connect());
         return;
       }
@@ -629,7 +637,7 @@
       <button class="terminal-focus" onclick={onfocus}>
         <Circle size={7} fill={tab.state === 'connected' ? 'var(--accent)' : 'var(--muted)'} stroke="none" />
         {tab.title}
-        <span>{tab.kind === 'ssh' ? 'SSH' : tab.kind.toUpperCase()}</span>
+        <span>{tab.kind === 'ssh' ? 'SSH' : tab.kind.startsWith('agent:') ? 'AGEN AI' : tab.kind.toUpperCase()}</span>
       </button>
       <div class="terminal-actions">
         {@render recordButton()}

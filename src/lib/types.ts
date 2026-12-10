@@ -15,7 +15,8 @@ export type Page =
   | 'logs'
   | 'account'
   | 'recordings'
-  | 'connections';
+  | 'connections'
+  | 'agent';
 
 export type Auth = 'password' | 'key' | 'agent';
 
@@ -142,7 +143,8 @@ export type ShellKind =
   | 'cmd'
   | 'wsl'
   | 'telnet'
-  | 'serial';
+  | 'serial'
+  | `agent:${string}`;
 
 export interface Tab {
   terminalTheme?: string | null;
@@ -157,6 +159,8 @@ export interface Tab {
     acknowledgeInsecure?: boolean;
   };
   hostId?: string;
+  /** AGEN-AI: ID sesi tetap untuk pembukaan pertama (tab agen / tab server yang dibuka agen). */
+  sessionId?: string;
   state: 'connecting' | 'connected' | 'closed' | 'error';
   color: string;
 }

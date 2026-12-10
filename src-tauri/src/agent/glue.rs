@@ -249,6 +249,25 @@ pub fn agent_status(state: State<'_, Runtime>) -> ApiResult<Vec<AgentView>> {
     Ok(state.agent_hub().map(|h| h.snapshot()).unwrap_or_default())
 }
 
+/// Katalog halaman Agen AI: fitur aktif, bridge terpasang, dan program tiap agen. Tidak menyalakan hub.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentCatalog {
+    enabled: bool,
+    bridge: bool,
+    agents: Vec<super::launcher::CatalogItem>,
+}
+
+#[tauri::command]
+pub fn agent_catalog(state: State<'_, Runtime>) -> ApiResult<AgentCatalog> {
+    state.work()?;
+    Ok(AgentCatalog {
+        enabled: AgentRuntime::enabled(),
+        bridge: super::launcher::find_bridge().is_some(),
+        agents: super::launcher::catalog(&state.data_dir),
+    })
+}
+
 /// Jawaban kartu persetujuan: perintah (boleh diedit) = jalankan, null = tolak.
 #[tauri::command]
 pub fn agent_approval_answer(

@@ -35,6 +35,42 @@ Seluruh perubahan penting untuk **GoShell Linux** (`id.my.elkhair.goshell`) dica
 - **Verifikasi (2026-12-10, Windows, Node 26):** `npm ci` bersih, `npm test` 27/27 lolos (lewat `npm` maupun `sh`),
   `npm run check` (svelte-check) 0 error/0 peringatan.
 
+### Ditambahkan — Agen AI, bagian 5: antarmuka (Tahap 5, L10 tuntas)
+- Menu sidebar **Agen AI** (`src/components/AgentPage.svelte`, padanan `Views/AgentPage.cs`):
+  - Katalog Claude Code, Codex, dan Antigravity dengan status terpasang/berjalan, lokasi program, petunjuk instal, dan
+    tombol **Buka tab**. Peringatan bila `GOSHELL_AGENT_AI=0` atau `goshell-bridge` tidak ditemukan.
+  - Daftar agen berjalan beserta tab servernya (perintah yang sedang berjalan, status diambil alih) dan tombol **Hentikan**
+    (kill switch).
+  - Riwayat perintah agen 7 hari dari audit `ai.*`. Hash output dan path socket disembunyikan di sini, tetapi tetap ada di
+    halaman Audit.
+  - Ringkasan cara kerja dan pengaman.
+- Kartu persetujuan (`AgentApproval.svelte`, padanan `AgentApproval.cs`):
+  - Isinya: server, lencana kelas (BERBAHAYA/SENSITIF/TIDAK PASTI/baca-saja), alasan agen, perintah yang bisa diedit, dan
+    peringatan kebijakan.
+  - Tidak bisa ditutup dengan Esc atau klik di luar, dan Enter tidak langsung menyetujui. Tombol Jalankan berwarna merah
+    untuk perintah berbahaya.
+  - Ditutup otomatis bila backend membatalkan permintaan (batas waktu atau agen dihentikan).
+- Tab:
+  - Tab agen (`agent:<id>`) memakai ID tab sebagai ID sesi, supaya tombol Hentikan dan menutup tab berfungsi sebagai kill
+    switch.
+  - Tab server yang dibuka agen (event `agent-open-tab`) memakai ID sesi dari hub. ID ini tetap dipakai walau fingerprint
+    host perlu dipercaya dulu.
+  - Tab server itu diletakkan di kiri tab agen dan split aktif. Tab agen tetap aktif.
+  - Bilah tab menampilkan penanda agen. Tombol **Kembalikan ke agen** muncul untuk tab yang diambil alih, dan **Batalkan**
+    (Ctrl+C) untuk perintah yang sedang berjalan.
+- Perintah IPC `agent_catalog`. Mengunci vault mengosongkan status agen dan kartu persetujuan di UI.
+
+### Diperbaiki
+- `TerminalPane`: tab yang tersambung di latar tidak lagi merebut fokus keyboard. Sebelumnya tab server yang dibuka agen
+  mengambil fokus dari tab agen, sehingga ketikan pengguna bisa dianggap mengambil alih tab server.
+
+### Diuji — Agen AI, bagian 5
+- Playwright `tests/ui/agent.spec.ts` dengan fixture IPC dan event tiruan: katalog, membuka tab agen, tab server
+  berdampingan (termasuk setelah fingerprint dipercaya), kartu persetujuan (edit, tolak, ditutup backend), kembalikan,
+  batalkan, dan hentikan.
+- `svelte-check` 0 galat, `npm test` 29/29, WSL `cargo test -p goshell` 67/67.
+- Tujuh tes Playwright lama gagal, sama persis di HEAD sebelum perubahan ini (tes usang, bukan regresi).
+
 ### Ditambahkan — Agen AI, bagian 4: peluncur tab agen (Tahap 5, L10)
 - `src-tauri/src/agent/launcher.rs` — padanan `AgentLauncher.cs`: tab jenis `agent:claude` / `agent:codex` /
   `agent:antigravity` menjalankan CLI agen resmi (login milik CLI-nya sendiri) di PTY lokal, dengan env

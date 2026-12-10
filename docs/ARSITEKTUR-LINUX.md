@@ -43,9 +43,10 @@ goshell-linux/
 │       └── ...             # forwarding, monitor, recordings, transfers, hello, updater
 ├── src/                    # Frontend Svelte 5 + TypeScript + @xterm/xterm 6
 │   ├── App.svelte          # Shell aplikasi, Split/Broadcast, Auto-Sync, Auto-Lock Idle
-│   ├── lib/                # types.ts, snippets.ts, dbExport.ts, highlight.ts, security.ts
+│   ├── lib/                # types.ts, snippets.ts, dbExport.ts, highlight.ts, security.ts, agent.ts
 │   └── components/         # HostsPage, HostEditor, TerminalPane, TerminalSidePanel,
 │                           # DatabaseWorkspace, ApiClientPage, TeamPage, SftpPage, dll.
+│                           # AgentPage + AgentApproval (Agen AI)
 ├── scripts/                # Skrip uji & build WSL2/Linux (.deb & .AppImage)
 └── tests/                  # Pengujian unit Node (--experimental-strip-types)
 ```
@@ -77,6 +78,9 @@ goshell-linux/
    - Tab agen (`agent:<id>`) menjalankan CLI agen resmi di PTY lokal (`agent/launcher.rs`). Konfigurasi global pengguna
      tidak diubah, kecuali entri `goshell` di `~/.gemini/config/mcp_config.json` untuk Antigravity (dicabut saat agen
      berhenti; entri lain dibiarkan). `goshell-bridge` dipasang di `/usr/bin` oleh paket .deb/.AppImage.
+   - UI: halaman Agen AI (`AgentPage.svelte`), kartu persetujuan (`AgentApproval.svelte`, tidak bisa ditutup dengan Esc;
+     perintah boleh diedit dan dinilai ulang backend). Tab server yang dibuka agen memakai ID sesi dari hub, diletakkan di
+     kiri tab agen dalam split, dan tidak merebut fokus keyboard.
 
 ---
 

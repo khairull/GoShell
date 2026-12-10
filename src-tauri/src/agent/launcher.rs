@@ -25,6 +25,47 @@ pub fn label_of(agent: &str) -> Option<&'static str> {
     AGENTS.iter().find(|(id, _)| *id == agent).map(|(_, l)| *l)
 }
 
+/// Nama program CLI tiap agen.
+pub fn program_of(agent: &str) -> Option<&'static str> {
+    match agent {
+        "claude" => Some("claude"),
+        "codex" => Some("codex"),
+        "antigravity" => Some("agy"),
+        _ => None,
+    }
+}
+
+/// Satu baris katalog halaman Agen AI.
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogItem {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub program: &'static str,
+    pub path: Option<String>,
+}
+
+/// Agen yang didukung beserta lokasi programnya (None = belum terpasang).
+pub fn catalog(data_dir: &Path) -> Vec<CatalogItem> {
+    let paths = Paths::for_search(data_dir);
+    AGENTS
+        .iter()
+        .map(|(id, label)| {
+            let program = program_of(id).unwrap_or(id);
+            let path = paths
+                .as_ref()
+                .and_then(|p| p.find_exe(program))
+                .map(|p| p.to_string_lossy().into_owned());
+            CatalogItem {
+                id,
+                label,
+                program,
+                path,
+            }
+        })
+        .collect()
+}
+
 const INSTRUCTIONS: &str = r#"# Agen AI di GoShell
 
 Kamu berjalan di dalam tab "Agen AI" aplikasi GoShell milik pengguna. Server pengguna hanya boleh disentuh
@@ -111,6 +152,18 @@ impl Paths {
             data_dir: data_dir.to_path_buf(),
             path_var: std::env::var("PATH").unwrap_or_default(),
             bridge,
+        })
+    }
+
+    /// Hanya untuk mencari program agen (katalog halaman Agen AI); bridge belum tentu ada.
+    pub fn for_search(data_dir: &Path) -> Option<Self> {
+        Some(Self {
+            home: std::env::var_os("HOME")
+                .map(PathBuf::from)
+                .filter(|h| h.is_absolute())?,
+            data_dir: data_dir.to_path_buf(),
+            path_var: std::env::var("PATH").unwrap_or_default(),
+            bridge: PathBuf::new(),
         })
     }
 
@@ -245,7 +298,7 @@ impl Paths {
                 })
             }
             "antigravity" => {
-                let exe = self.find_exe("agy").ok_or(
+                let exe = self.find_exe(program_of("antigravity").unwrap()).ok_or(
                     "Antigravity CLI (agy) belum terpasang. Pasang dari situs resmi Google Antigravity, lalu buka tab ini lagi.",
                 )?;
                 if antigravity_active {

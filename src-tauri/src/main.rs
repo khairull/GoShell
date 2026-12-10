@@ -234,6 +234,8 @@ fn main() {
             agent::glue::agent_give_back,
             #[cfg(target_os = "linux")]
             agent::glue::agent_interrupt,
+            #[cfg(target_os = "linux")]
+            agent::glue::agent_catalog,
             api::sftp_open,
             api::sftp_list,
             api::sftp_mkdir,
