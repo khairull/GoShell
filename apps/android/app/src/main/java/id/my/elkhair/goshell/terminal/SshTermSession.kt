@@ -364,7 +364,9 @@ fun describe(e: CoreException): String = when (e) {
         "Kunci server ${e.host}:${e.port} BERUBAH (${e.fingerprint}). Koneksi ditolak — bisa jadi serangan man-in-the-middle."
     is CoreException.HostKeyConflict ->
         "Kunci server ${e.host}:${e.port} bertentangan antarperangkat. Selesaikan di Known Hosts."
-    is CoreException.VaultTooNew -> "Vault dibuat versi GoShell yang lebih baru. Perbarui aplikasi."
+    is CoreException.VaultTooNew ->
+        "Vault dibuat GoShell versi lebih baru (schema ${e.found}, aplikasi ini hanya mendukung hingga ${e.supported}). " +
+            "Perbarui GoShell Android — vault di perangkat ini tidak diubah."
     is CoreException.UnknownHostKey -> "Server ${e.host}:${e.port} belum dikenal (${e.fingerprint})"
     is CoreException.Ssh -> "SSH: ${e.msg}" + localHint(e.msg)
     is CoreException.Cloud -> "Sync: ${e.msg}" + localHint(e.msg)

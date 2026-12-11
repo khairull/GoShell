@@ -263,4 +263,5 @@ perlu disesuaikan sekaligus di UI Android saat penyatuan.
 | **P3** | Lihat kata sandi dengan verifikasi, Kamus CLI | 🟡 Terkompilasi | `RevealGuard.kt`, `CliDictionary.kt`; unit test JVM, belum diuji di perangkat |
 | **P3** | Sorot Otomatis terminal, tema baru, fitur DB lanjutan | ⬜ Belum | — |
 | **P2** | Kartu gabungan salinan identik (Windows 0.8.3) | ⬜ Belum | — |
+| — | Schema 4 fase A & sync Drive langkah 2 (snapshot Linux) | ✅ Selesai (belum dirilis) | Commit `1e8beb4`; uji lintas core 0 masalah |
 | — | Pola *staged* `Vault::mutate` & normalisasi `api_store` | ⬜ Belum | Ada di core Windows/Linux; Android menyusul (branch `perbaikan/tulis-atomik-core` baru menangani berkas sementara unik) |

@@ -6,6 +6,12 @@ Legenda: ✅ selesai & teruji · 🟡 terkompilasi, belum diuji penuh di semua s
 
 > **Evaluasi tiga platform (2026-12-10):** saran prioritas & rancangan, termasuk tindakan khusus Android (rilis 1.1.2 agar field vault tidak hilang, schema 4, keystore wajib) ada di [SARAN-PRIORITAS-RANCANGAN.md](SARAN-PRIORITAS-RANCANGAN.md).
 
+> **Belum dirilis — setelah 1.1.2 (2026-12-11, commit `1e8beb4` + UI):**
+> - **Schema vault 4 fase A** (mengikuti Windows `419d0be`): `VAULT_SCHEMA = 4` sebagai batas **baca**; titik tulis tetap menulis 3 (`SCHEMA_KNOWN_HOSTS` di `push_known_host`, `SCHEMA_TEAM` di `ensure_identity`) + const assert. Fase B (menulis 4) baru setelah fase A tersebar di ketiga platform.
+> - **Sync Google Drive langkah 2** (mengikuti Windows `f2c621b`): sebelum menimpa `vault.goshell`, core mendaftar `appDataFolder`, lalu mengunduh & menggabungkan semua *head* snapshot `goshell-vault-*.goshell` dari GoShell Linux (hanya dibaca, tidak pernah ditulis/dihapus). Galat Google Drive menyertakan alasan (`accessNotConfigured`, `insufficientPermissions`).
+> - `merge`: `audit_key` dari remote langsung disimpan (`local_changed`); `adopt_remote` menolak vault schema terlalu baru sebelum kunci diganti. Pesan `VaultTooNew` di UI menyebut versi schema dan bahwa vault lokal tidak diubah.
+> - Verifikasi: `cargo test --lib` 58/58 (3 tes server Drive tiruan), `compat_vault` 11/11, `team_nextcloud` & `sync_nextcloud` lulus; uji lintas core `scripts\uji-kompat-vault.ps1` (repo Windows) Windows 1.2.0 / Android `1e8beb4` / Linux 0.8.5: **0 masalah kompatibilitas**; native library 3 ABI + binding dibangun ulang; Gradle `testDebugUnitTest` 25/25 & `assembleDebug` berhasil. Belum: nomor versi aplikasi, build rilis, uji di perangkat.
+
 > **Ringkasan verifikasi v1.1.2 (2026-12-11):**
 > - Core `team.rs` setara branch `windows` sebelum schema 4 fase A (`419d0be^`, Windows 0.8.7): sync Team dua arah (`apply_master_bundle(merge)`, `local_is_newer`, `keep_absent`, `api_shared_at`), pencabutan akses (`remove_requests`, `pending_removals`, `missing_share_syncs`/`REVOKE_AFTER_MISSING = 3`, `purge_team_local`), `team_dissolve(delete_assets)` & `TeamSyncReport.revoked_teams`. Satu-satunya beda: galat 429 GoCloud dipetakan ke `CoreError::Cloud` (Android belum punya varian `RateLimited`).
 > - Field vault baru `db_meta_json`/`db_meta_updated_at` (ikut sync, terbaru menang) + `Vault::verify_password` — field Windows tidak lagi terbuang saat Android menyimpan vault.
@@ -22,11 +28,11 @@ Legenda: ✅ selesai & teruji · 🟡 terkompilasi, belum diuji penuh di semua s
 
 | Fitur | Status | Catatan |
 |---|---|---|
-| Vault terenkripsi `GOSH` Argon2id + XChaCha20-Poly1305 (`VAULT_SCHEMA = 3`) | ✅ | Kompatibel penuh dua arah dengan GoShell Desktop v0.6.2–0.7.7 |
+| Vault terenkripsi `GOSH` Argon2id + XChaCha20-Poly1305 (`VAULT_SCHEMA = 4` dibaca, ditulis 3 — fase A) | ✅ | Kompatibel dua arah dengan Windows 1.2.0 & Linux 0.8.5 (uji lintas core 2026-12-11) |
 | Cadangan vault otomatis berotasi (`.bak1`–`.bak5`, maks. 1×/60 dtk) | ✅ | `core/src/vault.rs` |
 | Buka vault dengan biometrik (Android Keystore / StrongBox) & kunci otomatis | ✅ | 60 dtk latar (5 mnt saat dialog sistem), 5 mnt idle |
 | Sync Nextcloud / GoCloud (Login Flow v2, default server `https://`, nama lengkap/email OCS API) | ✅ | `nextcloud_user_profile` + `SyncManager.kt` |
-| Sync Google Drive (`appDataFolder` via Google Identity Services) | ✅ | Project `625349121618` (*In production*), semua SHA-1 Play & rilis terdaftar; pesan galat `ApiException` jelas |
+| Sync Google Drive (`appDataFolder` via Google Identity Services) | ✅ | Project `625349121618` (*In production*), semua SHA-1 Play & rilis terdaftar; pesan galat `ApiException` jelas; sejak `1e8beb4` ikut menggabung snapshot `goshell-vault-*.goshell` GoShell Linux (diuji dengan server Drive tiruan) |
 | Audit log terenkripsi berantai + ekspor CSV | ✅ | Mencatat `ssh.open.android`, `sync.*`, `sudo.autofill`, `team.skip_conflict`, dll. |
 
 ## Terminal & Pengaman `sudo`
