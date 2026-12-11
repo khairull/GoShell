@@ -6,6 +6,8 @@ Seluruh perubahan penting untuk **GoShell Linux** (`id.my.elkhair.goshell`) dica
 
 ## [Belum dirilis]
 
+## [0.8.5-linux] — 2026-12-11
+
 ### Diperbaiki — pemasangan pembaruan tanpa polkit
 - Di sistem tanpa layanan polkit (misalnya WSL tanpa systemd), `pkexec` selalu gagal (kode 127) dan pemasangan dilaporkan
   "otorisasi tidak diberikan". Kini pkexec dilewati bila bus sistem D-Bus tidak ada, dan kode 127 tidak lagi dianggap batal:
