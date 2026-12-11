@@ -294,7 +294,9 @@ pub fn update_status(state: State<'_, Runtime>) -> ApiResult<Value> {
 fn native_installer(bytes: &[u8]) -> ApiResult<()> {
     // Paket Debian/Ubuntu (.deb) adalah arsip ar standar diawali "!<arch>\n" dan memuat debian-binary
     if bytes.len() < 128 || &bytes[..8] != b"!<arch>\n" {
-        return Err(err("Paket bukan berkas installer Debian/Ubuntu (.deb) yang valid"));
+        return Err(err(
+            "Paket bukan berkas installer Debian/Ubuntu (.deb) yang valid",
+        ));
     }
     if !bytes[8..128].windows(13).any(|w| w == b"debian-binary") {
         return Err(err("Header arsip .deb tidak memuat debian-binary"));
@@ -454,11 +456,14 @@ pub async fn update_install(
     let _ = app;
     // Terpasang dari paket .deb (/usr/bin/goshell) dan pkexec tersedia: pasang lewat apt-get dengan otorisasi
     // administrator sistem (polkit). Selain itu (AppImage, build pengembang): buka folder paket seperti sebelumnya.
-    let Some((pkexec, apt)) = system_install_tools() else {
+    let manual = |reason: &str| {
         if let Some(parent) = path.parent() {
             let _ = std::process::Command::new("xdg-open").arg(parent).spawn();
         }
-        return Ok(json!({"installed": false}));
+        json!({"installed": false, "reason": reason, "command": format!("sudo apt install {}", shell_quote(&path))})
+    };
+    let Some((pkexec, apt)) = system_install_tools() else {
+        return Ok(manual("bukan-deb"));
     };
     let status = tokio::process::Command::new(pkexec)
         .arg(apt)
@@ -466,6 +471,8 @@ pub async fn update_install(
         .arg(&path)
         .env("DEBIAN_FRONTEND", "noninteractive")
         .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
         .status()
         .await
         .map_err(|_| err("pkexec tidak dapat dijalankan"))?;
@@ -477,19 +484,37 @@ pub async fn update_install(
             }
             Ok(json!({"installed": true}))
         }
-        // 126: pengguna menutup/menolak dialog otorisasi; 127: otorisasi gagal
-        Some(126) | Some(127) => Err(err("Pemasangan dibatalkan: otorisasi administrator tidak diberikan")),
-        _ => Err(err("apt-get gagal memasang paket. Coba pasang manual dari folder unduhan.")),
+        // 126: pengguna menutup/menolak dialog otorisasi
+        Some(126) => Err(err(
+            "Pemasangan dibatalkan: otorisasi administrator tidak diberikan",
+        )),
+        // 127: tidak ada layanan/agen polkit (mis. WSL tanpa systemd) atau autentikasi gagal → pasang manual
+        Some(127) => Ok(manual("tanpa-polkit")),
+        _ => Err(err(
+            "apt-get gagal memasang paket. Coba pasang manual dari folder unduhan.",
+        )),
     }
+}
+/// Kutip path untuk perintah shell yang ditampilkan ke pengguna.
+fn shell_quote(p: &std::path::Path) -> String {
+    format!("'{}'", p.to_string_lossy().replace('\'', "'\\''"))
 }
 /// `pkexec` dan `apt-get` bila aplikasi berjalan dari paket .deb terpasang.
 fn system_install_tools() -> Option<(&'static str, &'static str)> {
+    // Tanpa bus sistem D-Bus tidak ada polkitd, jadi pkexec pasti gagal (mis. WSL tanpa systemd)
+    if !std::path::Path::new("/run/dbus/system_bus_socket").exists() {
+        return None;
+    }
     let exe = std::env::current_exe().ok()?;
     if std::env::var_os("APPIMAGE").is_some() || exe != std::path::Path::new("/usr/bin/goshell") {
         return None;
     }
-    let pkexec = ["/usr/bin/pkexec", "/bin/pkexec"].into_iter().find(|p| std::path::Path::new(p).exists())?;
-    let apt = ["/usr/bin/apt-get", "/bin/apt-get"].into_iter().find(|p| std::path::Path::new(p).exists())?;
+    let pkexec = ["/usr/bin/pkexec", "/bin/pkexec"]
+        .into_iter()
+        .find(|p| std::path::Path::new(p).exists())?;
+    let apt = ["/usr/bin/apt-get", "/bin/apt-get"]
+        .into_iter()
+        .find(|p| std::path::Path::new(p).exists())?;
     Some((pkexec, apt))
 }
 #[tauri::command]
@@ -573,7 +598,10 @@ mod signature_tests {
         let (m, p) = verify_manifest(public, body.as_bytes(), "linux-amd64").unwrap();
         assert_eq!(m.product, "id.my.elkhair.goshell");
         assert_eq!(m.version, "0.9.0");
-        assert_eq!(p.url, "https://contoh.test/rilis/linux/GoShell_0.9.0_amd64.deb");
+        assert_eq!(
+            p.url,
+            "https://contoh.test/rilis/linux/GoShell_0.9.0_amd64.deb"
+        );
         assert_eq!(p.size, 2048);
         let tampered = body.replace("fixture uji", "fixture ujI");
         assert!(verify_manifest(public, tampered.as_bytes(), "linux-amd64").is_err());
@@ -629,7 +657,10 @@ mod builtin_tests {
         };
         config::save(&dir, "updater", &mine).unwrap();
         let s = load_settings(&dir).unwrap();
-        assert_eq!((s.url.as_str(), s.auto_hours), ("https://contoh.test/milikku.json", 24));
+        assert_eq!(
+            (s.url.as_str(), s.auto_hours),
+            ("https://contoh.test/milikku.json", 24)
+        );
         // Belum diatur: bawaan berlaku hanya bila build punya GOSHELL_UPDATE_URL
         config::save(&dir, "updater", &Settings::default()).unwrap();
         let s = load_settings(&dir).unwrap();
@@ -638,5 +669,18 @@ mod builtin_tests {
             assert_eq!(s.auto_hours, BUILTIN_HOURS);
         }
         std::fs::remove_dir_all(dir).ok();
+    }
+}
+
+#[cfg(test)]
+mod install_tests {
+    use super::*;
+    #[test]
+    fn perintah_manual_mengutip_path_dengan_aman() {
+        let p = std::path::Path::new("/home/a b/it's/goshell_0.8.4_linux-amd64.deb");
+        assert_eq!(
+            shell_quote(p),
+            "'/home/a b/it'\\''s/goshell_0.8.4_linux-amd64.deb'"
+        );
     }
 }

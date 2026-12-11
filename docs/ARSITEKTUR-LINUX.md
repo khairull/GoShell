@@ -111,7 +111,8 @@ goshell-linux/
     versi Windows (Store). Tombol "Pakai sumber bawaan GoShell" mengembalikannya.
   - Pemasangan: bila aplikasi berjalan dari `/usr/bin/goshell` (paket .deb) dan `pkexec` tersedia, paket yang sudah diverifikasi
     dipasang lewat `pkexec apt-get install` (sistem meminta password administrator), lalu aplikasi menawarkan mulai ulang.
-    Selain itu (AppImage, build pengembang) folder paket dibuka untuk dipasang manual.
+    Selain itu (AppImage, build pengembang, atau sistem tanpa polkit seperti WSL) folder paket dibuka dan panel menampilkan
+    perintah `sudo apt install` untuk paket terverifikasi.
   - Alur rilis: (1) `scripts/wsl-build-deb.sh`; (2) `node scripts/rilis-linux.mjs --key ../goshell-linux-release-key --base-url
     https://.../`; (3) unggah `GoShell_<versi>_amd64.deb`, `SHA256SUMS-linux.txt(.sig)` dan `latest-linux.json` ke alamat itu.
     Versi di `tauri.conf.json` harus lebih tinggi dari versi terpasang agar ditawarkan.

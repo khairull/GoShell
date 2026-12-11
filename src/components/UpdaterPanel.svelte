@@ -18,6 +18,7 @@
   let builtin = $state(false);
   let manual = $state(false);
   let installed = $state(false);
+  let manualCommand = $state('');
   let busy = $state(false);
   let message = $state('');
   let status = $state<any>({ state: 'idle' });
@@ -113,10 +114,22 @@
     try {
       const r = await invoke<any>('update_install', { id: status.id });
       installed = r.installed;
+      manualCommand = r.installed ? '' : r.command || '';
       message = r.installed
         ? 'Pembaruan terpasang. Mulai ulang GoShell untuk memakai versi baru.'
-        : 'Folder paket .deb terverifikasi telah dibuka untuk dipasang manual.';
+        : r.reason === 'tanpa-polkit'
+          ? 'Sistem ini tidak menyediakan dialog otorisasi administrator (polkit), misalnya WSL. Pasang paket terverifikasi lewat terminal dengan perintah di bawah, lalu mulai ulang GoShell.'
+          : 'Aplikasi tidak berjalan dari paket .deb. Folder paket terverifikasi telah dibuka; pasang manual dengan perintah di bawah.';
       await poll();
+    } catch (e) {
+      onerror(errorText(e));
+    }
+  }
+
+  async function copyCommand() {
+    try {
+      await invoke('clipboard_write', { text: manualCommand });
+      message = 'Perintah pemasangan disalin.';
     } catch (e) {
       onerror(errorText(e));
     }
@@ -204,6 +217,12 @@
     </div>
   {/if}
   {#if message}<p class="settings-about">{message}</p>{/if}
+  {#if manualCommand}
+    <div class="row-actions">
+      <code class="manual-command">{manualCommand}</code>
+      <button class="button secondary small" type="button" onclick={copyCommand}>Salin perintah</button>
+    </div>
+  {/if}
   <details class="form-body">
     <summary>Konfigurasi penerbit / build rilis Linux</summary>
     <p class="field-hint">
