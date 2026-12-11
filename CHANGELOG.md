@@ -6,6 +6,8 @@ Seluruh perubahan penting untuk **GoShell Linux** (`id.my.elkhair.goshell`) dica
 
 ## [Belum dirilis]
 
+## [0.8.4-linux] — 2026-12-11
+
 ### Ditambahkan — pembaruan otomatis dari sumber rilis sendiri
 - Kunci rilis Ed25519 Linux dibuat; kunci privatnya disimpan di luar repo. Kunci publiknya ikut di-build
   (`src-tauri/release-public-key.pub`).
