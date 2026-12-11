@@ -357,7 +357,7 @@ Iterasi 4 (2026-11-22) — identitas & tampilan:
   lokal (create/insert/select). 🟡 PostgreSQL/MySQL/SQL Server/Redis/MongoDB/ClickHouse belum diuji (tanpa server DB/Docker).
 - ⬜ Feature flag Cargo untuk driver DB (ukuran APK): belum — AAB Play Store membagi unduhan per ABI secara otomatis.
 
-### Riwayat Rilis Produksi (v1.0.0 – v1.2.0)
+### Riwayat Rilis Produksi (v1.0.0 – v1.3.0)
 
 #### v1.0.0 (`versionCode = 100`, 2026-11-22)
 - Rilis produksi pertama bertanda tangan kunci rilis (`CN=GoShell, O=eLKhair dev, C=ID`), paket `id.my.elkhair.goshell`, 3 ABI (`arm64-v8a`, `armeabi-v7a`, `x86_64`), AAB + APK + aset Play Store.
@@ -395,10 +395,14 @@ Iterasi 4 (2026-11-22) — identitas & tampilan:
 - **Nama penyedia "GoCloud/Nextcloud"** di semua teks UI (identitas penyedia di core tidak diubah).
 - **Pengujian:** tes e2e `core/tests/team_nextcloud.rs` dan mock Nextcloud multi-user (`scripts/test-nextcloud-mock.py`) disalin dari Windows.
 
-#### v1.2.0 (`versionCode = 120`, 2026-12-11) — Rilis Terkini
+#### v1.2.0 (`versionCode = 120`, 2026-12-11)
 - **Schema vault 4 fase A** (sama dengan core Windows 1.2.0 & Linux): `VAULT_SCHEMA = 4` sebagai batas baca, titik tulis tetap menulis 3 (`SCHEMA_KNOWN_HOSTS`, `SCHEMA_TEAM`). Vault dari Windows/Linux yang kelak menulis schema 4 (fase B) tetap bisa dibuka. Tes `fase_a_*`, `tests/compat_vault.rs` + fixture `vault_kompat`; uji lintas core 0 masalah.
 - **Sync Google Drive menggabung snapshot GoShell Linux:** sebelum menimpa `vault.goshell`, core membaca & menggabungkan semua *head* snapshot `goshell-vault-*.goshell` (hanya dibaca). Galat Drive menyertakan alasan dari Google.
 - **Perbaikan sync:** `audit_key` dari perangkat lain langsung disimpan; `adopt_remote` menolak vault schema terlalu baru sebelum kunci diganti; pesan `VaultTooNew` menyebut schema dan bahwa vault lokal tidak diubah.
+
+#### v1.3.0 (`versionCode = 130`, 2026-12-11) — Rilis Terkini
+- **Schema vault 4 fase B** (sama dengan core Windows 1.3.0 & Linux): `set_db_meta` (`SCHEMA_DB_META`) dan penulisan field Team sinkron — `api_shared_at` dari paket Ketua, `team_set_api_shared`, `pending_removals` oleh Admin, `missing_share_syncs` (`SCHEMA_TEAM_SYNC`) — menaikkan `schema` vault ke 4. Operasi lain tetap menulis ≤ 3. Vault yang sudah bertuliskan 4 ditolak (`VaultTooNew`) oleh Android ≤ 1.1.2, Windows < 0.9.0, dan Linux < 0.8.4.
+- Tes `fase_b_*` menggantikan `fase_a_*` (nama sama di ketiga core).
 
 ## 10. Pengujian
 

@@ -1,12 +1,12 @@
-# Status Implementasi — GoShell Android v1.2.0
+# Status Implementasi — GoShell Android v1.3.0
 
-Diperbarui: **2026-12-11** · Branch: `android` · Versi kerja: `1.2.0` (`versionCode = 120`, belum ditandai) · Tag terakhir: `android-v1.1.1` · Crate `goshell-core`: `1.2.0`
+Diperbarui: **2026-12-11** · Branch: `android` · Versi kerja: `1.3.0` (`versionCode = 130`, belum ditandai) · Tag terakhir: `android-v1.1.1` · Crate `goshell-core`: `1.3.0`
 
 Legenda: ✅ selesai & teruji · 🟡 terkompilasi, belum diuji penuh di semua skenario · ⬜ belum dikerjakan
 
 > **Evaluasi tiga platform (2026-12-10):** saran prioritas & rancangan, termasuk tindakan khusus Android (rilis 1.1.2 agar field vault tidak hilang, schema 4, keystore wajib) ada di [SARAN-PRIORITAS-RANCANGAN.md](SARAN-PRIORITAS-RANCANGAN.md).
 
-> **Belum dirilis — schema 4 fase B (2026-12-11, mengikuti Windows `bb4a914` / Linux `297ea2f`):** `SCHEMA_DB_META = 4` (`set_db_meta`) dan `SCHEMA_TEAM_SYNC = 4` (`mark_team_sync`: `api_shared_at` dari paket Ketua, `team_set_api_shared`, `pending_removals` oleh Admin, `missing_share_syncs`); operasi lain tetap menulis ≤ 3. Vault yang ditulis versi ini **tidak bisa dibuka Android ≤ 1.1.2** (dan Windows < 0.9.0 / Linux < 0.8.4) — rilis hanya setelah semua perangkat memakai fase A (1.2.0). Tes `fase_b_*` menggantikan `fase_a_*`. Verifikasi: `cargo test --lib` 60/60 (`--test-threads=4`), `compat_vault` 11/11, `known_hosts_vault`, `team_nextcloud` & `sync_nextcloud` lulus. Belum: uji lintas core terhadap commit ini, native library/APK, nomor versi.
+> **v1.3.0 — schema 4 fase B (2026-12-11, core `6e83a2d`, mengikuti Windows `bb4a914` / Linux `297ea2f`):** `SCHEMA_DB_META = 4` (`set_db_meta`) dan `SCHEMA_TEAM_SYNC = 4` (`mark_team_sync`: `api_shared_at` dari paket Ketua, `team_set_api_shared`, `pending_removals` oleh Admin, `missing_share_syncs`); operasi lain tetap menulis ≤ 3. Vault yang ditulis versi ini **tidak bisa dibuka Android ≤ 1.1.2** (dan Windows < 0.9.0 / Linux < 0.8.4) — perangkat uji A10s & Tab A11+ sudah 1.2.0 sebelum rilis ini. Tes `fase_b_*` menggantikan `fase_a_*`. Verifikasi: `cargo test --lib` 60/60 (`--test-threads=4`), `compat_vault` 11/11, `known_hosts_vault`, `team_nextcloud` & `sync_nextcloud` lulus. Uji lintas core (sesi Windows, `uji-kompat-vault.ps1`) Windows 1.3.0 / Android `6e83a2d` / Linux 0.8.6: **0 masalah**. Native 3 ABI dibangun ulang; `testReleaseUnitTest` 25/25; build rilis bertanda tangan (sertifikat sama dengan 1.1.x, `apksigner` v2 OK): `GoShell-1.3.0-Android.aab` (`68.9 MB`) & `GoShell-1.3.0-Android.apk` (`75.3 MB`); checksum di `dist/SHA256SUMS-android.txt`.
 
 > **Ringkasan verifikasi v1.2.0 (2026-12-11, core `1e8beb4`):**
 > - **Schema vault 4 fase A** (mengikuti Windows `419d0be`): `VAULT_SCHEMA = 4` sebagai batas **baca**; titik tulis tetap menulis 3 (`SCHEMA_KNOWN_HOSTS` di `push_known_host`, `SCHEMA_TEAM` di `ensure_identity`) + const assert. Fase B (menulis 4) baru setelah fase A tersebar di ketiga platform.
@@ -30,7 +30,7 @@ Legenda: ✅ selesai & teruji · 🟡 terkompilasi, belum diuji penuh di semua s
 
 | Fitur | Status | Catatan |
 |---|---|---|
-| Vault terenkripsi `GOSH` Argon2id + XChaCha20-Poly1305 (`VAULT_SCHEMA = 4` dibaca, ditulis 3 — fase A) | ✅ | Kompatibel dua arah dengan Windows 1.2.0 & Linux 0.8.5 (uji lintas core 2026-12-11) |
+| Vault terenkripsi `GOSH` Argon2id + XChaCha20-Poly1305 (`VAULT_SCHEMA = 4`, fase B: `db_meta` & field Team sinkron menulis 4) | ✅ | Kompatibel dua arah dengan Windows 1.2.0 & Linux 0.8.5 (uji lintas core 2026-12-11) |
 | Cadangan vault otomatis berotasi (`.bak1`–`.bak5`, maks. 1×/60 dtk) | ✅ | `core/src/vault.rs` |
 | Buka vault dengan biometrik (Android Keystore / StrongBox) & kunci otomatis | ✅ | 60 dtk latar (5 mnt saat dialog sistem), 5 mnt idle |
 | Sync Nextcloud / GoCloud (Login Flow v2, default server `https://`, nama lengkap/email OCS API) | ✅ | `nextcloud_user_profile` + `SyncManager.kt` |
@@ -82,3 +82,4 @@ Legenda: ✅ selesai & teruji · 🟡 terkompilasi, belum diuji penuh di semua s
 | `android-v1.1.1` | `1.1.1` | `111` | Pengaman `SudoGuard` (+ 22 unit test JVM), proteksi data Team & forwarding (`team.rs` v0.7.7), crate `1.1.1`, timeout test Nextcloud 30 dtk |
 | — (belum ditandai) | `1.1.2` | `112` | Port Team Windows ≥ 0.8.2 (sync dua arah, pencabutan akses, bubarkan + aset), field `db_meta_*`, `verify_password` + lihat kata sandi terverifikasi, Kamus CLI, cek update server semua distro, teks "GoCloud/Nextcloud", tes e2e Team |
 | — (belum ditandai) | `1.2.0` | `120` | Schema vault 4 fase A (baca 4, tulis 3), sync Google Drive menggabung snapshot GoShell Linux, `audit_key` remote langsung disimpan, pesan `VaultTooNew` lebih jelas, crate `1.2.0` |
+| — (belum ditandai) | `1.3.0` | `130` | Schema vault 4 fase B: `set_db_meta` & field Team sinkron (`api_shared_at`, `pending_removals`, `missing_share_syncs`) menulis 4; vault tidak bisa dibuka Android ≤ 1.1.2; crate `1.3.0` |
