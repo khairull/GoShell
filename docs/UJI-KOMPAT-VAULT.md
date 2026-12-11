@@ -190,7 +190,12 @@ Android ≤ 1.1.1 merusak data diagram DB & Team bila dipakai bersama Windows �
    `tests/fixtures/vault_kompat/sumber/a.json` (tes `fixture_mencakup_semua_field_vault` sudah menjaga bagian ini).
 2. ✅ Fase A (2026-12-10, core 1.2.0): `VAULT_SCHEMA = 4`, titik tulis memakai `SCHEMA_KNOWN_HOSTS`/`SCHEMA_TEAM` (= 3),
    tes `fase_a_*` (vault.rs, team.rs) + `schema_4_diterima_fase_a`/`fase_a_tulis_tidak_pernah_menulis_schema_4`
-   (compat_vault.rs), probe `buka-schema-5`/`gabung-a-schema-5`. Fase B menyusul setelah fase A tersebar di ketiga platform.
+   (compat_vault.rs), probe `buka-schema-5`/`gabung-a-schema-5`.
+   ✅ Fase B (2026-12-11): `SCHEMA_DB_META` (`set_db_meta`) dan `SCHEMA_TEAM_SYNC` (`pending_removals`,
+   `missing_share_syncs`, `api_shared_at`) = 4; operasi lain tetap menulis ≤ 3. `remove_requests` hanya ada di paket
+   Team (`member.goshell`), tidak di vault. Tes `fase_b_*` (vault.rs, team.rs) + `schema_4_diterima`/
+   `fase_b_hanya_set_db_meta_menulis_schema_4` (compat_vault.rs). Syarat mulai terpenuhi: fase A sudah ada di ketiga
+   platform dan semua perangkat pengguna sudah memakainya.
 3. ✅ (2026-12-10) `merge_data`: penyalinan `audit_key` dihitung sebagai `local_changed` (sama dengan Linux); tes
    karakterisasi lama diganti `audit_key_dari_remote_langsung_disimpan` + `audit_key_lokal_bertahan`.
 4. ✅ (2026-12-10) Pola `staged` Linux untuk `mutate`/`merge_data`/`adopt_remote` dan semua penulisan langsung di

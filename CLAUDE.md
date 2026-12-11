@@ -38,8 +38,9 @@ jangan dicetak atau di-commit).
   yang membuangnya merusak data: naikkan `VAULT_SCHEMA` **dan** `d.schema` di titik tulis field itu, dua fase (baca dulu
   di ketiga core, baru tulis). Sebelum rilis yang menyentuh `model.rs`/`vault.rs`/`team.rs`/`sync.rs`:
   `cargo test --test compat_vault` + `scripts\uji-kompat-vault.ps1` (cache build ±3,5 GB; bila C: sempit pakai `-DirKerja`
-  di drive lain). Rancangan: docs/SARAN-PRIORITAS-RANCANGAN.md §3.1. Schema 4 fase A aktif sejak core 1.2.0: titik tulis
-  memakai `SCHEMA_KNOWN_HOSTS`/`SCHEMA_TEAM`, jangan `max(VAULT_SCHEMA)`.
+  di drive lain). Rancangan: docs/SARAN-PRIORITAS-RANCANGAN.md §3.1. Schema 4 fase B aktif (2026-12-11, sesudah core 1.2.0):
+  titik tulis memakai konstanta tingkat fiturnya — `SCHEMA_KNOWN_HOSTS`/`SCHEMA_TEAM` (3), `SCHEMA_DB_META`/
+  `SCHEMA_TEAM_SYNC` (4) — jangan `max(VAULT_SCHEMA)`.
 - Diskusikan dulu sebelum mengeksekusi perubahan kecuali diminta jelas.
 
 ## Uji di aplikasi (build Debug)

@@ -1,10 +1,17 @@
 # Status Implementasi — GoShell v0.9.0 (core 1.2.0)
 
-Diperbarui: 2026-12-10. Legenda: ✅ selesai & teruji · 🟡 terkompilasi, **belum diuji end-to-end** · ⬜ belum dikerjakan
+Diperbarui: 2026-12-11. Legenda: ✅ selesai & teruji · 🟡 terkompilasi, **belum diuji end-to-end** · ⬜ belum dikerjakan
 
-Microsoft Store: **GoShell SSH Client** (`9NLMVVDMN0VZ`) — v0.7.7 terbit; v0.8.2 dikirim ke sertifikasi 2026-12-01 (paket Store 0.8.2.0 sudah terpasang dari Store di PC pengembang 2026-12-10, jadi kemungkinan sudah terbit — cek Partner Center); **0.9.0 disiapkan** (bagian di bawah).
+Microsoft Store: **GoShell SSH Client** (`9NLMVVDMN0VZ`) — v0.7.7 terbit; v0.8.2 dikirim ke sertifikasi 2026-12-01 (paket Store 0.8.2.0 sudah terpasang dari Store di PC pengembang 2026-12-10, jadi kemungkinan sudah terbit — cek Partner Center); **0.9.0 terbit** (submission 3, dikirim 2026-12-11; tag `v0.9.0` = `f2c621b`).
 
 > **Evaluasi tiga platform (2026-12-10):** saran prioritas & rancangan lintas Windows/Android/Linux (kompatibilitas vault & schema 4, penyatuan core, CI GitLab, rilis bertanda tangan, paritas fitur) ada di [SARAN-PRIORITAS-RANCANGAN.md](SARAN-PRIORITAS-RANCANGAN.md); hasil uji kompatibilitas vault di [UJI-KOMPAT-VAULT.md](UJI-KOMPAT-VAULT.md).
+
+### Belum dirilis — schema vault 4 fase B (2026-12-11)
+| Item | Status | Catatan |
+|---|---|---|
+| **Titik tulis schema 4** (`core/src/model.rs`, `vault.rs`, `team.rs`) | ✅ core 74/74, compat_vault 11/11, Team e2e 1/1, sync e2e 1/1, known_hosts 1/1 | Syarat fase B (SARAN §3.1) terpenuhi: fase A ada di Windows 0.9.0 (Store), Linux 0.8.4 dan Android (`1e8beb4`), dan semua perangkat pengguna sudah memakainya. Konstanta baru `SCHEMA_DB_META` dan `SCHEMA_TEAM_SYNC` (= 4): `set_db_meta`, Admin mengeluarkan anggota (`pending_removals`), share team hilang (`missing_share_syncs`), dan koleksi API bersama (`team_set_api_shared`, paket Ketua yang mengubah koleksi → `api_shared_at`) kini menulis `schema` 4. Operasi lain tetap menulis ≤ 3 (`SCHEMA_KNOWN_HOSTS`/`SCHEMA_TEAM`), jadi core yang hanya kenal schema 3 baru menolak vault (`VaultTooNew`) bila fitur baru dipakai — bukan diam-diam membuang datanya. `remove_requests` hanya ada di paket Team, tidak di vault. Tes `fase_a_*` diganti `fase_b_*` (vault.rs, team.rs) dan `fase_b_hanya_set_db_meta_menulis_schema_4` (compat_vault.rs) |
+| Uji lintas core (`scripts\uji-kompat-vault.ps1`) | ⬜ | Belum dijalankan. Probe hanya membuka-simpan (`set_account_email`) dan menggabung, jadi hasilnya tidak terpengaruh perubahan ini; jalankan sebelum rilis |
+| Android & Linux | ⬜ | Pasang titik tulis yang sama (konstanta + `set_db_meta` + `mark_team_sync` di `team_set_api_shared`, `apply_master_bundle`, `team_remove_member` Admin, `sync_as_member`) dan salin tes `fase_b_*` |
 
 ### v0.9.0 (core 1.2.0) — Persiapan rilis Microsoft Store (2026-12-10)
 | Item | Status | Catatan |
