@@ -91,7 +91,7 @@ ssh, sftp, terminal, ssh client, database client, port forwarding, devops
 | 1 | 0.7.7.0 | 2026-11-28 | Terbit |
 | 2 | 0.8.2.0 | 2026-12-01 | Terbit |
 | 3 | 0.9.0.0 | 2026-12-11 | Terbit (bundle dari `f2c621b`, termasuk sync Drive langkah 2; tag `v0.9.0`) |
-| 4 | 0.9.1.0 | — | Disiapkan: schema vault 4 fase B (core 1.3.0), bersamaan dengan Android & Linux |
+| 4 | 0.9.1.0 | 2026-12-11 | Dikirim ke sertifikasi (schema vault 4 fase B, core 1.3.0; tag `v0.9.1`; hanya What's new yang diubah) |
 
 Update baru hanya bisa dibuat setelah submission sebelumnya selesai sertifikasi/terbit atau dibatalkan — cek status di
 Partner Center dulu.
