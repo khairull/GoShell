@@ -90,7 +90,8 @@ ssh, sftp, terminal, ssh client, database client, port forwarding, devops
 |---|---|---|---|
 | 1 | 0.7.7.0 | 2026-11-28 | Terbit |
 | 2 | 0.8.2.0 | 2026-12-01 | Terbit |
-| 3 | 0.9.0.0 | 2026-12-11 | Dikirim ke sertifikasi (bundle dari `f2c621b`, termasuk sync Drive langkah 2) |
+| 3 | 0.9.0.0 | 2026-12-11 | Terbit (bundle dari `f2c621b`, termasuk sync Drive langkah 2; tag `v0.9.0`) |
+| 4 | 0.9.1.0 | — | Disiapkan: schema vault 4 fase B (core 1.3.0), bersamaan dengan Android & Linux |
 
 Update baru hanya bisa dibuat setelah submission sebelumnya selesai sertifikasi/terbit atau dibatalkan — cek status di
 Partner Center dulu.
@@ -98,6 +99,15 @@ Partner Center dulu.
 Submission 3 juga memperbarui: deskripsi (bagian Agen AI), 12 fitur produk, alasan `runFullTrust` versi bahasa Inggris
 495 karakter (menyebut CLI agen AI & goshell-bridge.exe), dan *Notes for certification* (catatan lama + draf 0.9.0 di
 bawah, digabung).
+
+## Catatan rilis (What's new) — 0.9.1
+Hanya What's new yang berubah; deskripsi, fitur, alasan `runFullTrust` dan *Notes for certification* tetap seperti
+submission 3.
+```
+Versi 0.9.1
+• Format vault diperbarui (schema 4) agar metadata diagram database dan data Team terbaru (anggota yang dikeluarkan Admin, koleksi API bersama) tidak hilang saat vault dibuka di perangkat lain.
+• Perbarui GoShell di semua perangkat Anda (Windows, Android, Linux) ke versi terbaru. Versi lama akan meminta pembaruan alih-alih membuka vault yang sudah memakai fitur ini.
+```
 
 ## Catatan rilis (What's new) — 0.9.0
 Panjang: 1.357 karakter (batas Partner Center 1.500).
