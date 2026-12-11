@@ -1,16 +1,16 @@
-# Status Implementasi — GoShell Android v1.1.2
+# Status Implementasi — GoShell Android v1.2.0
 
-Diperbarui: **2026-12-11** · Branch: `android` · Versi kerja: `1.1.2` (`versionCode = 112`, belum ditandai) · Tag terakhir: `android-v1.1.1` · Crate `goshell-core`: `1.1.2`
+Diperbarui: **2026-12-11** · Branch: `android` · Versi kerja: `1.2.0` (`versionCode = 120`, belum ditandai) · Tag terakhir: `android-v1.1.1` · Crate `goshell-core`: `1.2.0`
 
 Legenda: ✅ selesai & teruji · 🟡 terkompilasi, belum diuji penuh di semua skenario · ⬜ belum dikerjakan
 
 > **Evaluasi tiga platform (2026-12-10):** saran prioritas & rancangan, termasuk tindakan khusus Android (rilis 1.1.2 agar field vault tidak hilang, schema 4, keystore wajib) ada di [SARAN-PRIORITAS-RANCANGAN.md](SARAN-PRIORITAS-RANCANGAN.md).
 
-> **Belum dirilis — setelah 1.1.2 (2026-12-11, commit `1e8beb4` + UI):**
+> **Ringkasan verifikasi v1.2.0 (2026-12-11, core `1e8beb4`):**
 > - **Schema vault 4 fase A** (mengikuti Windows `419d0be`): `VAULT_SCHEMA = 4` sebagai batas **baca**; titik tulis tetap menulis 3 (`SCHEMA_KNOWN_HOSTS` di `push_known_host`, `SCHEMA_TEAM` di `ensure_identity`) + const assert. Fase B (menulis 4) baru setelah fase A tersebar di ketiga platform.
 > - **Sync Google Drive langkah 2** (mengikuti Windows `f2c621b`): sebelum menimpa `vault.goshell`, core mendaftar `appDataFolder`, lalu mengunduh & menggabungkan semua *head* snapshot `goshell-vault-*.goshell` dari GoShell Linux (hanya dibaca, tidak pernah ditulis/dihapus). Galat Google Drive menyertakan alasan (`accessNotConfigured`, `insufficientPermissions`).
 > - `merge`: `audit_key` dari remote langsung disimpan (`local_changed`); `adopt_remote` menolak vault schema terlalu baru sebelum kunci diganti. Pesan `VaultTooNew` di UI menyebut versi schema dan bahwa vault lokal tidak diubah.
-> - Verifikasi: `cargo test --lib` 58/58 (3 tes server Drive tiruan), `compat_vault` 11/11, `team_nextcloud` & `sync_nextcloud` lulus; uji lintas core `scripts\uji-kompat-vault.ps1` (repo Windows) Windows 1.2.0 / Android `1e8beb4` / Linux 0.8.5: **0 masalah kompatibilitas**; native library 3 ABI + binding dibangun ulang; Gradle `testDebugUnitTest` 25/25 & `assembleDebug` berhasil. Belum: nomor versi aplikasi, build rilis, uji di perangkat.
+> - Verifikasi: `cargo test --lib` 58/58 (3 tes server Drive tiruan), `compat_vault` 11/11, `team_nextcloud` & `sync_nextcloud` lulus; uji lintas core `scripts\uji-kompat-vault.ps1` (repo Windows) Windows 1.2.0 / Android `1e8beb4` / Linux 0.8.5: **0 masalah kompatibilitas**; native library 3 ABI + binding dibangun ulang; Gradle `testDebugUnitTest` 25/25 & `assembleDebug` berhasil. Build rilis bertanda tangan (sertifikat sama dengan 1.1.x, `apksigner` v2 terverifikasi, 3 ABI): `GoShell-1.2.0-Android.aab` (`68.9 MB`) & `GoShell-1.2.0-Android.apk` (`75.3 MB`); `testReleaseUnitTest` 25/25; checksum di `dist/SHA256SUMS-android.txt`.
 
 > **Ringkasan verifikasi v1.1.2 (2026-12-11):**
 > - Core `team.rs` setara branch `windows` sebelum schema 4 fase A (`419d0be^`, Windows 0.8.7): sync Team dua arah (`apply_master_bundle(merge)`, `local_is_newer`, `keep_absent`, `api_shared_at`), pencabutan akses (`remove_requests`, `pending_removals`, `missing_share_syncs`/`REVOKE_AFTER_MISSING = 3`, `purge_team_local`), `team_dissolve(delete_assets)` & `TeamSyncReport.revoked_teams`. Satu-satunya beda: galat 429 GoCloud dipetakan ke `CoreError::Cloud` (Android belum punya varian `RateLimited`).
@@ -79,3 +79,4 @@ Legenda: ✅ selesai & teruji · 🟡 terkompilasi, belum diuji penuh di semua s
 | `android-v1.1.0` | `1.1.0` | `110` | Team, Editor SFTP, API Client, DB ekspor CSV/JSON, Status Online Host, Cek Update Server, Tema Terminal, Broadcast, Session Recorder, Full Name/Email Nextcloud |
 | `android-v1.1.1` | `1.1.1` | `111` | Pengaman `SudoGuard` (+ 22 unit test JVM), proteksi data Team & forwarding (`team.rs` v0.7.7), crate `1.1.1`, timeout test Nextcloud 30 dtk |
 | — (belum ditandai) | `1.1.2` | `112` | Port Team Windows ≥ 0.8.2 (sync dua arah, pencabutan akses, bubarkan + aset), field `db_meta_*`, `verify_password` + lihat kata sandi terverifikasi, Kamus CLI, cek update server semua distro, teks "GoCloud/Nextcloud", tes e2e Team |
+| — (belum ditandai) | `1.2.0` | `120` | Schema vault 4 fase A (baca 4, tulis 3), sync Google Drive menggabung snapshot GoShell Linux, `audit_key` remote langsung disimpan, pesan `VaultTooNew` lebih jelas, crate `1.2.0` |
