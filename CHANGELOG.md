@@ -6,8 +6,10 @@ Seluruh perubahan penting untuk **GoShell Linux** (`id.my.elkhair.goshell`) dica
 
 ## [Belum dirilis]
 
+## [0.8.6-linux] — 2026-12-11
+
 ### Diubah — schema vault 4 fase B (`crates/goshell-core`)
-- Fase A sudah sampai ke semua perangkat pengguna: Windows 0.9.0 (core 1.2.0), Android `1e8beb4`, dan Linux 0.8.4.
+- Fase A sudah sampai ke semua perangkat pengguna: Windows 0.9.0 (core 1.2.0), Android 1.2.0, dan Linux 0.8.4. Dirilis bersamaan dengan Windows 0.9.1 (core 1.3.0).
   Karena itu core kini menulis `schema` 4 saat field yang dibuang core schema 3 diisi:
   - `SCHEMA_DB_META = 4` di `set_db_meta` (`db_meta_*`).
   - `SCHEMA_TEAM_SYNC = 4` lewat `mark_team_sync`, untuk `api_shared_at` (bundle Ketua/Admin dan `team_set_api_shared`),
