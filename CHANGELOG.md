@@ -6,6 +6,17 @@ Seluruh perubahan penting untuk **GoShell Linux** (`id.my.elkhair.goshell`) dica
 
 ## [Belum dirilis]
 
+### Ditambahkan — halaman unduhan folder rilis (`scripts/rilis-linux.mjs`)
+- Sejak 2026-12-11, `https://goshell.elkhair.my.id/linux/` memakai halaman unduhan bergaya GoShell, bukan daftar isi folder bawaan Apache,
+  dan `.htaccess` berisi `Options -Indexes`. Tanpa itu, berkas apa pun yang ditaruh di folder rilis (sisa unggahan, cadangan)
+  akan terlihat publik.
+- `rilis-linux.mjs` kini juga menulis `index.html` (dari templat `scripts/landing-linux.html`) dan `.htaccess` di folder paket.
+  Nama paket, versi, arsitektur, ukuran berkas, tanggal, kunci publik rilis, dan sidik jarinya diisi otomatis.
+  Semua nilai di-escape, dan penanda templat yang tidak punya nilai membuat rilis gagal.
+- Opsi baru `--landing-only --public-key <kunci.pub>`: memeriksa berkas rilis lalu menulis ulang halaman tanpa menandatangani ulang.
+- Tes: `tests/rilis-linux.test.mjs` (isi halaman, sidik jari sama dengan `ssh-keygen -l`, ukuran, escape).
+  Templat menghasilkan halaman 0.8.6 yang identik dengan yang sudah diunggah.
+
 ## [0.8.6-linux] — 2026-12-11
 
 ### Diubah — schema vault 4 fase B (`crates/goshell-core`)

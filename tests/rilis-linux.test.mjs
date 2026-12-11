@@ -5,7 +5,16 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { defaultSshKeygen, parseDebName, signRelease, verifyRelease } from '../scripts/rilis-linux.mjs';
+import {
+  defaultSshKeygen,
+  formatSize,
+  keyFingerprint,
+  parseDebName,
+  renderLanding,
+  signRelease,
+  verifyRelease,
+  writeLanding,
+} from '../scripts/rilis-linux.mjs';
 
 function fakeDeb(size = 4096) {
   const b = Buffer.alloc(size, 0x20);
@@ -62,6 +71,21 @@ test('rilis Linux: SHA256SUMS + manifest updater ditandatangani dan perubahan ap
     const publicKey = readFileSync(key + '.pub', 'utf8');
     assert.equal(verifyRelease({ deb, publicKey }).version, '0.8.3');
 
+    // Halaman unduhan dan .htaccess ikut ditulis, berisi data rilis ini
+    const fp = spawnSync(ssh, ['-l', '-f', key + '.pub'], { encoding: 'utf8', windowsHide: true }).stdout.split(' ')[1];
+    assert.equal(keyFingerprint(publicKey), fp);
+    const page = readFileSync(join(dir, 'index.html'), 'utf8');
+    assert.ok(!page.includes('{{'));
+    assert.ok(page.includes('href="GoShell_0.8.3_amd64.deb"'));
+    assert.ok(page.includes('sudo apt install ./GoShell_0.8.3_amd64.deb'));
+    assert.ok(page.includes('>v0.8.3<'));
+    assert.ok(page.includes(`goshell-release ${publicKey.trim().split(' ').slice(0, 2).join(' ')}`));
+    assert.ok(page.includes(fp));
+    assert.ok(page.includes('>4,0 KB<'));
+    assert.match(readFileSync(join(dir, '.htaccess'), 'utf8'), /^Options -Indexes$/m);
+    writeLanding({ deb, publicKey, date: new Date(2027, 0, 5) });
+    assert.ok(readFileSync(join(dir, 'index.html'), 'utf8').includes('>2027-01-05<'));
+
     // Kunci lain → ditolak
     const other = join(dir, 'kunci-lain');
     spawnSync(ssh, ['-q', '-t', 'ed25519', '-N', '', '-f', other], { windowsHide: true });
@@ -80,4 +104,15 @@ test('rilis Linux: SHA256SUMS + manifest updater ditandatangani dan perubahan ap
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('halaman unduhan: ukuran, escape, dan penanda templat', () => {
+  assert.equal(formatSize(90), '90 B');
+  assert.equal(formatSize(1023), '1023 B');
+  assert.equal(formatSize(1024), '1,0 KB');
+  assert.equal(formatSize(21520722), '20,5 MB');
+  assert.equal(renderLanding('<b>{{A}}</b>', { A: '<x & "y">' }), '<b>&lt;x &amp; &quot;y&quot;&gt;</b>');
+  assert.throws(() => renderLanding('{{A}} {{B}}', { A: '1' }), /\{\{B\}\}/);
+  assert.throws(() => renderLanding('{{a}}', {}), /penanda/);
+  assert.throws(() => keyFingerprint('ssh-ed25519'));
 });

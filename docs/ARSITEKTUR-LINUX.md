@@ -114,7 +114,11 @@ goshell-linux/
     Selain itu (AppImage, build pengembang, atau sistem tanpa polkit seperti WSL) folder paket dibuka dan panel menampilkan
     perintah `sudo apt install` untuk paket terverifikasi.
   - Alur rilis: (1) `scripts/wsl-build-deb.sh`; (2) `node scripts/rilis-linux.mjs --key ../goshell-linux-release-key --base-url
-    https://.../`; (3) unggah `GoShell_<versi>_amd64.deb`, `SHA256SUMS-linux.txt(.sig)` dan `latest-linux.json` ke alamat itu.
+    https://.../`; (3) unggah `GoShell_<versi>_amd64.deb`, `SHA256SUMS-linux.txt(.sig)`, `latest-linux.json`, `index.html` dan
+    `.htaccess` ke alamat itu, lalu pindahkan paket versi lama ke tempat sampah.
+  - `index.html` adalah halaman unduhan folder rilis (templat `scripts/landing-linux.html`, diisi oleh `rilis-linux.mjs`), dan
+    `.htaccess` (`Options -Indexes`) mematikan daftar isi folder Apache. Untuk menulis ulang halaman saja tanpa passphrase:
+    `node scripts/rilis-linux.mjs --landing-only --public-key ../goshell-linux-release-key.pub --deb dist-deb/GoShell_<versi>_amd64.deb`.
     Versi di `tauri.conf.json` harus lebih tinggi dari versi terpasang agar ditawarkan.
 - **CI:** `.gitlab-ci.yml` (branch `linux`) hanya menguji (`core:test`, `linux:frontend`, `linux:tauri`); paket dan tanda tangan
   dibuat lokal karena butuh rahasia.

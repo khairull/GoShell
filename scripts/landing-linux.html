@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="id">
+<head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Unduhan GoShell Linux — /linux/</title>
+<meta name="description" content="File rilis GoShell untuk Linux: paket .deb, daftar SHA-256, tanda tangan Ed25519, dan manifest pembaruan otomatis.">
+<meta name="theme-color" content="#120a1f">
+<link rel="icon" type="image/png" href="../favicon.png">
+<style>
+:root{--bg:#0e0818;--bg2:#160d26;--card:#1b1030;--line:#2e1f4a;--tx:#ece6f7;--mu:#a99cc4;--g:linear-gradient(120deg,#8b2cff 0%,#e02bd0 50%,#ff7a18 100%);--mono:ui-monospace,SFMono-Regular,Consolas,"Cascadia Code",monospace}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--tx);line-height:1.6;min-height:100vh;display:flex;flex-direction:column}
+body::before{content:"";position:fixed;inset:-30% -10% auto;height:560px;background:radial-gradient(closest-side,rgba(139,44,255,.22),transparent),radial-gradient(closest-side at 70% 60%,rgba(255,122,24,.12),transparent);z-index:-1;pointer-events:none}
+a{color:inherit}
+.wrap{max-width:960px;margin:0 auto;padding:0 22px;width:100%}
+header{border-bottom:1px solid var(--line);background:rgba(14,8,24,.8);backdrop-filter:blur(10px)}
+nav{display:flex;align-items:center;justify-content:space-between;height:60px}
+.brand{display:flex;align-items:center;gap:10px;font-weight:700;text-decoration:none;font-size:1.1rem}
+.brand img{width:30px;height:30px}
+nav>a:last-child{font-size:.9rem;color:var(--mu);text-decoration:none}nav>a:last-child:hover{color:var(--tx)}
+main{flex:1;padding:46px 0 56px}
+.path{font-family:var(--mono);font-size:.9rem;color:var(--mu);margin-bottom:10px}
+.path .p{color:#e02bd0}.path b{color:var(--tx);font-weight:600}
+h1{font-size:clamp(1.7rem,4vw,2.3rem);letter-spacing:-.01em;line-height:1.2;margin-bottom:8px}
+.gt{background:var(--g);-webkit-background-clip:text;background-clip:text;color:transparent}
+.lead{color:var(--mu);margin-bottom:26px;max-width:640px}
+.tag{display:inline-block;font-size:.75rem;font-weight:600;padding:3px 10px;border-radius:999px;background:rgba(94,224,160,.1);color:#5ee0a0;border:1px solid rgba(94,224,160,.3);margin-left:8px;vertical-align:middle}
+.list{background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden}
+.bar{display:flex;align-items:center;gap:7px;padding:10px 16px;background:var(--bg2);border-bottom:1px solid var(--line);font-family:var(--mono);font-size:.8rem;color:var(--mu)}
+.bar i{width:11px;height:11px;border-radius:50%;background:#3a2a55}.bar span{margin-left:8px}
+table{width:100%;border-collapse:collapse}
+th{text-align:left;font-size:.75rem;font-weight:600;text-transform:uppercase;letter-spacing:.06em;color:var(--mu);padding:12px 16px;border-bottom:1px solid var(--line)}
+td{padding:13px 16px;border-bottom:1px dashed var(--line);vertical-align:top;font-size:.92rem}
+tr:last-child td{border-bottom:0}
+tbody tr{transition:background .15s}tbody tr:hover{background:rgba(139,44,255,.07)}
+.n a{display:flex;align-items:center;gap:11px;text-decoration:none;font-family:var(--mono);font-size:.9rem;white-space:nowrap}
+.n a:hover span{text-decoration:underline;text-decoration-color:#e02bd0}
+.n svg{width:20px;height:20px;flex:none;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.n .d svg{stroke:#a99cc4}.n .k svg{stroke:#e02bd0}.n .s svg{stroke:#ff7a18}.n .j svg{stroke:#8b5cf6}.n .u svg{stroke:#5ee0a0}
+.n small{display:none;color:var(--mu);font-family:system-ui,sans-serif;font-size:.82rem;margin:3px 0 0 31px}
+.ds{color:var(--mu)}
+.sz,.dt{white-space:nowrap;color:var(--mu);font-family:var(--mono);font-size:.84rem}.sz{text-align:right}
+th.sz{text-align:right;font-family:inherit}
+h2{font-size:1.2rem;margin:38px 0 6px}
+.sub{color:var(--mu);font-size:.93rem;margin-bottom:14px}
+.code{position:relative;background:#0a0612;border:1px solid var(--line);border-radius:12px;margin-bottom:12px}
+.code pre{font-family:var(--mono);font-size:.84rem;color:#cfc4e6;padding:14px 18px;padding-right:86px;white-space:pre-wrap;overflow-wrap:anywhere}
+.code pre .c{color:#6f6290}
+.cp{position:absolute;top:9px;right:9px;font:inherit;font-size:.75rem;font-weight:600;color:var(--mu);background:var(--bg2);border:1px solid var(--line);border-radius:999px;padding:3px 12px;cursor:pointer}
+.cp:hover{color:var(--tx);border-color:#5a3a8a}.cp.ok{color:#5ee0a0;border-color:rgba(94,224,160,.4)}
+.fp{font-family:var(--mono);font-size:.84rem;overflow-wrap:anywhere;color:var(--tx)}
+footer{padding:26px 0;color:var(--mu);font-size:.85rem;text-align:center;border-top:1px solid var(--line)}
+code{font-family:var(--mono);font-size:.86em;background:var(--bg2);border:1px solid var(--line);border-radius:6px;padding:1px 6px}
+@media(max-width:880px){.ds,th.ds{display:none}.n small{display:block}}
+@media(max-width:560px){.dt,th.dt{display:none}.n a{white-space:normal;word-break:break-all}td,th{padding:12px}}
+</style>
+</head>
+<body>
+<header><div class="wrap"><nav>
+<a class="brand" href="../"><img src="../logo.webp" alt="">GoShell</a>
+<a href="../#linux">← Kembali ke situs utama</a>
+</nav></div></header>
+
+<main><div class="wrap">
+<p class="path"><span class="p">$</span> ls goshell.elkhair.my.id/<b>linux/</b></p>
+<h1>Unduhan <span class="gt">GoShell Linux</span><span class="tag">v{{VERSION}}</span></h1>
+<p class="lead">Paket untuk Ubuntu 22.04+ dan Debian 12+ ({{ARCH}}). Setiap rilis ditandatangani dengan kunci Ed25519; aplikasi yang sudah terpasang memeriksa tanda tangan dan SHA-256 sebelum memasang pembaruan.</p>
+
+<div class="list">
+<div class="bar"><i></i><i></i><i></i><span>/linux/ · 4 file</span></div>
+<table>
+<thead><tr><th>Nama</th><th class="ds">Keterangan</th><th class="sz">Ukuran</th><th class="dt">Diperbarui</th></tr></thead>
+<tbody>
+<tr><td class="n"><a class="u" href="../"><svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/></svg><span>../</span></a><small>Situs utama GoShell</small></td><td class="ds">Situs utama GoShell</td><td class="sz">—</td><td class="dt">—</td></tr>
+<tr><td class="n"><a class="d" href="{{DEB}}" download><svg viewBox="0 0 24 24"><path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="m3 8 9 5 9-5M12 13v8"/></svg><span>{{DEB}}</span></a><small>Paket Debian/Ubuntu</small></td><td class="ds">Paket Debian/Ubuntu — pasang dengan <code>apt</code></td><td class="sz">{{DEB_SIZE}}</td><td class="dt">{{DATE}}</td></tr>
+<tr><td class="n"><a class="s" href="SHA256SUMS-linux.txt"><svg viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/></svg><span>SHA256SUMS-linux.txt</span></a><small>Daftar checksum SHA-256</small></td><td class="ds">Daftar checksum SHA-256 paket</td><td class="sz">{{SUMS_SIZE}}</td><td class="dt">{{DATE}}</td></tr>
+<tr><td class="n"><a class="k" href="SHA256SUMS-linux.txt.sig"><svg viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"/><path d="m10.8 12.2 8.7-8.7M16 7l3 3M14 9l2 2"/></svg><span>SHA256SUMS-linux.txt.sig</span></a><small>Tanda tangan Ed25519 daftar checksum</small></td><td class="ds">Tanda tangan Ed25519 atas daftar checksum</td><td class="sz">{{SIG_SIZE}}</td><td class="dt">{{DATE}}</td></tr>
+<tr><td class="n"><a class="j" href="latest-linux.json"><svg viewBox="0 0 24 24"><path d="M8 3H7a2 2 0 0 0-2 2v4a2 2 0 0 1-2 2 2 2 0 0 1 2 2v4a2 2 0 0 0 2 2h1M16 3h1a2 2 0 0 1 2 2v4a2 2 0 0 0 2 2 2 2 0 0 0-2 2v4a2 2 0 0 1-2 2h-1"/></svg><span>latest-linux.json</span></a><small>Manifest pembaruan otomatis</small></td><td class="ds">Manifest pembaruan otomatis (dibaca aplikasi, ditandatangani)</td><td class="sz">{{JSON_SIZE}}</td><td class="dt">{{DATE}}</td></tr>
+</tbody>
+</table>
+</div>
+
+<h2>Pasang</h2>
+<p class="sub">Unduh paket, lalu pasang dari folder tempat file disimpan. Dependensi diambil otomatis oleh <code>apt</code>.</p>
+<div class="code"><button class="cp" type="button">Salin</button><pre>sudo apt install ./{{DEB}}</pre></div>
+
+<h2>Verifikasi</h2>
+<p class="sub">Simpan ketiga file (paket, <code>SHA256SUMS-linux.txt</code>, dan <code>.sig</code>) dalam satu folder, lalu periksa tanda tangan dan checksum.</p>
+<div class="code"><button class="cp" type="button">Salin</button><pre><span class="c"># kunci publik rilis GoShell Linux</span>
+echo 'goshell-release {{PUBKEY}}' &gt; allowed_signers
+ssh-keygen -Y verify -f allowed_signers -I goshell-release -n goshell-release -s SHA256SUMS-linux.txt.sig &lt; SHA256SUMS-linux.txt
+sha256sum -c SHA256SUMS-linux.txt</pre></div>
+<p class="sub">Hasil yang benar: <code>Good "goshell-release" signature</code> dan <code>{{DEB}}: OK</code>. Sidik jari kunci rilis: <span class="fp">{{FINGERPRINT}}</span></p>
+</div></main>
+
+<footer><div class="wrap">GoShell · Lisensi MIT · <a href="../">goshell.elkhair.my.id</a></div></footer>
+<script>
+document.querySelectorAll('.cp').forEach(function(b){b.addEventListener('click',function(){
+var t=b.nextElementSibling.innerText;navigator.clipboard.writeText(t).then(function(){b.textContent='Tersalin';b.classList.add('ok');setTimeout(function(){b.textContent='Salin';b.classList.remove('ok')},1600)})})});
+</script>
+</body>
+</html>
