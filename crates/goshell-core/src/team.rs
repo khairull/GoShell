@@ -1504,6 +1504,12 @@ fn build_master_bundle(d: &VaultData, team: &TeamMembership) -> TeamBundle {
     }
 }
 
+/// Fase B schema 4: field Team sinkron dua arah (`api_shared_at`, `pending_removals`, `missing_share_syncs`) baru
+/// saja ditulis. Core schema 3 membuang field itu saat menyimpan ulang, jadi vault dinaikkan ke tingkat fiturnya.
+fn mark_team_sync(d: &mut VaultData) {
+    d.schema = d.schema.max(crate::model::SCHEMA_TEAM_SYNC);
+}
+
 fn build_member_proposal_bundle(d: &VaultData, team: &TeamMembership) -> TeamBundle {
     if team.role == TeamRole::Admin {
         let mut b = build_master_bundle(d, team);
@@ -1817,6 +1823,7 @@ fn apply_master_bundle(
     }
 
     // 6. Koleksi API Client bersama, nama tampilan ketua, role Admin, & direktori anggota
+    let mut team_sync_written = false;
     if let Some(t) = d.teams.iter_mut().find(|x| !x.deleted && x.id == team_id) {
         let mut meta_changed = false;
         // Ketua menerima pembaruan Admin: koleksi API hanya diambil bila paket Admin lebih baru dari perubahan terakhir
@@ -1824,6 +1831,7 @@ fn apply_master_bundle(
         if api_ok && t.api_shared_json != bundle.api_shared_json {
             t.api_shared_json = bundle.api_shared_json;
             t.api_shared_at = bundle_ts;
+            team_sync_written = true;
             meta_changed = true;
         }
         if !bundle.master_display.is_empty() && t.master_display != bundle.master_display {
@@ -1889,6 +1897,9 @@ fn apply_master_bundle(
             t.touch(false);
             changed = true;
         }
+    }
+    if team_sync_written {
+        mark_team_sync(d);
     }
 
     if skipped > 0 {
@@ -2635,6 +2646,7 @@ impl Vault {
             t.api_shared_at = now_ms();
             t.last_pushed_hash = None;
             t.touch(false);
+            mark_team_sync(d);
             Ok(())
         })?;
         audit::record(
@@ -3214,6 +3226,7 @@ impl Vault {
             t.last_pushed_hash = None;
             t.touch(false);
             let t_clone = t.clone();
+            mark_team_sync(d);
             Ok((t_clone.name.clone(), exposed_credentials(d, &t_clone)))
         })?;
         let _ = account;
@@ -3834,6 +3847,10 @@ impl Vault {
             // Share folder team hilang: team dibubarkan atau Anda dikeluarkan. Supaya gangguan sesaat tidak menghapus
             // apa pun, data team baru dibersihkan setelah share tidak ada pada beberapa sync berturut-turut.
             let purged = self.mutate(|d| {
+                if !d.teams.iter().any(|x| !x.deleted && x.id == team.id) {
+                    return Ok(None);
+                }
+                mark_team_sync(d);
                 let Some(t) = d.teams.iter_mut().find(|x| !x.deleted && x.id == team.id) else {
                     return Ok(None);
                 };
@@ -4208,9 +4225,9 @@ mod tests {
         assert_eq!(format_user_display("sso-51", "  ", ""), "sso-51");
     }
 
-    // ------------------------------------------------------------------ schema 4 fase A (doc `VAULT_SCHEMA`)
+    // ------------------------------------------------------------------ schema 4 fase B (doc `VAULT_SCHEMA`)
 
-    /// Batas tulis selama fase A schema 4 (lihat juga `FASE_A_TULIS_MAKS` di tes vault.rs).
+    /// Batas tulis operasi Team yang tidak menyentuh field schema 4 (lihat juga `FASE_A_TULIS_MAKS` di tes vault.rs).
     const FASE_A_TULIS_MAKS: u32 = 3;
 
     fn data_kaya() -> VaultData {
@@ -4220,7 +4237,7 @@ mod tests {
     /// `ensure_identity` (titik tulis schema Team) menaikkan ke tingkat fitur `SCHEMA_TEAM`, bukan `VAULT_SCHEMA`,
     /// dan tidak pernah menurunkan schema.
     #[test]
-    fn fase_a_ensure_identity_menulis_tingkat_fitur_team() {
+    fn fase_b_ensure_identity_tetap_tingkat_fitur_team() {
         use crate::model::{SCHEMA_TEAM, VAULT_SCHEMA};
         assert!(SCHEMA_TEAM <= FASE_A_TULIS_MAKS && SCHEMA_TEAM < VAULT_SCHEMA);
         for s in 0..=FASE_A_TULIS_MAKS {
@@ -4258,12 +4275,11 @@ mod tests {
         assert_eq!(d.schema, 4);
     }
 
-    /// Penjaga regresi fase A untuk operasi Team yang bisa dijalankan luring dan menyentuh data Team — termasuk
-    /// field yang baru akan menaikkan schema ke 4 di fase B (`pending_removals`, `api_shared_at`,
-    /// `remove_requests`): berkas vault tidak pernah bertuliskan `schema` > 3.
+    /// Fase B untuk operasi Team luring: `ensure_identity` tetap menulis tingkat `SCHEMA_TEAM` (3), sedangkan
+    /// penulisan field Team sinkron dua arah (`api_shared_at`, `pending_removals`) menaikkan berkas ke 4.
     #[test]
-    fn fase_a_operasi_team_tidak_menulis_schema_4() {
-        use crate::model::SCHEMA_TEAM;
+    fn fase_b_field_team_sinkron_menulis_schema_4() {
+        use crate::model::SCHEMA_TEAM_SYNC;
         let pw = "rahasia-panjang-1";
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -4294,11 +4310,11 @@ mod tests {
                     Ok(())
                 })
                 .unwrap();
-                let cek = |v: &Vault, op: &str| {
+                let cek = |v: &Vault, op: &str, maks: u32| {
                     let skema = v.read_data(|d| d.schema);
                     assert!(
-                        skema <= FASE_A_TULIS_MAKS,
-                        "schema {s} kaya={kaya} / {op}: {skema} > {FASE_A_TULIS_MAKS}"
+                        skema <= maks,
+                        "schema {s} kaya={kaya} / {op}: {skema} > {maks}"
                     );
                     assert!(
                         skema >= s,
@@ -4307,7 +4323,7 @@ mod tests {
                 };
                 // Langkah pertama team_create / team_join / team_sync_all
                 v.mutate(|d| Ok(ensure_identity(d))).unwrap();
-                cek(&v, "ensure_identity");
+                cek(&v, "ensure_identity", FASE_A_TULIS_MAKS);
                 if !kaya {
                     // keanggotaan team datang dari luar (mis. join/merge) tanpa menyentuh schema
                     v.mutate(|d| {
@@ -4329,11 +4345,20 @@ mod tests {
                 };
                 v.mutate(|d| apply_master_bundle(d, "t-1", bundle, true))
                     .unwrap();
-                cek(&v, "apply_master_bundle (remove_requests)");
+                cek(
+                    &v,
+                    "apply_master_bundle (remove_requests)",
+                    SCHEMA_TEAM_SYNC,
+                );
                 // `api_shared_json`/`api_shared_at` (field fase B)
                 v.team_set_api_shared("t-1".into(), Some("{\"Requests\":[]}".into()))
                     .unwrap();
-                cek(&v, "team_set_api_shared");
+                cek(&v, "team_set_api_shared", SCHEMA_TEAM_SYNC);
+                assert_eq!(
+                    v.read_data(|d| d.schema),
+                    SCHEMA_TEAM_SYNC,
+                    "api_shared_at → 4"
+                );
                 // Admin mengeluarkan anggota biasa → `pending_removals` (field fase B), luring
                 v.mutate(|d| {
                     d.teams[0].role = TeamRole::Admin;
@@ -4346,14 +4371,18 @@ mod tests {
                     akun.clone(),
                 ))
                 .unwrap();
-                cek(&v, "team_remove_member (Admin → pending_removals)");
+                cek(
+                    &v,
+                    "team_remove_member (Admin → pending_removals)",
+                    SCHEMA_TEAM_SYNC,
+                );
                 assert!(v.read_data(|d| d.teams[0].pending_removals.iter().any(|l| l == "budi")));
                 drop(v);
                 // Berkas (bukan memori) dibuka ulang
                 let ulang = Vault::unlock(path.clone(), pw.into()).unwrap();
                 assert_eq!(
                     ulang.read_data(|d| d.schema),
-                    s.max(SCHEMA_TEAM),
+                    SCHEMA_TEAM_SYNC,
                     "schema {s} kaya={kaya}: schema akhir di berkas"
                 );
                 drop(ulang);

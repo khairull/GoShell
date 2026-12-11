@@ -521,6 +521,8 @@ impl Vault {
         self.mutate(|d| {
             d.db_meta_json = Some(json);
             d.db_meta_updated_at = now_ms();
+            // Fase B schema 4: core schema 3 akan membuang db_meta_* saat menyimpan ulang
+            d.schema = d.schema.max(crate::model::SCHEMA_DB_META);
             Ok(())
         })
     }
@@ -2151,10 +2153,10 @@ pub(crate) mod tests {
         fs::remove_dir_all(dir).ok();
     }
 
-    // ------------------------------------------------------------------ schema 4 fase A (doc `VAULT_SCHEMA`)
+    // ------------------------------------------------------------------ schema 4 fase B (doc `VAULT_SCHEMA`)
 
-    /// Batas tulis selama fase A schema 4: tidak ada operasi core yang menulis `schema` > 3, supaya Android 1.1.1 /
-    /// Linux 0.8.3 (hanya kenal schema 3) tidak terkunci oleh vault yang ditulis Windows. Ubah hanya saat fase B.
+    /// Batas tulis operasi yang TIDAK menyentuh field schema 4 (`db_meta_*`, field Team sinkron dua arah): tetap 3.
+    /// Hanya titik tulis fase B (`set_db_meta`, lihat `SCHEMA_DB_META` / `SCHEMA_TEAM_SYNC`) yang menulis 4.
     const FASE_A_TULIS_MAKS: u32 = 3;
 
     /// Fixture kompatibilitas `a` (semua field vault, termasuk Team, `db_meta_*`, `pending_removals`, dst.).
@@ -2171,8 +2173,18 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn fase_a_tingkat_fitur_tidak_melebihi_schema_3() {
-        assert_eq!(VAULT_SCHEMA, 4, "fase A: core membaca schema 4");
+    fn fase_b_tingkat_fitur() {
+        assert_eq!(VAULT_SCHEMA, 4, "core membaca schema 4");
+        assert_eq!(
+            crate::model::SCHEMA_DB_META,
+            4,
+            "fase B: db_meta_* menulis 4"
+        );
+        assert_eq!(
+            crate::model::SCHEMA_TEAM_SYNC,
+            4,
+            "fase B: field Team sinkron menulis 4"
+        );
         assert!(
             crate::model::SCHEMA_KNOWN_HOSTS <= FASE_A_TULIS_MAKS,
             "push_known_host tidak boleh menulis 4 di fase A"
@@ -2259,12 +2271,12 @@ pub(crate) mod tests {
         fs::remove_file(pb).ok();
     }
 
-    /// Penjaga regresi fase A: vault baru maupun vault schema 0–3 (kosong atau berisi semua field) setelah operasi
-    /// tulis umum TIDAK PERNAH bertuliskan `schema` > 3 di berkas, dan schema tidak pernah turun. Operasi Team
-    /// (`ensure_identity`, bundle, API bersama) dijaga tes `fase_a_*` di team.rs.
+    /// Fase B: vault baru maupun vault schema 0–3 (kosong atau berisi semua field) setelah operasi tulis umum tetap
+    /// bertuliskan `schema` ≤ 3 di berkas, schema tidak pernah turun, dan baru `set_db_meta` (titik tulis fase B)
+    /// menaikkannya ke 4. Operasi Team dijaga tes `fase_b_*` di team.rs.
     #[test]
-    fn fase_a_operasi_tulis_tidak_pernah_menulis_schema_4() {
-        use crate::model::SCHEMA_KNOWN_HOSTS;
+    fn fase_b_hanya_titik_tulis_field_4_menulis_schema_4() {
+        use crate::model::{SCHEMA_DB_META, SCHEMA_KNOWN_HOSTS};
         let pw = "rahasia-panjang-1";
         let fx = data_kaya();
         // None = vault baru dari `create`; Some((schema, kaya)) = vault yang sudah ada
@@ -2339,8 +2351,6 @@ pub(crate) mod tests {
             cek(&v, "start/finish_log");
             v.set_api_store(fx.api_store_json.clone().unwrap()).unwrap();
             cek(&v, "set_api_store");
-            v.set_db_meta(fx.db_meta_json.clone().unwrap()).unwrap();
-            cek(&v, "set_db_meta");
             v.set_account_email(Some("fase-a@example.test".into()))
                 .unwrap();
             cek(&v, "set_account_email");
@@ -2395,12 +2405,15 @@ pub(crate) mod tests {
             v.change_password(pw.into(), "rahasia-panjang-2".into())
                 .unwrap();
             cek(&v, "change_password");
+            // Titik tulis fase B: metadata database → schema 4 di berkas
+            v.set_db_meta(fx.db_meta_json.clone().unwrap()).unwrap();
+            assert_eq!(schema_berkas(&v), SCHEMA_DB_META, "{kasus:?}: set_db_meta");
             drop(v);
 
             let ulang = Vault::unlock(path.clone(), "rahasia-panjang-2".into()).unwrap();
             assert_eq!(
                 ulang.data.lock().unwrap().schema,
-                mulai.max(SCHEMA_KNOWN_HOSTS),
+                SCHEMA_DB_META.max(SCHEMA_KNOWN_HOSTS),
                 "{kasus:?}: schema akhir"
             );
             drop(ulang);

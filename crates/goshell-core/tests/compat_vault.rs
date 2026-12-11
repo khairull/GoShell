@@ -221,7 +221,7 @@ fn karakterisasi_field_tak_dikenal_dibuang() {
 /// Schema 4 fase A (doc `VAULT_SCHEMA`): vault `schema` 4 dibuka & digabung tanpa kehilangan data, dan nilai 4
 /// dipertahankan (merge = maksimum). Sebelum fase A fixture ini ditolak `VaultTooNew {4, 3}`.
 #[test]
-fn schema_4_diterima_fase_a() {
+fn schema_4_diterima() {
     let p = local_copy("schema-4");
     let v = Vault::unlock(p.clone(), raw::PASSWORD.into()).unwrap();
     assert_eq!(v.hosts().len(), 3, "host aktif (tombstone tidak dihitung)");
@@ -296,11 +296,11 @@ fn schema_lebih_baru_ditolak() {
     }
 }
 
-/// Penjaga regresi fase A lewat API publik, dibaca MENTAH dari berkas: fixture schema 0 (`kosong` = vault baru) /
-/// 3 (`a`, `b`, `a-tanpa-audit`) setelah operasi tulis umum tidak pernah bertuliskan `schema` > 3. (Tingkat tiap
-/// titik tulis & operasi Team diuji di tes unit `fase_a_*` vault.rs/team.rs.)
+/// Fase B lewat API publik, dibaca MENTAH dari berkas: fixture schema 0 (`kosong` = vault baru) / 3 (`a`, `b`,
+/// `a-tanpa-audit`) setelah operasi tulis umum tetap bertuliskan `schema` ≤ 3, lalu `set_db_meta` (titik tulis fase B)
+/// menaikkannya ke 4. (Tingkat tiap titik tulis & operasi Team diuji di tes unit `fase_b_*` vault.rs/team.rs.)
 #[test]
-fn fase_a_tulis_tidak_pernah_menulis_schema_4() {
+fn fase_b_hanya_set_db_meta_menulis_schema_4() {
     let a = sumber("a");
     let tanpa_id = |x: &Value| {
         let mut x = x.clone();
@@ -318,7 +318,7 @@ fn fase_a_tulis_tidak_pernah_menulis_schema_4() {
             let s = read_raw(&p)["schema"].as_u64().unwrap_or(0);
             assert!(
                 s <= 3,
-                "{nama} / {op}: schema berkas {s} > 3 (fase A tidak boleh menulis 4)"
+                "{nama} / {op}: schema berkas {s} > 3 (operasi ini tidak menyentuh field schema 4)"
             );
             assert!(s >= sebelum, "{nama} / {op}: schema turun {sebelum} → {s}");
             sebelum = s;
@@ -335,9 +335,6 @@ fn fase_a_tulis_tidak_pernah_menulis_schema_4() {
         v.set_api_store(a["api_store_json"].as_str().unwrap().into())
             .unwrap();
         cek("set_api_store");
-        v.set_db_meta(a["db_meta_json"].as_str().unwrap().into())
-            .unwrap();
-        cek("set_db_meta");
         let key = v.generate_key("fase-a".into()).unwrap();
         let kh = tmp("known_hosts");
         fs::write(&kh, format!("fase-a.example.test {}\n", key.public_key)).unwrap();
@@ -357,6 +354,13 @@ fn fase_a_tulis_tidak_pernah_menulis_schema_4() {
         assert_eq!(
             sebelum, 3,
             "{nama}: known host & merge dengan a/b (schema 3) → 3"
+        );
+        v.set_db_meta(a["db_meta_json"].as_str().unwrap().into())
+            .unwrap();
+        assert_eq!(
+            read_raw(&p)["schema"].as_u64(),
+            Some(4),
+            "{nama}: set_db_meta (fase B) → 4"
         );
     }
 }

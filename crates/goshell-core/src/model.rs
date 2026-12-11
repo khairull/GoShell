@@ -257,19 +257,16 @@ pub struct VaultData {
 /// 4 = field yang ditambahkan tanpa kenaikan schema (`db_meta_*`, `TeamMembership::pending_removals`/
 /// `missing_share_syncs`/`api_shared_at`, `TeamBundle::remove_requests` — docs/UJI-KOMPAT-VAULT.md §4).
 ///
-/// # Status schema 4: fase A aktif (core Windows 1.2.0, core Linux sejak 2026-12-10)
+/// # Status schema 4: fase B aktif (core Linux sejak 2026-12-11; fase A: Windows 1.2.0/0.9.0, Android 1e8beb4, Linux 0.8.4)
 ///
-/// Core ini **menerima** vault `schema` 4 (unlock & merge, nilai 4 dipertahankan lewat merge maksimum), tetapi
-/// **tidak pernah menulis** 4: titik tulis memakai konstanta tingkat fiturnya sendiri, bukan konstanta ini —
-/// [`SCHEMA_KNOWN_HOSTS`] (`push_known_host` di vault.rs) dan [`SCHEMA_TEAM`] (`ensure_identity` di team.rs), keduanya
-/// 3 seperti yang ditulis ketiga core sejak Windows v0.2.2. Dengan begitu Android 1.1.1 / Linux 0.8.3 (hanya kenal
-/// schema 3) tidak terkunci oleh vault yang ditulis Windows. Penjaga regresi: tes `fase_a_*` di vault.rs & team.rs,
-/// `schema_4_diterima_fase_a` / `fase_a_tulis_tidak_pernah_menulis_schema_4` di tests/compat_vault.rs.
-///
-/// **Fase B** (titik tulis mulai menulis `max(d.schema, 4)` di `set_db_meta`, penulisan `pending_removals`/
-/// `missing_share_syncs`/`api_shared_at`, dan `remove_requests`) baru boleh dikerjakan setelah rilis fase A tersebar
-/// di ketiga platform (Store, APK, .deb) dan dipakai sebagian besar pengguna (docs/SARAN-PRIORITAS-RANCANGAN.md §3.1).
-/// Saat fase B, tambahkan konstanta tingkat fitur baru bernilai 4 untuk titik tulis tersebut dan sesuaikan tes `fase_a_*`.
+/// Core ini menerima vault `schema` 4 dan **menulis** 4 hanya di titik tulis field yang dibuang core schema 3 saat
+/// menyimpan ulang: [`SCHEMA_DB_META`] (`set_db_meta` di vault.rs) dan [`SCHEMA_TEAM_SYNC`] (`mark_team_sync` di team.rs:
+/// `api_shared_at` pada bundle/`team_set_api_shared`, `pending_removals` pada `team_remove_member` oleh Admin,
+/// `missing_share_syncs` saat share team hilang). `remove_requests` ada di `TeamBundle` (bukan vault) dan diturunkan
+/// dari `pending_removals`. Titik tulis lain tetap di tingkat fiturnya: [`SCHEMA_KNOWN_HOSTS`] dan [`SCHEMA_TEAM`] (3).
+/// Core schema 3 (Android ≤ 1.1.2, Windows ≤ 0.8.x, Linux ≤ 0.8.3) menolak vault seperti itu (`VaultTooNew`) alih-alih
+/// membuang field-nya. Penjaga regresi: tes `fase_b_*` di vault.rs & team.rs dan
+/// `fase_b_hanya_set_db_meta_menulis_schema_4` di tests/compat_vault.rs.
 ///
 /// # Aturan schema (berlaku di core Windows, Android & Linux — docs/SARAN-PRIORITAS-RANCANGAN.md §3.1)
 ///
@@ -308,7 +305,17 @@ pub const SCHEMA_KNOWN_HOSTS: u32 = 3;
 pub const SCHEMA_TEAM: u32 = 3;
 
 // Titik tulis tidak boleh menulis schema yang tidak bisa dibaca core ini sendiri.
-const _: () = assert!(SCHEMA_KNOWN_HOSTS <= VAULT_SCHEMA && SCHEMA_TEAM <= VAULT_SCHEMA);
+/// Fase B schema 4: tingkat schema yang ditulis saat metadata database (`db_meta_*`) diisi (`set_db_meta`).
+pub const SCHEMA_DB_META: u32 = 4;
+/// Fase B schema 4: tingkat schema yang ditulis saat field Team sinkron dua arah diisi — `api_shared_at`
+/// (koleksi API bersama), `pending_removals` (Admin mengeluarkan anggota), `missing_share_syncs` (share team hilang).
+pub const SCHEMA_TEAM_SYNC: u32 = 4;
+const _: () = assert!(
+    SCHEMA_KNOWN_HOSTS <= VAULT_SCHEMA
+        && SCHEMA_TEAM <= VAULT_SCHEMA
+        && SCHEMA_DB_META <= VAULT_SCHEMA
+        && SCHEMA_TEAM_SYNC <= VAULT_SCHEMA
+);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KnownHost {

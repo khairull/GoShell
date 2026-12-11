@@ -6,6 +6,18 @@ Seluruh perubahan penting untuk **GoShell Linux** (`id.my.elkhair.goshell`) dica
 
 ## [Belum dirilis]
 
+### Diubah — schema vault 4 fase B (`crates/goshell-core`)
+- Fase A sudah sampai ke semua perangkat pengguna: Windows 0.9.0 (core 1.2.0), Android `1e8beb4`, dan Linux 0.8.4.
+  Karena itu core kini menulis `schema` 4 saat field yang dibuang core schema 3 diisi:
+  - `SCHEMA_DB_META = 4` di `set_db_meta` (`db_meta_*`).
+  - `SCHEMA_TEAM_SYNC = 4` lewat `mark_team_sync`, untuk `api_shared_at` (bundle Ketua/Admin dan `team_set_api_shared`),
+    `pending_removals` (Admin mengeluarkan anggota), dan `missing_share_syncs` (share team hilang).
+- Titik tulis lain tidak berubah: `SCHEMA_KNOWN_HOSTS` dan `SCHEMA_TEAM` tetap 3.
+- Akibatnya core schema 3 (Android ≤ 1.1.2, Windows ≤ 0.8.x, Linux ≤ 0.8.3) kini menolak vault itu dengan
+  `VaultTooNew`, alih-alih membuang `db_meta_*` dan field Team saat menyimpan ulang.
+- Tes `fase_a_*` diganti tes `fase_b_*` (vault.rs, team.rs) dan `fase_b_hanya_set_db_meta_menulis_schema_4`
+  (tests/compat_vault.rs).
+
 ## [0.8.5-linux] — 2026-12-11
 
 ### Diperbaiki — pemasangan pembaruan tanpa polkit
