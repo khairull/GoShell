@@ -347,6 +347,8 @@ impl Vault {
         self.mutate(|d| {
             d.db_meta_json = Some(json);
             d.db_meta_updated_at = now_ms();
+            // Fase B schema 4: core yang hanya kenal schema 3 membuang `db_meta_*` → harus menolak vault ini.
+            d.schema = d.schema.max(crate::model::SCHEMA_DB_META);
             Ok(())
         })
     }
@@ -492,7 +494,7 @@ fn push_known_host(d: &mut VaultData, mut k: KnownHost) {
     } else {
         d.known_hosts.push(k);
     }
-    // Tingkat fitur, BUKAN `VAULT_SCHEMA` (fase A schema 4: dibaca tapi belum pernah ditulis — doc `VAULT_SCHEMA`).
+    // Tingkat fitur, BUKAN `VAULT_SCHEMA` (doc `VAULT_SCHEMA`).
     d.schema = d.schema.max(crate::model::SCHEMA_KNOWN_HOSTS);
 }
 
@@ -1291,7 +1293,7 @@ mod tests {
         // Kunci yang sama dipercaya di dua perangkat → satu record setelah sync
         add(&a, "srv.test", 22, 1);
         add(&b, "SRV.test", 22, 1);
-        // Tingkat fitur known_hosts, bukan VAULT_SCHEMA (fase A schema 4: 4 dibaca tapi tidak ditulis)
+        // Tingkat fitur known_hosts (3), bukan VAULT_SCHEMA
         assert_eq!(a.data.lock().unwrap().schema, crate::model::SCHEMA_KNOWN_HOSTS);
         a.merge_remote(b.encrypted_blob().unwrap()).unwrap();
         assert_eq!(a.known_hosts().len(), 1);
@@ -1364,11 +1366,11 @@ mod tests {
         fs::remove_file(pb).ok();
     }
 
-    // ------------------------------------------------------------------ schema 4 fase A (doc `VAULT_SCHEMA`)
+    // ------------------------------------------------------------------ schema 4 fase B (doc `VAULT_SCHEMA`)
 
-    /// Batas tulis selama fase A schema 4: tidak ada operasi core yang menulis `schema` > 3, supaya Android 1.1.1 /
-    /// Linux 0.8.3 (hanya kenal schema 3) tidak terkunci oleh vault yang ditulis Windows. Ubah hanya saat fase B.
-    const FASE_A_TULIS_MAKS: u32 = 3;
+    /// Batas tulis untuk operasi yang TIDAK menyentuh field schema 4: tetap 3, supaya perangkat yang hanya kenal
+    /// schema 3 baru terkunci bila fitur baru (`db_meta_*`, field Team schema 4) benar-benar dipakai.
+    const FITUR_LAMA_TULIS_MAKS: u32 = 3;
 
     /// Fixture kompatibilitas `a` (semua field vault, termasuk Team, `db_meta_*`, `pending_removals`, dst.).
     fn data_kaya() -> VaultData {
@@ -1384,16 +1386,19 @@ mod tests {
     }
 
     #[test]
-    fn fase_a_tingkat_fitur_tidak_melebihi_schema_3() {
-        assert_eq!(VAULT_SCHEMA, 4, "fase A: core membaca schema 4");
-        assert!(crate::model::SCHEMA_KNOWN_HOSTS <= FASE_A_TULIS_MAKS, "push_known_host tidak boleh menulis 4 di fase A");
-        assert!(crate::model::SCHEMA_TEAM <= FASE_A_TULIS_MAKS, "ensure_identity tidak boleh menulis 4 di fase A");
+    fn fase_b_tingkat_fitur() {
+        use crate::model::{SCHEMA_DB_META, SCHEMA_KNOWN_HOSTS, SCHEMA_TEAM, SCHEMA_TEAM_SYNC};
+        assert_eq!(VAULT_SCHEMA, 4, "core membaca schema 4");
+        assert!(SCHEMA_KNOWN_HOSTS <= FITUR_LAMA_TULIS_MAKS, "push_known_host tetap menulis tingkat fitur lama");
+        assert!(SCHEMA_TEAM <= FITUR_LAMA_TULIS_MAKS, "ensure_identity tetap menulis tingkat fitur lama");
+        assert_eq!(SCHEMA_DB_META, 4, "fase B: set_db_meta menulis 4");
+        assert_eq!(SCHEMA_TEAM_SYNC, 4, "fase B: field Team schema 4 menulis 4");
     }
 
     /// Vault schema 4 (ditulis core fase B) bisa dibuka & digabung, datanya utuh, dan schema 4 dipertahankan —
     /// termasuk setelah operasi tulis lokal (schema tidak pernah diturunkan).
     #[test]
-    fn fase_a_vault_schema_4_dibuka_digabung_dan_dipertahankan() {
+    fn vault_schema_4_dibuka_digabung_dan_dipertahankan() {
         let (pa, pb) = (tmp_path("s4-a"), tmp_path("s4-b"));
         let pw = "rahasia-panjang-1";
         let a = Vault::create(pa.clone(), pw.into()).unwrap();
@@ -1444,17 +1449,18 @@ mod tests {
         fs::remove_file(pb).ok();
     }
 
-    /// Penjaga regresi fase A: vault baru maupun vault schema 0–3 (kosong atau berisi semua field) setelah operasi
-    /// tulis umum TIDAK PERNAH bertuliskan `schema` > 3 di berkas, dan schema tidak pernah turun. Operasi Team
-    /// (`ensure_identity`, bundle, API bersama) dijaga tes `fase_a_*` di team.rs.
+    /// Penjaga fase B: vault baru maupun vault schema 0–3 (kosong atau berisi semua field) setelah operasi tulis
+    /// umum yang tidak menyentuh field schema 4 tetap bertuliskan `schema` ≤ 3; `set_db_meta` menaikkannya ke 4 dan
+    /// operasi berikutnya (termasuk ganti kata sandi) mempertahankan 4. Schema tidak pernah turun. Operasi Team
+    /// (`ensure_identity`, bundle, API bersama, `pending_removals`) dijaga tes `fase_b_*` di team.rs.
     #[test]
-    fn fase_a_operasi_tulis_tidak_pernah_menulis_schema_4() {
-        use crate::model::SCHEMA_KNOWN_HOSTS;
+    fn fase_b_hanya_titik_tulis_field_4_menulis_schema_4() {
+        use crate::model::{SCHEMA_DB_META, SCHEMA_KNOWN_HOSTS};
         let pw = "rahasia-panjang-1";
         let fx = data_kaya();
         // None = vault baru dari `create`; Some((schema, kaya)) = vault yang sudah ada
         let mut awal: Vec<Option<(u32, bool)>> = vec![None];
-        for s in 0..=FASE_A_TULIS_MAKS {
+        for s in 0..=FITUR_LAMA_TULIS_MAKS {
             awal.push(Some((s, false)));
             awal.push(Some((s, true)));
         }
@@ -1473,78 +1479,88 @@ mod tests {
             drop(v0);
             let v = Vault::unlock(path.clone(), pw.into()).unwrap();
             let mut tertinggi = mulai;
-            let mut cek = |v: &Vault, op: &str| {
+            let mut batas = FITUR_LAMA_TULIS_MAKS;
+            let mut cek = |v: &Vault, op: &str, fase_b: bool| {
+                if fase_b {
+                    batas = SCHEMA_DB_META;
+                }
                 let s = schema_berkas(v);
-                assert!(s <= FASE_A_TULIS_MAKS, "{kasus:?} / {op}: schema berkas {s} > {FASE_A_TULIS_MAKS}");
+                assert!(s <= batas, "{kasus:?} / {op}: schema berkas {s} > {batas}");
                 assert!(s >= tertinggi, "{kasus:?} / {op}: schema turun {tertinggi} → {s}");
                 assert_eq!(s, v.data.lock().unwrap().schema, "{kasus:?} / {op}: memori ≠ berkas");
                 tertinggi = s;
             };
 
             let h = v.upsert_host(sample()).unwrap();
-            cek(&v, "upsert_host");
+            cek(&v, "upsert_host", false);
             let mut hk = h.clone();
             hk.label = "ubah".into();
             v.upsert_host(hk).unwrap();
-            cek(&v, "upsert_host (ubah)");
+            cek(&v, "upsert_host (ubah)", false);
             let mut s = fx.snippets[0].clone();
             s.id = String::new();
             let s = v.upsert_snippet(s).unwrap();
-            cek(&v, "upsert_snippet");
+            cek(&v, "upsert_snippet", false);
             let mut f = fx.forwards[0].clone();
             f.id = String::new();
             v.upsert_forward(f).unwrap();
-            cek(&v, "upsert_forward");
+            cek(&v, "upsert_forward", false);
             let mut db = fx.databases[0].clone();
             db.id = String::new();
             v.upsert_database(db).unwrap();
-            cek(&v, "upsert_database");
+            cek(&v, "upsert_database", false);
             let k = v.generate_key("fase-a".into()).unwrap();
-            cek(&v, "generate_key");
+            cek(&v, "generate_key", false);
             v.rename_key(k.id.clone(), "fase-a-2".into()).unwrap();
-            cek(&v, "rename_key");
+            cek(&v, "rename_key", false);
             let log = v.start_log("h".into(), "prod".into(), "root@x".into()).unwrap();
             v.finish_log(log, Some(0)).unwrap();
-            cek(&v, "start/finish_log");
+            cek(&v, "start/finish_log", false);
             v.set_api_store(fx.api_store_json.clone().unwrap()).unwrap();
-            cek(&v, "set_api_store");
-            v.set_db_meta(fx.db_meta_json.clone().unwrap()).unwrap();
-            cek(&v, "set_db_meta");
+            cek(&v, "set_api_store", false);
             v.set_account_email(Some("fase-a@example.test".into())).unwrap();
-            cek(&v, "set_account_email");
+            cek(&v, "set_account_email", false);
             v.recording_key().unwrap();
-            cek(&v, "recording_key (audit_key)");
+            cek(&v, "recording_key (audit_key)", false);
 
             // known host: satu-satunya titik tulis di vault.rs yang menaikkan schema
             v.known_host_add("fase-a.test", 22, &key_line(1), "ssh-ed25519", &crate::ssh::key_fingerprint(key_line(1)).unwrap()).unwrap();
-            cek(&v, "known_host_add");
+            cek(&v, "known_host_add", false);
             assert_eq!(schema_berkas(&v), mulai.max(SCHEMA_KNOWN_HOSTS), "{kasus:?}: tingkat fitur known_hosts");
             let kh = std::env::temp_dir().join(format!("goshell-fase-a-kh-{}", uuid::Uuid::new_v4()));
             fs::write(&kh, format!("impor.test {}\n", key_line(2))).unwrap();
             assert_eq!(v.import_known_hosts_file(kh.to_string_lossy().into_owned()).unwrap(), 1);
-            cek(&v, "import_known_hosts_file");
+            cek(&v, "import_known_hosts_file", false);
             let id = v.known_hosts().into_iter().find(|x| x.host == "impor.test").unwrap().id;
             v.delete_known_host(id).unwrap();
-            cek(&v, "delete_known_host");
+            cek(&v, "delete_known_host", false);
 
             // merge dengan remote schema ≤ 3 (vault ini sendiri, sebelum beberapa perubahan)
             let remote = v.encrypted_blob().unwrap();
             v.delete_snippet(s.id).unwrap();
-            cek(&v, "delete_snippet");
+            cek(&v, "delete_snippet", false);
             v.merge_remote(remote).unwrap();
-            cek(&v, "merge_remote (schema ≤ 3)");
+            cek(&v, "merge_remote (schema ≤ 3)", false);
             v.delete_key(k.id).unwrap();
-            cek(&v, "delete_key");
+            cek(&v, "delete_key", false);
             v.delete_host(h.id).unwrap();
-            cek(&v, "delete_host");
+            cek(&v, "delete_host", false);
             v.clear_logs().unwrap();
-            cek(&v, "clear_logs");
+            cek(&v, "clear_logs", false);
+            assert_eq!(schema_berkas(&v), mulai.max(SCHEMA_KNOWN_HOSTS), "{kasus:?}: sebelum fitur schema 4 dipakai");
+
+            // Fase B: metadata diagram DB menaikkan schema ke 4, dan operasi berikutnya mempertahankannya
+            v.set_db_meta(fx.db_meta_json.clone().unwrap()).unwrap();
+            cek(&v, "set_db_meta", true);
+            assert_eq!(schema_berkas(&v), SCHEMA_DB_META, "{kasus:?}: set_db_meta menulis schema 4");
+            v.upsert_host(sample()).unwrap();
+            cek(&v, "upsert_host (setelah schema 4)", true);
             v.change_password(pw.into(), "rahasia-panjang-2".into()).unwrap();
-            cek(&v, "change_password");
+            cek(&v, "change_password", true);
             drop(v);
 
             let ulang = Vault::unlock(path.clone(), "rahasia-panjang-2".into()).unwrap();
-            assert_eq!(ulang.data.lock().unwrap().schema, mulai.max(SCHEMA_KNOWN_HOSTS), "{kasus:?}: schema akhir");
+            assert_eq!(ulang.data.lock().unwrap().schema, SCHEMA_DB_META, "{kasus:?}: schema akhir");
             drop(ulang);
             fs::remove_file(&path).ok();
             fs::remove_file(&kh).ok();
