@@ -1,14 +1,14 @@
-# Status Implementasi — GoShell Android v1.3.0
+# Status Implementasi — GoShell Android v1.3.1
 
-Diperbarui: **2026-12-11** · Branch: `android` · Versi kerja: `1.3.0` (`versionCode = 130`, belum ditandai) · Tag terakhir: `android-v1.1.1` · Crate `goshell-core`: `1.3.0`
+Diperbarui: **2026-12-11** · Branch: `android` · Versi kerja: `1.3.1` (`versionCode = 131`, belum ditandai) · Tag terakhir: `android-v1.1.1` · Crate `goshell-core`: `1.3.1`
 
 Legenda: ✅ selesai & teruji · 🟡 terkompilasi, belum diuji penuh di semua skenario · ⬜ belum dikerjakan
 
-> **Standar penulisan berkas di core (2026-12-11, belum dirilis, dari branch `perbaikan/tulis-atomik-core` `f7267cb`, mengikuti core Linux `61cc91c`):**
+> **v1.3.1 — standar penulisan berkas di core (2026-12-11, dari branch `perbaikan/tulis-atomik-core` `f7267cb`, mengikuti core Linux `61cc91c`):**
 > - `core/src/vault.rs` `persist`: vault tidak lagi ditulis ke `vault.tmp` bernama tetap, tetapi ke `<vault>.<uuid>.tmp` (`create_new`, 0600, folder vault 0700, `sync_all`), lalu rename; berkas sementara dihapus bila tulis/rename gagal. Berkas vault diset 0600 setelah rename.
 > - `core/src/audit.rs` `write_private_atomic` (disalin dari core Linux) dipakai `write_csv` (ekspor CSV audit) dan `vault.rs` `export_known_hosts_file`: `.<nama>.<uuid>.tmp`, 0600, `sync_all`, rename.
 > - Tes baru `audit::tests::tulis_atomik_privat` dan `vault::tests::simpan_gagal_tanpa_sisa_tmp`; Signature UniFFI tidak berubah. Verifikasi di atas v1.3.0: `cargo test --lib` 62/62 (`--test-threads=4`), `compat_vault` 11/11, `known_hosts_vault`, `team_nextcloud` & `sync_nextcloud` lulus.
-> - Belum: core Android belum transaksional seperti Windows/Linux. Bila penulisan gagal, data di memori tetap sudah berubah. Native library belum dibangun ulang.
+> - Belum: core Android belum transaksional seperti Windows/Linux. Bila penulisan gagal, data di memori tetap sudah berubah. Native 3 ABI dibangun ulang; `testReleaseUnitTest` 25/25; build rilis bertanda tangan (sertifikat sama dengan 1.1.x, `apksigner` v2 OK): `GoShell-1.3.1-Android.aab` (`68.9 MB`) & `GoShell-1.3.1-Android.apk` (`75.3 MB`); checksum di `dist/SHA256SUMS-android.txt`. Belum dipasang di perangkat.
 
 > **Evaluasi tiga platform (2026-12-10):** saran prioritas & rancangan, termasuk tindakan khusus Android (rilis 1.1.2 agar field vault tidak hilang, schema 4, keystore wajib) ada di [SARAN-PRIORITAS-RANCANGAN.md](SARAN-PRIORITAS-RANCANGAN.md).
 
@@ -89,3 +89,4 @@ Legenda: ✅ selesai & teruji · 🟡 terkompilasi, belum diuji penuh di semua s
 | — (belum ditandai) | `1.1.2` | `112` | Port Team Windows ≥ 0.8.2 (sync dua arah, pencabutan akses, bubarkan + aset), field `db_meta_*`, `verify_password` + lihat kata sandi terverifikasi, Kamus CLI, cek update server semua distro, teks "GoCloud/Nextcloud", tes e2e Team |
 | — (belum ditandai) | `1.2.0` | `120` | Schema vault 4 fase A (baca 4, tulis 3), sync Google Drive menggabung snapshot GoShell Linux, `audit_key` remote langsung disimpan, pesan `VaultTooNew` lebih jelas, crate `1.2.0` |
 | — (belum ditandai) | `1.3.0` | `130` | Schema vault 4 fase B: `set_db_meta` & field Team sinkron (`api_shared_at`, `pending_removals`, `missing_share_syncs`) menulis 4; vault tidak bisa dibuka Android ≤ 1.1.2; crate `1.3.0` |
+| — (belum ditandai) | `1.3.1` | `131` | Penulisan berkas atomik: vault ke `<vault>.<uuid>.tmp` (0600, `sync_all`, rename), ekspor CSV audit & known_hosts via `write_private_atomic`; crate `1.3.1` |

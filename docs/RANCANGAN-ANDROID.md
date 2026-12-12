@@ -357,7 +357,7 @@ Iterasi 4 (2026-11-22) — identitas & tampilan:
   lokal (create/insert/select). 🟡 PostgreSQL/MySQL/SQL Server/Redis/MongoDB/ClickHouse belum diuji (tanpa server DB/Docker).
 - ⬜ Feature flag Cargo untuk driver DB (ukuran APK): belum — AAB Play Store membagi unduhan per ABI secara otomatis.
 
-### Riwayat Rilis Produksi (v1.0.0 – v1.3.0)
+### Riwayat Rilis Produksi (v1.0.0 – v1.3.1)
 
 #### v1.0.0 (`versionCode = 100`, 2026-11-22)
 - Rilis produksi pertama bertanda tangan kunci rilis (`CN=GoShell, O=eLKhair dev, C=ID`), paket `id.my.elkhair.goshell`, 3 ABI (`arm64-v8a`, `armeabi-v7a`, `x86_64`), AAB + APK + aset Play Store.
@@ -400,9 +400,12 @@ Iterasi 4 (2026-11-22) — identitas & tampilan:
 - **Sync Google Drive menggabung snapshot GoShell Linux:** sebelum menimpa `vault.goshell`, core membaca & menggabungkan semua *head* snapshot `goshell-vault-*.goshell` (hanya dibaca). Galat Drive menyertakan alasan dari Google.
 - **Perbaikan sync:** `audit_key` dari perangkat lain langsung disimpan; `adopt_remote` menolak vault schema terlalu baru sebelum kunci diganti; pesan `VaultTooNew` menyebut schema dan bahwa vault lokal tidak diubah.
 
-#### v1.3.0 (`versionCode = 130`, 2026-12-11) — Rilis Terkini
+#### v1.3.0 (`versionCode = 130`, 2026-12-11)
 - **Schema vault 4 fase B** (sama dengan core Windows 1.3.0 & Linux): `set_db_meta` (`SCHEMA_DB_META`) dan penulisan field Team sinkron — `api_shared_at` dari paket Ketua, `team_set_api_shared`, `pending_removals` oleh Admin, `missing_share_syncs` (`SCHEMA_TEAM_SYNC`) — menaikkan `schema` vault ke 4. Operasi lain tetap menulis ≤ 3. Vault yang sudah bertuliskan 4 ditolak (`VaultTooNew`) oleh Android ≤ 1.1.2, Windows < 0.9.0, dan Linux < 0.8.4.
 - Tes `fase_b_*` menggantikan `fase_a_*` (nama sama di ketiga core).
+
+#### v1.3.1 (`versionCode = 131`, 2026-12-12) — Rilis Terkini
+- **Penulisan berkas atomik** (mengikuti core Linux): vault disimpan ke berkas sementara bernama unik `<vault>.<uuid>.tmp` (`create_new`, 0600, `sync_all`) lalu di-rename; berkas sementara dihapus bila gagal. Ekspor CSV audit dan known_hosts memakai `write_private_atomic`. Format vault tidak berubah dari 1.3.0.
 
 ## 10. Pengujian
 
