@@ -4,6 +4,10 @@ Diperbarui: **2026-12-11** · Branch: `android` · Versi kerja: `1.3.1` (`versio
 
 Legenda: ✅ selesai & teruji · 🟡 terkompilasi, belum diuji penuh di semua skenario · ⬜ belum dikerjakan
 
+> **⬜ Untuk rilis Android berikutnya (permintaan pengguna, 2026-12-12) — layar Pengaturan → Tentang:**
+> - Tampilkan **versi rilis Play Store**: `versionName` + `versionCode` dari `PackageInfo` (mis. `Versi 1.3.1 (131)`; `longVersionCode` di API 28+). Saat ini `SettingsScreen.kt` (kartu "Tentang") hanya menampilkan `versionName`.
+> - Tampilkan **versi core**: `uniffi.goshell_core.coreVersion()` (sudah diekspor di `core/src/lib.rs` sebagai `core_version()`, belum dipakai UI), mis. `Core 1.3.1`.
+
 > **v1.3.1 — standar penulisan berkas di core (2026-12-11, dari branch `perbaikan/tulis-atomik-core` `f7267cb`, mengikuti core Linux `61cc91c`):**
 > - `core/src/vault.rs` `persist`: vault tidak lagi ditulis ke `vault.tmp` bernama tetap, tetapi ke `<vault>.<uuid>.tmp` (`create_new`, 0600, folder vault 0700, `sync_all`), lalu rename; berkas sementara dihapus bila tulis/rename gagal. Berkas vault diset 0600 setelah rename.
 > - `core/src/audit.rs` `write_private_atomic` (disalin dari core Linux) dipakai `write_csv` (ekspor CSV audit) dan `vault.rs` `export_known_hosts_file`: `.<nama>.<uuid>.tmp`, 0600, `sync_all`, rename.
