@@ -13,6 +13,8 @@ mod google;
 mod hello;
 mod keystore;
 mod local;
+#[cfg(target_os = "macos")]
+mod macmenu;
 mod monitor;
 mod recordings;
 mod serial;
@@ -50,13 +52,16 @@ fn main() {
         }
     }
 
-    tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.unminimize();
-                let _ = window.set_focus();
-            }
-        }))
+    let builder = tauri::Builder::default().plugin(tauri_plugin_single_instance::init(|app, _, _| {
+        if let Some(window) = app.get_webview_window("main") {
+            let _ = window.unminimize();
+            let _ = window.set_focus();
+        }
+    }));
+    // macOS: menu bar berbahasa Indonesia (Pengaturan ⌘, Panduan, Kunci Vault) menggantikan menu bawaan Tauri
+    #[cfg(target_os = "macos")]
+    let builder = builder.menu(macmenu::build).on_menu_event(macmenu::on_event);
+    builder
         .setup(|app| {
             let data_dir = if let Some(custom) = std::env::var_os("GOSHELL_DATA_DIR") {
                 std::path::PathBuf::from(custom)

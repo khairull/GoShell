@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { invoke, isTauri } from '@tauri-apps/api/core';
   import { listen } from '@tauri-apps/api/event';
   import { isMac, mod, shortcut, modLabel } from './lib/platform';
@@ -704,9 +704,29 @@
       }),
       listen<string>('agent-flash', e => notify(e.payload, 'success')),
       listen('agent-changed', () => void refreshAgents()),
+      listen<string>('goshell-menu', e => void menuAction(e.payload)),
     ];
     return () => offs.forEach(p => void p.then(off => off()));
   });
+
+  /** Item menu bar macOS (src-tauri/src/macmenu.rs). */
+  async function menuAction(id: string) {
+    if (id === 'help') {
+      helpOpen = true;
+      return;
+    }
+    if (!unlocked) {
+      notify('Buka vault terlebih dahulu.');
+      return;
+    }
+    if (id === 'settings') navigate('settings');
+    else if (id === 'updates') {
+      navigate('settings');
+      await tick();
+      window.dispatchEvent(new CustomEvent('goshell:update-check'));
+    } else if (id === 'new-terminal') openTerminal('default');
+    else if (id === 'lock') void lock();
+  }
 
   async function saveHost(draft: HostDraft) {
     const saved = await invoke<Host>('host_save', { draft });

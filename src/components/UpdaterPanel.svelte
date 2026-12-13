@@ -166,11 +166,20 @@
     }
   }
 
+  // Menu macOS "Periksa Pembaruan…" (App.svelte → menuAction)
+  const onMenuCheck = () => {
+    if (!busy) void check();
+  };
+
   onMount(() => {
     void load();
     timer = setInterval(poll, 750);
+    window.addEventListener('goshell:update-check', onMenuCheck);
   });
-  onDestroy(() => clearInterval(timer));
+  onDestroy(() => {
+    clearInterval(timer);
+    window.removeEventListener('goshell:update-check', onMenuCheck);
+  });
 </script>
 
 <section class="panel settings-card">

@@ -27,6 +27,7 @@ Sudah di branch `macos` (belum di-commit):
 | Agen AI | `agent/proctree.rs`, `agent/launcher.rs`, `agent/bridge.rs`, `agent/glue.rs`, `main.rs`, `sessions.rs`, `state.rs`, `scripts/mac-build.sh` | Gerbang modul `cfg(unix)`; induk proses dari `proc_pidinfo`, nama dari `proc_name`, identitas klien `getpeereid` + `LOCAL_PEEREPID` (lewat tokio); PATH login shell; `LANG` UTF-8 untuk PTY; `goshell-bridge` universal di `Contents/MacOS/` |
 | Teks platform | `HelpModal.svelte`, `HelloControl.svelte`, `ConnectionsPage.svelte`, `SftpPage.svelte`, `ApiClientPage.svelte` | Panduan, Keychain/Touch ID, serial `/dev/cu.*` (termasuk pola validasi form), font cadangan Menlo |
 | Kamus CLI | `cli_dict.rs`, `CliDictionary.svelte` | Kategori "macOS & Homebrew" (24 entri) hanya di build macOS |
+| Menu bar | `macmenu.rs` (baru), `main.rs`, `App.svelte`, `UpdaterPanel.svelte` | Menu Indonesia: GoShell (Tentang, Pengaturan… ⌘,, Periksa Pembaruan…, Sembunyikan, Keluar), Berkas (Shell Lokal Baru, Kunci Vault), Edit, Tampilan (Layar Penuh), Jendela, Bantuan (Panduan). Tanpa "Tutup Jendela" ⌘W agar sesi tidak tertutup |
 | X11 forwarding | `goshell-core/forwarding_client.rs`, `config.rs`, `X11Settings.svelte` | X server lokal lewat socket Unix `/tmp/.X11-unix/X<n>` lalu TCP (Linux ikut diuntungkan: Xorg/Xwayland bawaan tidak membuka TCP); XQuartz: `/opt/X11/bin/xauth`, display dari socket bila `$DISPLAY` tidak diwarisi |
 
 Terverifikasi: `svelte-check` 0 galat, `npm test` 34 lulus, `cargo test -p goshell` (Linux, termasuk uji ujung ke ujung `goshell-bridge`) 72 lulus tanpa peringatan,
@@ -162,6 +163,8 @@ Batasan: Touch ID tidak bisa diuji di runner (tidak ada sensor), sehingga hanya 
 1. `scripts/mac-build.sh` selesai tanpa galat (tes Rust macOS termasuk uji ujung ke ujung `goshell-bridge`).
 2. Pasang dari `.dmg`, buka pertama lewat *Privasi & Keamanan → Tetap Buka*.
 3. Vault baru, SSH, SFTP, DB, shell lokal (zsh, karakter UTF-8 tampil benar), ⌘C/⌘V, ⌘F, ⌘+/⌘−/⌘0.
+   Menu bar: ⌘, membuka Pengaturan, Periksa Pembaruan…, Panduan, Kunci Vault; ⌘V di terminal menempel sekali saja;
+   ⌘W di halaman terminal menutup tab, bukan jendela.
 4. Pengaturan → buka cepat: aktifkan, kunci vault, buka dengan Touch ID/password Mac.
 5. Sinkron Nextcloud (token tersimpan di Keychain, tetap ada setelah aplikasi dibuka ulang).
 6. Serial `/dev/cu.*` bila ada adaptor USB-serial.
