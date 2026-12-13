@@ -108,6 +108,8 @@ pub fn ui_event(id: &str) -> Option<&str> {
 
 pub fn on_event<R: Runtime>(app: &AppHandle<R>, event: MenuEvent) {
     if let Some(id) = ui_event(event.id().as_ref()) {
+        // Jendela bisa sedang disembunyikan (tombol tutup); item menu GoShell selalu memunculkannya
+        crate::show_main(app);
         let _ = app.emit("goshell-menu", id);
     }
 }

@@ -52,12 +52,9 @@ fn main() {
         }
     }
 
-    let builder = tauri::Builder::default().plugin(tauri_plugin_single_instance::init(|app, _, _| {
-        if let Some(window) = app.get_webview_window("main") {
-            let _ = window.unminimize();
-            let _ = window.set_focus();
-        }
-    }));
+    // Instans kedua: munculkan jendela yang ada (di macOS bisa sedang tersembunyi)
+    let builder = tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| show_main(app)));
     // macOS: menu bar berbahasa Indonesia (Pengaturan ⌘, Panduan, Kunci Vault) menggantikan menu bawaan Tauri
     #[cfg(target_os = "macos")]
     let builder = builder.menu(macmenu::build).on_menu_event(macmenu::on_event);
@@ -259,11 +256,44 @@ fn main() {
             api::database_close,
         ])
         .on_window_event(|window, event| {
+            // macOS: tombol tutup menyembunyikan jendela seperti aplikasi Mac lain; sesi SSH, transfer, dan agen
+            // tetap berjalan sampai Keluar (⌘Q). Klik ikon Dock membuka jendela lagi (RunEvent::Reopen).
+            #[cfg(target_os = "macos")]
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                let _ = window.hide();
+                return;
+            }
             if matches!(event, tauri::WindowEvent::Destroyed) {
                 let state = window.state::<state::Runtime>();
                 state.close();
             }
         })
-        .run(tauri::generate_context!())
-        .expect("GoShell gagal dijalankan");
+        .build(tauri::generate_context!())
+        .expect("GoShell gagal dijalankan")
+        .run(|_app, _event| {
+            #[cfg(target_os = "macos")]
+            match _event {
+                tauri::RunEvent::Reopen {
+                    has_visible_windows: false,
+                    ..
+                } => show_main(_app),
+                // Keluar lewat ⌘Q/Dock: jendela tersembunyi tidak selalu menerima Destroyed, jadi sesi ditutup di sini
+                tauri::RunEvent::Exit => {
+                    if let Some(state) = _app.try_state::<state::Runtime>() {
+                        state.close();
+                    }
+                }
+                _ => {}
+            }
+        });
+}
+
+/// Tampilkan jendela utama yang disembunyikan/diminimalkan dan beri fokus.
+fn show_main<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
 }

@@ -28,6 +28,7 @@ Sudah di branch `macos` (belum di-commit):
 | Teks platform | `HelpModal.svelte`, `HelloControl.svelte`, `ConnectionsPage.svelte`, `SftpPage.svelte`, `ApiClientPage.svelte` | Panduan, Keychain/Touch ID, serial `/dev/cu.*` (termasuk pola validasi form), font cadangan Menlo |
 | Kamus CLI | `cli_dict.rs`, `CliDictionary.svelte` | Kategori "macOS & Homebrew" (24 entri) hanya di build macOS |
 | Menu bar | `macmenu.rs` (baru), `main.rs`, `App.svelte`, `UpdaterPanel.svelte` | Menu Indonesia: GoShell (Tentang, Pengaturan… ⌘,, Periksa Pembaruan…, Sembunyikan, Keluar), Berkas (Shell Lokal Baru, Kunci Vault), Edit, Tampilan (Layar Penuh), Jendela, Bantuan (Panduan). Tanpa "Tutup Jendela" ⌘W agar sesi tidak tertutup |
+| Jendela & Dock | `main.rs`, `macmenu.rs`, `HelpModal.svelte` | Tombol tutup menyembunyikan jendela (sesi tetap jalan), klik Dock/instans kedua/item menu memunculkan lagi, ⌘Q menutup semua sesi lewat `RunEvent::Exit` |
 | X11 forwarding | `goshell-core/forwarding_client.rs`, `config.rs`, `X11Settings.svelte` | X server lokal lewat socket Unix `/tmp/.X11-unix/X<n>` lalu TCP (Linux ikut diuntungkan: Xorg/Xwayland bawaan tidak membuka TCP); XQuartz: `/opt/X11/bin/xauth`, display dari socket bila `$DISPLAY` tidak diwarisi |
 
 Terverifikasi: `svelte-check` 0 galat, `npm test` 34 lulus, `cargo test -p goshell` (Linux, termasuk uji ujung ke ujung `goshell-bridge`) 72 lulus tanpa peringatan,
@@ -165,6 +166,8 @@ Batasan: Touch ID tidak bisa diuji di runner (tidak ada sensor), sehingga hanya 
 3. Vault baru, SSH, SFTP, DB, shell lokal (zsh, karakter UTF-8 tampil benar), ⌘C/⌘V, ⌘F, ⌘+/⌘−/⌘0.
    Menu bar: ⌘, membuka Pengaturan, Periksa Pembaruan…, Panduan, Kunci Vault; ⌘V di terminal menempel sekali saja;
    ⌘W di halaman terminal menutup tab, bukan jendela.
+   Tombol tutup merah saat sesi SSH aktif → jendela hilang, klik Dock → jendela & sesi kembali; ⌘Q → aplikasi keluar
+   dan entri MCP Antigravity (bila ada tab agen) dicabut.
 4. Pengaturan → buka cepat: aktifkan, kunci vault, buka dengan Touch ID/password Mac.
 5. Sinkron Nextcloud (token tersimpan di Keychain, tetap ada setelah aplikasi dibuka ulang).
 6. Serial `/dev/cu.*` bila ada adaptor USB-serial.
