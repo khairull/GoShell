@@ -12,7 +12,7 @@ Keputusan:
 
 ## Status pengerjaan (2026-12-13)
 
-Sudah di branch `macos` (belum di-commit):
+Sudah di branch `macos`:
 
 | Bagian | Berkas | Keterangan |
 |---|---|---|
@@ -30,7 +30,7 @@ Sudah di branch `macos` (belum di-commit):
 | Menu bar | `macmenu.rs` (baru), `main.rs`, `App.svelte`, `UpdaterPanel.svelte` | Menu Indonesia: GoShell (Tentang, Pengaturan… ⌘,, Periksa Pembaruan…, Sembunyikan, Keluar), Berkas (Shell Lokal Baru, Kunci Vault), Edit, Tampilan (Layar Penuh), Jendela, Bantuan (Panduan). Tanpa "Tutup Jendela" ⌘W agar sesi tidak tertutup |
 | Jendela & Dock | `main.rs`, `macmenu.rs`, `HelpModal.svelte` | Tombol tutup menyembunyikan jendela (sesi tetap jalan), klik Dock/instans kedua/item menu memunculkan lagi, ⌘Q menutup semua sesi lewat `RunEvent::Exit` |
 | Kunci saat layar dikunci | `macscreen.rs` (baru), `main.rs`, `Cargo.toml` (fitur objc2-foundation), `App.svelte`, `types.ts`, `HelpModal.svelte` | Notifikasi `com.apple.screenIsLocked` → event `os-screen-locked` → vault dikunci bila preferensi "Kunci saat layar Mac dikunci" aktif (bawaan: aktif) |
-| X11 forwarding | `goshell-core/forwarding_client.rs`, `config.rs`, `X11Settings.svelte` | X server lokal lewat socket Unix `/tmp/.X11-unix/X<n>` lalu TCP (Linux ikut diuntungkan: Xorg/Xwayland bawaan tidak membuka TCP); XQuartz: `/opt/X11/bin/xauth`, display dari socket bila `$DISPLAY` tidak diwarisi |
+| X11 forwarding | `goshell-core/forwarding_client.rs`, `config.rs`, `X11Settings.svelte` | X server lokal lewat socket Unix `/tmp/.X11-unix/X<n>` lalu TCP (Linux ikut diuntungkan: Xorg/Xwayland bawaan tidak membuka TCP); XQuartz: socket launchd dari `$DISPLAY` (`/private/tmp/com.apple.launchd.…/org.xquartz:0`, menyalakan XQuartz otomatis) dicoba lebih dulu, `/opt/X11/bin/xauth`, display dari socket bila `$DISPLAY` tidak diwarisi |
 
 Terverifikasi: `svelte-check` 0 galat, `npm test` 34 lulus, `cargo test -p goshell` (Linux, termasuk uji ujung ke ujung `goshell-bridge`) 72 lulus tanpa peringatan,
 dan `scripts/wsl-check-macos.sh mac` (`cargo-zigbuild check --all-targets` untuk `aarch64-apple-darwin` dan
@@ -180,7 +180,8 @@ Batasan: Touch ID tidak bisa diuji di runner (tidak ada sensor), sehingga hanya 
 8. Pengaman agen: jalankan `goshell-bridge` dari Terminal.app dengan token dari tab agen → harus ditolak.
 9. Pembaruan otomatis dari versi N ke N+1 (`.app.tar.gz`).
 10. X11: pasang XQuartz, buka host dengan X11 forwarding aktif, jalankan `xeyes`/`xclock` di server. Periksa
-    `/tmp/.X11-unix/X0` ada saat XQuartz berjalan (bila tidak, X11 perlu disambung ke socket launchd dari `$DISPLAY`).
+    dua jalur: (a) XQuartz belum berjalan, GoShell dibuka dari Dock → `xclock` menyalakan XQuartz lewat socket launchd;
+    (b) XQuartz sudah berjalan → tetap tampil. Bila (a) gagal, catat `echo $DISPLAY` dan `ls -l /tmp/.X11-unix` di Mac.
 
 ## 6. Konsekuensi tanpa akun Apple Developer
 

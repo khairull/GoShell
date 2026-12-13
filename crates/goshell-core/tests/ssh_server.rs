@@ -283,6 +283,7 @@ async fn end_to_end_server_uji() {
             Some(goshell_core::X11Config {
                 display,
                 cookie: [22; 16],
+                socket: None,
             }),
         )
         .unwrap(),

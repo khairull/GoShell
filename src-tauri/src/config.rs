@@ -85,6 +85,37 @@ fn display_number(display: &str) -> Option<u16> {
         .filter(|&d| d <= 63)
 }
 
+/// Calon socket launchd XQuartz dari `$DISPLAY` (`/private/tmp/com.apple.launchd.…/org.xquartz:0`; nama berkas
+/// socket memang memuat `:0`). Hanya jalur absolut di bawah `/private/tmp` atau `/tmp` tanpa `..`; varian tanpa
+/// akhiran layar (`.0`) ikut dicoba.
+fn launchd_socket_candidates(display: &str) -> Vec<std::path::PathBuf> {
+    let d = display.trim();
+    let allowed = (d.starts_with("/private/tmp/") || d.starts_with("/tmp/"))
+        && !d.split('/').any(|part| part == "..")
+        && d.len() < 104;
+    if !allowed {
+        return Vec::new();
+    }
+    let mut out = vec![std::path::PathBuf::from(d)];
+    if let Some((head, tail)) = d.rsplit_once(':') {
+        if let Some((num, screen)) = tail.split_once('.') {
+            if !screen.is_empty() && screen.bytes().all(|b| b.is_ascii_digit()) {
+                out.push(std::path::PathBuf::from(format!("{head}:{num}")));
+            }
+        }
+    }
+    out
+}
+
+/// Socket launchd XQuartz yang ada untuk display `disp`, dari `$DISPLAY` proses ini.
+fn launchd_socket(disp: u16) -> Option<std::path::PathBuf> {
+    let env = std::env::var("DISPLAY").ok()?;
+    if display_number(&env) != Some(disp) {
+        return None;
+    }
+    launchd_socket_candidates(&env).into_iter().find(|p| p.exists())
+}
+
 /// Program `xauth`: PATH proses, lalu lokasi XQuartz (`/opt/X11/bin`, tidak ada di PATH aplikasi GUI macOS).
 fn xauth_program() -> Option<std::path::PathBuf> {
     let from_path = std::env::var_os("PATH")
@@ -138,12 +169,14 @@ pub fn x11(dir: &Path) -> ApiResult<goshell_core::X11Config> {
         return Ok(goshell_core::X11Config {
             display: s.display,
             cookie: cookie(&c)?,
+            socket: launchd_socket(s.display),
         });
     }
     if let Some((disp, auto_cookie)) = detect_linux_x11() {
         return Ok(goshell_core::X11Config {
             display: disp,
             cookie: auto_cookie,
+            socket: launchd_socket(disp),
         });
     }
     Err(ApiError::new(
@@ -301,6 +334,18 @@ mod tests {
             Some(0)
         );
         assert_eq!(display_number(":64"), None);
+        let p = |s: &str| std::path::PathBuf::from(s);
+        assert_eq!(
+            launchd_socket_candidates("/private/tmp/com.apple.launchd.AbC123/org.xquartz:0"),
+            vec![p("/private/tmp/com.apple.launchd.AbC123/org.xquartz:0")]
+        );
+        assert_eq!(
+            launchd_socket_candidates("/tmp/com.apple.launchd.x/org.xquartz:0.0"),
+            vec![p("/tmp/com.apple.launchd.x/org.xquartz:0.0"), p("/tmp/com.apple.launchd.x/org.xquartz:0")]
+        );
+        assert!(launchd_socket_candidates(":0").is_empty());
+        assert!(launchd_socket_candidates("/etc/x:0").is_empty());
+        assert!(launchd_socket_candidates("/tmp/../etc/x:0").is_empty());
         assert_eq!(display_number("rusak"), None);
         let list = format!(
             "MacBook.local/unix:0  MIT-MAGIC-COOKIE-1  {}\nlain:1  XDM-AUTHORIZATION-1  00\n",

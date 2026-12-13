@@ -7,6 +7,10 @@ use tokio_util::sync::CancellationToken;
 pub struct X11Config {
     pub display: u16,
     pub cookie: [u8; 16],
+    /// Socket Unix X server yang ditentukan lokal, mis. socket launchd XQuartz dari `$DISPLAY`
+    /// (`/private/tmp/com.apple.launchd.…/org.xquartz:0`, menyalakan XQuartz bila belum berjalan). Dicoba sebelum
+    /// `/tmp/.X11-unix/X<display>`. Tidak pernah berasal dari server SSH.
+    pub socket: Option<std::path::PathBuf>,
 }
 pub struct ForwardingOptions {
     pub agent: bool,
@@ -167,7 +171,7 @@ pub(crate) async fn x11_proxy<S: AsyncRead + AsyncWrite + Unpin>(
     )
     .await
     .map_err(|_| invalid("Setup X11 habis waktu"))??;
-    let mut dest = connect_x_server(config.display).await?;
+    let mut dest = connect_x_server(config).await?;
     dest.write_all(&setup).await?;
     tokio::io::copy_bidirectional(&mut source, &mut dest).await?;
     Ok(())
@@ -176,20 +180,27 @@ pub(crate) async fn x11_proxy<S: AsyncRead + AsyncWrite + Unpin>(
 pub fn x11_unix_socket(display: u16) -> std::path::PathBuf {
     std::path::PathBuf::from(format!("/tmp/.X11-unix/X{display}"))
 }
-/// Sambung ke X server lokal: socket Unix `/tmp/.X11-unix/X<n>` dulu (Xorg, Xwayland, dan XQuartz secara bawaan
-/// tidak mendengarkan TCP), lalu TCP `127.0.0.1:6000+n`. Alamat selalu ditentukan lokal, tidak pernah oleh server.
-async fn connect_x_server(display: u16) -> Result<Box<dyn AgentStream>, CoreError> {
-    let unix = cfg!(unix).then(|| x11_unix_socket(display));
-    connect_x_server_at(unix.as_deref(), 6000 + display, display).await
+/// Sambung ke X server lokal: socket pilihan (`X11Config::socket`), lalu socket Unix `/tmp/.X11-unix/X<n>` (Xorg,
+/// Xwayland, dan XQuartz secara bawaan tidak mendengarkan TCP), lalu TCP `127.0.0.1:6000+n`. Alamat selalu
+/// ditentukan lokal, tidak pernah oleh server.
+async fn connect_x_server(config: &X11Config) -> Result<Box<dyn AgentStream>, CoreError> {
+    let display = config.display;
+    let standard = x11_unix_socket(display);
+    let unix: Vec<&std::path::Path> = if cfg!(unix) {
+        config.socket.iter().map(|p| p.as_path()).chain([standard.as_path()]).collect()
+    } else {
+        Vec::new()
+    };
+    connect_x_server_at(&unix, 6000 + display, display).await
 }
 async fn connect_x_server_at(
-    #[cfg_attr(not(unix), allow(unused_variables))] unix: Option<&std::path::Path>,
+    #[cfg_attr(not(unix), allow(unused_variables))] unix: &[&std::path::Path],
     tcp_port: u16,
     display: u16,
 ) -> Result<Box<dyn AgentStream>, CoreError> {
     let timeout = Duration::from_secs(3);
     #[cfg(unix)]
-    if let Some(path) = unix {
+    for path in unix {
         if let Ok(Ok(s)) = tokio::time::timeout(timeout, tokio::net::UnixStream::connect(path)).await {
             return Ok(Box::new(s));
         }
@@ -263,21 +274,27 @@ mod tests {
         let tcp = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await.unwrap();
         let port = tcp.local_addr().unwrap().port();
         // Socket Unix ada → dipakai lebih dulu
-        let mut c = connect_x_server_at(Some(&sock), port, 7).await.unwrap();
+        let mut c = connect_x_server_at(&[&sock], port, 7).await.unwrap();
         let (mut s, _) = ux.accept().await.unwrap();
         c.write_all(b"u").await.unwrap();
         let mut b = [0; 1];
         s.read_exact(&mut b).await.unwrap();
         assert_eq!(&b, b"u");
         // Socket Unix tidak ada → TCP
-        let mut c = connect_x_server_at(Some(&d.path().join("X8")), port, 8).await.unwrap();
+        // Socket pilihan tidak ada → socket berikutnya (mis. launchd XQuartz → /tmp/.X11-unix/X<n>)
+        let mut c = connect_x_server_at(&[&d.path().join("org.xquartz:7"), &sock], port, 7).await.unwrap();
+        let (mut s, _) = ux.accept().await.unwrap();
+        c.write_all(b"v").await.unwrap();
+        s.read_exact(&mut b).await.unwrap();
+        assert_eq!(&b, b"v");
+        let mut c = connect_x_server_at(&[&d.path().join("X8")], port, 8).await.unwrap();
         let (mut s, _) = tcp.accept().await.unwrap();
         c.write_all(b"t").await.unwrap();
         s.read_exact(&mut b).await.unwrap();
         assert_eq!(&b, b"t");
         // Keduanya tidak ada → pesan jelas
         drop(tcp);
-        let err = connect_x_server_at(Some(&d.path().join("X9")), port, 9)
+        let err = connect_x_server_at(&[&d.path().join("X9")], port, 9)
             .await
             .err()
             .unwrap()
