@@ -70,34 +70,63 @@ pub struct X11Settings {
     pub cookie: Option<String>,
 }
 
-/// Di Linux, bila pengguna belum mengisi cookie manual, coba baca `$DISPLAY` dan cookie `xauth` sesi aktif.
-fn detect_linux_x11() -> Option<(u16, [u8; 16])> {
-    let disp_env = std::env::var("DISPLAY").ok()?;
-    let after_colon = disp_env.rsplit(':').next()?;
-    let disp_num: u16 = after_colon
+/// Nomor display dari `$DISPLAY`: `:0`, `localhost:10.0`, atau socket launchd XQuartz
+/// `/private/tmp/com.apple.launchd.…/org.xquartz:0`.
+fn display_number(display: &str) -> Option<u16> {
+    display
+        .trim()
+        .rsplit(':')
+        .next()?
         .split('.')
         .next()?
         .trim()
         .parse()
         .ok()
-        .filter(|&d| d <= 63)?;
-    let out = std::process::Command::new("xauth")
-        .args(["list", disp_env.trim()])
+        .filter(|&d| d <= 63)
+}
+
+/// Program `xauth`: PATH proses, lalu lokasi XQuartz (`/opt/X11/bin`, tidak ada di PATH aplikasi GUI macOS).
+fn xauth_program() -> Option<std::path::PathBuf> {
+    let from_path = std::env::var_os("PATH")
+        .map(|p| std::env::split_paths(&p).map(|d| d.join("xauth")).collect::<Vec<_>>())
+        .unwrap_or_default();
+    from_path
+        .into_iter()
+        .chain([std::path::PathBuf::from("/opt/X11/bin/xauth")])
+        .find(|p| p.is_file())
+}
+
+/// Cookie MIT-MAGIC-COOKIE-1 pertama dari keluaran `xauth list`.
+fn parse_xauth_list(stdout: &str) -> Option<[u8; 16]> {
+    stdout.lines().find_map(|line| {
+        let parts: Vec<&str> = line.split_whitespace().collect();
+        (parts.len() >= 3 && parts[1].eq_ignore_ascii_case("MIT-MAGIC-COOKIE-1"))
+            .then(|| cookie(parts[2]).ok())
+            .flatten()
+    })
+}
+
+/// Bila pengguna belum mengisi cookie manual, coba baca `$DISPLAY` dan cookie `xauth` sesi aktif. Di macOS aplikasi
+/// yang dibuka dari Dock belum tentu mewarisi `$DISPLAY`, jadi display XQuartz pertama yang socket-nya ada
+/// (`/tmp/.X11-unix/X<n>`) dipakai sebagai cadangan.
+fn detect_linux_x11() -> Option<(u16, [u8; 16])> {
+    let env_display = std::env::var("DISPLAY").ok().filter(|d| !d.trim().is_empty());
+    let (disp_env, disp_num) = match env_display.as_deref().and_then(|d| Some((d, display_number(d)?))) {
+        Some((d, n)) => (d.trim().to_string(), n),
+        None if cfg!(target_os = "macos") => {
+            let n = (0..=63u16).find(|n| goshell_core::x11_unix_socket(*n).exists())?;
+            (format!(":{n}"), n)
+        }
+        None => return None,
+    };
+    let out = std::process::Command::new(xauth_program()?)
+        .args(["list", &disp_env])
         .output()
         .ok()?;
     if !out.status.success() {
         return None;
     }
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    for line in stdout.lines() {
-        let parts: Vec<&str> = line.split_whitespace().collect();
-        if parts.len() >= 3 && parts[1].eq_ignore_ascii_case("MIT-MAGIC-COOKIE-1") {
-            if let Ok(parsed) = cookie(parts[2]) {
-                return Some((disp_num, parsed));
-            }
-        }
-    }
-    None
+    parse_xauth_list(&String::from_utf8_lossy(&out.stdout)).map(|c| (disp_num, c))
 }
 
 pub fn x11(dir: &Path) -> ApiResult<goshell_core::X11Config> {
@@ -261,5 +290,24 @@ mod tests {
         std::fs::copy(d.path().join("x11.sec"), d.path().join("other.sec")).unwrap();
         assert!(load::<X11Settings>(d.path(), "other").is_err());
         assert!(cookie("invalid").is_err());
+    }
+
+    #[test]
+    fn display_x11_dan_cookie_xauth_terbaca_termasuk_xquartz() {
+        assert_eq!(display_number(":0"), Some(0));
+        assert_eq!(display_number("localhost:10.0"), Some(10));
+        assert_eq!(
+            display_number("/private/tmp/com.apple.launchd.AbC123/org.xquartz:0"),
+            Some(0)
+        );
+        assert_eq!(display_number(":64"), None);
+        assert_eq!(display_number("rusak"), None);
+        let list = format!(
+            "MacBook.local/unix:0  MIT-MAGIC-COOKIE-1  {}\nlain:1  XDM-AUTHORIZATION-1  00\n",
+            "ab".repeat(16)
+        );
+        assert_eq!(parse_xauth_list(&list), Some([0xab; 16]));
+        assert_eq!(parse_xauth_list("host/unix:0  MIT-MAGIC-COOKIE-1  pendek"), None);
+        assert_eq!(parse_xauth_list(""), None);
     }
 }

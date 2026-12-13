@@ -27,6 +27,7 @@ Sudah di branch `macos` (belum di-commit):
 | Agen AI | `agent/proctree.rs`, `agent/launcher.rs`, `agent/bridge.rs`, `agent/glue.rs`, `main.rs`, `sessions.rs`, `state.rs`, `scripts/mac-build.sh` | Gerbang modul `cfg(unix)`; induk proses dari `proc_pidinfo`, nama dari `proc_name`, identitas klien `getpeereid` + `LOCAL_PEEREPID` (lewat tokio); PATH login shell; `LANG` UTF-8 untuk PTY; `goshell-bridge` universal di `Contents/MacOS/` |
 | Teks platform | `HelpModal.svelte`, `HelloControl.svelte`, `ConnectionsPage.svelte`, `SftpPage.svelte`, `ApiClientPage.svelte` | Panduan, Keychain/Touch ID, serial `/dev/cu.*` (termasuk pola validasi form), font cadangan Menlo |
 | Kamus CLI | `cli_dict.rs`, `CliDictionary.svelte` | Kategori "macOS & Homebrew" (24 entri) hanya di build macOS |
+| X11 forwarding | `goshell-core/forwarding_client.rs`, `config.rs`, `X11Settings.svelte` | X server lokal lewat socket Unix `/tmp/.X11-unix/X<n>` lalu TCP (Linux ikut diuntungkan: Xorg/Xwayland bawaan tidak membuka TCP); XQuartz: `/opt/X11/bin/xauth`, display dari socket bila `$DISPLAY` tidak diwarisi |
 
 Terverifikasi: `svelte-check` 0 galat, `npm test` 34 lulus, `cargo test -p goshell` (Linux, termasuk uji ujung ke ujung `goshell-bridge`) 72 lulus tanpa peringatan,
 dan `scripts/wsl-check-macos.sh mac` (`cargo-zigbuild check --all-targets` untuk `aarch64-apple-darwin` dan
@@ -169,6 +170,8 @@ Batasan: Touch ID tidak bisa diuji di runner (tidak ada sensor), sehingga hanya 
    dan coba `xattr -dr com.apple.quarantine /Applications/GoShell.app`.
 8. Pengaman agen: jalankan `goshell-bridge` dari Terminal.app dengan token dari tab agen → harus ditolak.
 9. Pembaruan otomatis dari versi N ke N+1 (`.app.tar.gz`).
+10. X11: pasang XQuartz, buka host dengan X11 forwarding aktif, jalankan `xeyes`/`xclock` di server. Periksa
+    `/tmp/.X11-unix/X0` ada saat XQuartz berjalan (bila tidak, X11 perlu disambung ke socket launchd dari `$DISPLAY`).
 
 ## 6. Konsekuensi tanpa akun Apple Developer
 

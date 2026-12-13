@@ -25,7 +25,7 @@ mod vault;
 pub use audit::{AuditEntry, AuditReport};
 pub use db::{DbFilter, DbRelation, DbSession, DbTable, QueryResult};
 pub use error::CoreError;
-pub use forwarding_client::{ForwardingOptions, X11Config};
+pub use forwarding_client::{ForwardingOptions, X11Config, x11_unix_socket};
 pub use keys::{KeyInstallResult, install_public_key, session_key_pem};
 pub use model::{
     AuthMethod, DbConnection, DbEngine, EnvVar, ForwardKind, Host, HostProxy, KnownHost,

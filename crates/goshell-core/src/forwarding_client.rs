@@ -167,15 +167,45 @@ pub(crate) async fn x11_proxy<S: AsyncRead + AsyncWrite + Unpin>(
     )
     .await
     .map_err(|_| invalid("Setup X11 habis waktu"))??;
-    let mut dest = tokio::time::timeout(
-        Duration::from_secs(3),
-        tokio::net::TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, 6000 + config.display)),
-    )
-    .await
-    .map_err(|_| invalid("X server lokal tidak merespons"))??;
+    let mut dest = connect_x_server(config.display).await?;
     dest.write_all(&setup).await?;
     tokio::io::copy_bidirectional(&mut source, &mut dest).await?;
     Ok(())
+}
+/// Socket Unix X server lokal untuk nomor display (Xorg/Xwayland di Linux, XQuartz di macOS).
+pub fn x11_unix_socket(display: u16) -> std::path::PathBuf {
+    std::path::PathBuf::from(format!("/tmp/.X11-unix/X{display}"))
+}
+/// Sambung ke X server lokal: socket Unix `/tmp/.X11-unix/X<n>` dulu (Xorg, Xwayland, dan XQuartz secara bawaan
+/// tidak mendengarkan TCP), lalu TCP `127.0.0.1:6000+n`. Alamat selalu ditentukan lokal, tidak pernah oleh server.
+async fn connect_x_server(display: u16) -> Result<Box<dyn AgentStream>, CoreError> {
+    let unix = cfg!(unix).then(|| x11_unix_socket(display));
+    connect_x_server_at(unix.as_deref(), 6000 + display, display).await
+}
+async fn connect_x_server_at(
+    #[cfg_attr(not(unix), allow(unused_variables))] unix: Option<&std::path::Path>,
+    tcp_port: u16,
+    display: u16,
+) -> Result<Box<dyn AgentStream>, CoreError> {
+    let timeout = Duration::from_secs(3);
+    #[cfg(unix)]
+    if let Some(path) = unix {
+        if let Ok(Ok(s)) = tokio::time::timeout(timeout, tokio::net::UnixStream::connect(path)).await {
+            return Ok(Box::new(s));
+        }
+    }
+    let tcp = tokio::time::timeout(
+        timeout,
+        tokio::net::TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, tcp_port)),
+    )
+    .await
+    .map_err(|_| invalid("X server lokal tidak merespons"))?
+    .map_err(|_| {
+        invalid(&format!(
+            "X server lokal untuk display :{display} tidak ditemukan. Jalankan X server (XQuartz di macOS) lalu coba lagi."
+        ))
+    })?;
+    Ok(Box::new(tcp))
 }
 #[cfg(test)]
 mod tests {
@@ -204,6 +234,55 @@ mod tests {
                     .is_err()
             );
         }
+    }
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn x_server_lewat_socket_unix_lalu_tcp() {
+        // Folder uji pendek di /tmp (batas path socket macOS 104 byte); tanpa dependensi tempfile di core
+        struct Dir(std::path::PathBuf);
+        impl Dir {
+            fn path(&self) -> &std::path::Path {
+                &self.0
+            }
+        }
+        impl Drop for Dir {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let mut nonce = [0u8; 6];
+        getrandom::fill(&mut nonce).unwrap();
+        let d = Dir(std::path::PathBuf::from(format!(
+            "/tmp/goshell-x11-{}-{}",
+            std::process::id(),
+            nonce.iter().map(|b| format!("{b:02x}")).collect::<String>()
+        )));
+        std::fs::create_dir(d.path()).unwrap();
+        let sock = d.path().join("X7");
+        let ux = tokio::net::UnixListener::bind(&sock).unwrap();
+        let tcp = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let port = tcp.local_addr().unwrap().port();
+        // Socket Unix ada → dipakai lebih dulu
+        let mut c = connect_x_server_at(Some(&sock), port, 7).await.unwrap();
+        let (mut s, _) = ux.accept().await.unwrap();
+        c.write_all(b"u").await.unwrap();
+        let mut b = [0; 1];
+        s.read_exact(&mut b).await.unwrap();
+        assert_eq!(&b, b"u");
+        // Socket Unix tidak ada → TCP
+        let mut c = connect_x_server_at(Some(&d.path().join("X8")), port, 8).await.unwrap();
+        let (mut s, _) = tcp.accept().await.unwrap();
+        c.write_all(b"t").await.unwrap();
+        s.read_exact(&mut b).await.unwrap();
+        assert_eq!(&b, b"t");
+        // Keduanya tidak ada → pesan jelas
+        drop(tcp);
+        let err = connect_x_server_at(Some(&d.path().join("X9")), port, 9)
+            .await
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(err.contains("display :9"), "{err}");
     }
     #[tokio::test]
     async fn agent_forwarding_rejects_mutation_messages() {

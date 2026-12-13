@@ -3,6 +3,7 @@
   import { invoke } from '@tauri-apps/api/core';
   import { Monitor } from '@lucide/svelte';
   import { errorText } from '../lib/types';
+  import { isMac } from '../lib/platform';
 
   let { onerror }: { onerror: (s: string) => void } = $props();
   let display = $state(0);
@@ -57,14 +58,19 @@
 
 <section class="panel settings-card">
   <div class="section-heading">
-    <h3><Monitor size={17} />X11 forwarding (Xorg / Xwayland)</h3>
+    <h3><Monitor size={17} />X11 forwarding ({isMac ? 'XQuartz' : 'Xorg / Xwayland'})</h3>
     {#if autoDetected}
       <span class="badge success">Otomatis via xauth</span>
     {/if}
   </div>
   <form class="form-body" onsubmit={save}>
     <p class="field-hint">
-      Di Debian/Ubuntu, GoShell mendeteksi otomatis <code>$DISPLAY</code> dan cookie <code>xauth</code> sesi desktop Anda.
+      {#if isMac}
+        Pasang dan jalankan XQuartz (xquartz.org). GoShell mendeteksi otomatis
+        display dan cookie <code>xauth</code> XQuartz (<code>/opt/X11/bin/xauth</code>).
+      {:else}
+        Di Debian/Ubuntu, GoShell mendeteksi otomatis <code>$DISPLAY</code> dan cookie <code>xauth</code> sesi desktop Anda.
+      {/if}
       Isi kolom di bawah hanya bila ingin menimpa secara manual.
     </p>
     <label>
