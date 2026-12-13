@@ -375,7 +375,11 @@ pub fn launch_agent(
             return Err(ApiError::new("agent", e));
         }
     };
-    let env: Vec<(String, String)> = plan.env.clone().into_iter().collect();
+    let mut env: Vec<(String, String)> = plan.env.clone().into_iter().collect();
+    // macOS: PATH aplikasi GUI minimal; CLI agen (dan Node untuk codex) butuh PATH login shell pengguna
+    if cfg!(target_os = "macos") {
+        env.push(("PATH".into(), paths.path_var.clone()));
+    }
     let launch = Launch {
         rt,
         ctx: ctx.clone(),

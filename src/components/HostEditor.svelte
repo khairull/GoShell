@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { mod } from '../lib/platform';
 
   import { Server, KeyRound, LockKeyhole, Fingerprint, X, ArrowUpRight, Eye, EyeOff, Copy, Check } from '@lucide/svelte';
   import { invoke } from '@tauri-apps/api/core';
@@ -123,7 +124,7 @@
 
 
 
-<svelte:window onkeydown={e=>{if(e.key==='Escape'){e.preventDefault();onclose();}if(e.ctrlKey&&e.key.toLowerCase()==='s'){e.preventDefault();form.requestSubmit();}if(e.ctrlKey&&e.key==='Enter'){e.preventDefault();form.requestSubmit(form.querySelector('[value="connect"]') as HTMLButtonElement);}}}/>
+<svelte:window onkeydown={e=>{if(e.key==='Escape'){e.preventDefault();onclose();}if(mod(e)&&e.key.toLowerCase()==='s'){e.preventDefault();form.requestSubmit();}if(mod(e)&&e.key==='Enter'){e.preventDefault();form.requestSubmit(form.querySelector('[value="connect"]') as HTMLButtonElement);}}}/>
 
 <div class="host-inspector" role="dialog" tabindex="-1" aria-label={host?'Edit host':'Host Baru'} aria-modal="false"><div class="inspector-heading"><div><h2>{host?'Edit host':'Host Baru'}</h2><p>Vault pribadi</p></div><button class="icon-button" aria-label="Tutup editor host" onclick={onclose}><X size={18}/></button></div>
 

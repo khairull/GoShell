@@ -2426,14 +2426,19 @@ version = "0.8.6"
 dependencies = [
  "aes-gcm 0.10.3",
  "base64 0.22.1",
+ "block2",
  "chacha20poly1305",
  "getrandom 0.3.4",
  "goshell-core",
  "libc",
+ "objc2",
+ "objc2-foundation",
+ "objc2-local-authentication",
  "regex",
  "reqwest 0.12.28",
  "rfd",
  "rusqlite",
+ "security-framework",
  "semver",
  "serde",
  "serde_json",
@@ -4193,6 +4198,17 @@ dependencies = [
  "bitflags 2.13.2",
  "objc2",
  "objc2-core-foundation",
+]
+
+[[package]]
+name = "objc2-local-authentication"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e48e0b8b339e0d9d2ed4416b7f93f9d4daadff7d4dd797f89867cde11aeac607"
+dependencies = [
+ "block2",
+ "objc2",
+ "objc2-foundation",
 ]
 
 [[package]]

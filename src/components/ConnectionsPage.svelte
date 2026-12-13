@@ -4,6 +4,14 @@
   import { Plug, Plus, Trash2, Pencil, ArrowUpRight, RefreshCw } from '@lucide/svelte';
   import Modal from './Modal.svelte';
   import { errorText } from '../lib/types';
+  import { isMac } from '../lib/platform';
+
+  // macOS hanya menerima perangkat call-out /dev/cu.* (sama dengan validasi di serial.rs)
+  const serialExample = isMac ? '/dev/cu.usbserial-0001' : '/dev/ttyUSB0';
+  const serialGlob = isMac ? '/dev/cu.*' : '/dev/tty*';
+  const serialPattern = isMac
+    ? '/dev/cu\\.[A-Za-z0-9_\\-][A-Za-z0-9._\\-]{0,63}'
+    : '/dev/(ttyUSB|ttyACM|ttyS|ttyAMA|rfcomm)(0|[1-9][0-9]{0,3})';
 
   export type Profile = {
     id: string;
@@ -43,7 +51,7 @@
   let address = $state('');
   let port = $state(23);
   let echo = $state(false);
-  let device = $state('/dev/ttyUSB0');
+  let device = $state(serialExample);
   let baud = $state(115200);
   let dataBits = $state(8);
   let stopBits = $state(1);
@@ -66,7 +74,7 @@
     address = p?.address ?? '';
     port = p?.port ?? 23;
     echo = p?.echo ?? false;
-    device = p?.serial?.port ?? ports[0] ?? '/dev/ttyUSB0';
+    device = p?.serial?.port ?? ports[0] ?? serialExample;
     baud = p?.serial?.baud ?? 115200;
     dataBits = p?.serial?.dataBits ?? 8;
     stopBits = p?.serial?.stopBits ?? 1;
@@ -138,7 +146,7 @@
 <div class="page-heading">
   <div>
     <h1>Telnet & Serial</h1>
-    <p>Terminal perangkat jaringan, router, dan konsol serial Linux (`/dev/ttyUSB*`, `/dev/ttyACM*`). Profil disimpan terenkripsi pada perangkat ini.</p>
+    <p>Terminal perangkat jaringan, router, dan konsol serial {isMac ? 'macOS (`/dev/cu.*`)' : 'Linux (`/dev/ttyUSB*`, `/dev/ttyACM*`)'}. Profil disimpan terenkripsi pada perangkat ini.</p>
   </div>
   <button class="button primary" onclick={() => edit()}><Plus size={16} />Profil baru</button>
 </div>
@@ -168,7 +176,7 @@
   {#if !profiles.length}
     <div class="compact-empty">
       <Plug size={28} />
-      <p>Tambahkan profil Telnet atau port serial `/dev/ttyUSB0` untuk memulai.</p>
+      <p>Tambahkan profil Telnet atau port serial `{serialExample}` untuk memulai.</p>
     </div>
   {/if}
 </div>
@@ -182,7 +190,7 @@
           Jenis koneksi
           <select aria-label="Jenis koneksi" bind:value={kind}>
             <option value="telnet">Telnet</option>
-            <option value="serial">Serial (/dev/tty*)</option>
+            <option value="serial">Serial ({serialGlob})</option>
           </select>
         </label>
         {#if kind === 'telnet'}
@@ -193,21 +201,25 @@
           <p class="field-hint">Telnet tidak mengenkripsi koneksi. Konfirmasi diminta setiap kali menghubungkan.</p>
         {:else}
           <label>
-            Perangkat serial Linux
+            Perangkat serial {isMac ? 'macOS' : 'Linux'}
             <input
-              aria-label="Perangkat serial Linux"
+              aria-label={isMac ? 'Perangkat serial macOS' : 'Perangkat serial Linux'}
               bind:value={device}
               list="serial-devices"
-              placeholder="/dev/ttyUSB0"
-              pattern="/dev/(ttyUSB|ttyACM|ttyS|ttyAMA|rfcomm)(0|[1-9][0-9]{'{'}0,3{'}'})"
+              placeholder={serialExample}
+              pattern={serialPattern}
               required
             />
             <datalist id="serial-devices">
               {#each ports as p}<option value={p}></option>{/each}
             </datalist>
           </label>
-          <p class="field-hint">Jika akses ditolak pada Debian/Ubuntu, tambahkan akun Anda ke grup <code>dialout</code>: <code>sudo usermod -aG dialout $USER</code>.</p>
-          <button type="button" class="text-button" onclick={refresh}><RefreshCw size={14} />Deteksi ulang port /dev/tty*</button>
+          {#if isMac}
+            <p class="field-hint">Pakai perangkat <code>/dev/cu.*</code>, bukan <code>/dev/tty.*</code>. Adaptor USB-serial CH340/CP210x/FTDI lama mungkin perlu driver dari pembuatnya.</p>
+          {:else}
+            <p class="field-hint">Jika akses ditolak pada Debian/Ubuntu, tambahkan akun Anda ke grup <code>dialout</code>: <code>sudo usermod -aG dialout $USER</code>.</p>
+          {/if}
+          <button type="button" class="text-button" onclick={refresh}><RefreshCw size={14} />Deteksi ulang port {serialGlob}</button>
           <div class="form-row">
             <label>Baud rate<input type="number" bind:value={baud} min="50" max="4000000" required /></label>
             <label>

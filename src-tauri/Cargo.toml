@@ -40,6 +40,17 @@ rfd = { version = "0.17", default-features = false, features = ["gtk3"] }
 libc = "0.2"
 serialport = { version = "4.10", default-features = false }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+rfd = { version = "0.17", default-features = false }
+libc = "0.2"
+serialport = { version = "4.10", default-features = false }
+# Keychain (token cloud & buka cepat) dan LocalAuthentication (Touch ID / sandi akun Mac)
+security-framework = "3"
+objc2 = "0.6"
+block2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSError"] }
+objc2-local-authentication = { version = "0.3", default-features = false, features = ["std", "block2", "LAContext"] }
+
 [target.'cfg(windows)'.dependencies]
 rfd = { version = "0.17", default-features = false, features = ["common-controls-v6"] }
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Cryptography", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_Threading", "Win32_System_Pipes", "Win32_System_JobObjects", "Win32_System_Memory", "Win32_Devices_Communication"] }

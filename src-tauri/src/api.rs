@@ -1259,21 +1259,61 @@ pub async fn ssh_import_config(state: State<'_, Runtime>, custom_file: bool) -> 
     }))
 }
 
+/// Nama antarmuka jaringan yang lazim dipakai klien VPN (Linux: tun/wg/ppp/…; macOS: utun/ipsec/ppp).
+fn is_vpn_interface(name: &str) -> bool {
+    [
+        "tun", "utun", "ipsec", "wg", "ppp", "gpd", "tailscale", "zt", "nordlynx", "proton",
+    ]
+    .iter()
+    .any(|p| name.starts_with(p))
+}
+
+/// macOS tidak punya `/sys/class/net`: daftar antarmuka dari `getifaddrs`. Hanya antarmuka UP yang punya alamat
+/// IPv4 yang dihitung, karena macOS selalu memasang beberapa `utun` milik sistem (iCloud Private Relay, Continuity)
+/// yang hanya ber-IPv6 link-local.
+#[cfg(target_os = "macos")]
+fn macos_vpn_interfaces() -> Vec<String> {
+    let mut found = std::collections::BTreeSet::new();
+    unsafe {
+        let mut ifap: *mut libc::ifaddrs = std::ptr::null_mut();
+        if libc::getifaddrs(&mut ifap) != 0 {
+            return Vec::new();
+        }
+        let mut cur = ifap;
+        while !cur.is_null() {
+            let ifa = &*cur;
+            cur = ifa.ifa_next;
+            if ifa.ifa_name.is_null() || ifa.ifa_addr.is_null() {
+                continue;
+            }
+            let flags = ifa.ifa_flags as libc::c_uint;
+            let want = (libc::IFF_UP | libc::IFF_RUNNING) as libc::c_uint;
+            if flags & want != want || (*ifa.ifa_addr).sa_family as libc::c_int != libc::AF_INET {
+                continue;
+            }
+            let name = std::ffi::CStr::from_ptr(ifa.ifa_name)
+                .to_string_lossy()
+                .into_owned();
+            if is_vpn_interface(&name) {
+                found.insert(name);
+            }
+        }
+        libc::freeifaddrs(ifap);
+    }
+    found.into_iter().collect()
+}
+
 #[tauri::command]
 pub fn vpn_status() -> ApiResult<Value> {
+    #[cfg(target_os = "macos")]
+    let active_ifaces = macos_vpn_interfaces();
+    #[cfg(not(target_os = "macos"))]
     let mut active_ifaces = Vec::new();
+    #[cfg(not(target_os = "macos"))]
     if let Ok(entries) = fs::read_dir("/sys/class/net") {
         for e in entries.flatten() {
             let name = e.file_name().to_string_lossy().into_owned();
-            let is_vpn = name.starts_with("tun")
-                || name.starts_with("wg")
-                || name.starts_with("ppp")
-                || name.starts_with("gpd")
-                || name.starts_with("tailscale")
-                || name.starts_with("zt")
-                || name.starts_with("nordlynx")
-                || name.starts_with("proton");
-            if !is_vpn {
+            if !is_vpn_interface(&name) {
                 continue;
             }
             let oper = fs::read_to_string(e.path().join("operstate"))
@@ -1286,6 +1326,7 @@ pub fn vpn_status() -> ApiResult<Value> {
             }
         }
     }
+    #[cfg(not(target_os = "macos"))]
     active_ifaces.sort();
     Ok(json!({
         "active": !active_ifaces.is_empty(),
@@ -1306,6 +1347,9 @@ pub async fn clipboard_write(text: String) -> ApiResult<()> {
         use std::process::{Command, Stdio};
 
         let mut candidates: Vec<(&str, &[&str])> = Vec::new();
+        if cfg!(target_os = "macos") {
+            candidates.push(("/usr/bin/pbcopy", &[]));
+        }
         if std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty()) {
             candidates.push(("wl-copy", &[]));
         }
@@ -1317,7 +1361,9 @@ pub async fn clipboard_write(text: String) -> ApiResult<()> {
             candidates.push(("/mnt/c/Windows/System32/clip.exe", &[]));
         }
         for (bin, args) in candidates {
-            let Ok(mut child) = Command::new(bin)
+            let mut cmd = Command::new(bin);
+            utf8_locale(&mut cmd, bin);
+            let Ok(mut child) = cmd
                 .args(args)
                 .stdin(Stdio::piped())
                 .stdout(Stdio::null())
@@ -1335,10 +1381,22 @@ pub async fn clipboard_write(text: String) -> ApiResult<()> {
         }
         Err(ApiError::new(
             "clipboard",
-            "Utilitas clipboard Linux (wl-copy / xclip) tidak tersedia",
+            if cfg!(target_os = "macos") {
+                "Clipboard macOS (pbcopy) tidak dapat dipakai"
+            } else {
+                "Utilitas clipboard Linux (wl-copy / xclip) tidak tersedia"
+            },
         ))
     })
     .await
+}
+
+/// `pbcopy`/`pbpaste` menafsirkan byte menurut locale; aplikasi GUI macOS sering berjalan tanpa `LANG`, sehingga
+/// teks non-ASCII rusak. Paksa UTF-8 hanya untuk kedua utilitas itu.
+fn utf8_locale(cmd: &mut std::process::Command, bin: &str) {
+    if bin.starts_with("/usr/bin/pb") {
+        cmd.env("LANG", "en_US.UTF-8").env("LC_CTYPE", "UTF-8");
+    }
 }
 
 #[tauri::command]
@@ -1347,6 +1405,9 @@ pub async fn clipboard_read() -> ApiResult<String> {
         use std::process::{Command, Stdio};
 
         let mut candidates: Vec<(&str, &[&str])> = Vec::new();
+        if cfg!(target_os = "macos") {
+            candidates.push(("/usr/bin/pbpaste", &[]));
+        }
         if std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty()) {
             candidates.push(("wl-paste", &["--no-newline"]));
         }
@@ -1355,7 +1416,9 @@ pub async fn clipboard_read() -> ApiResult<String> {
             candidates.push(("xsel", &["--clipboard", "--output"]));
         }
         for (bin, args) in candidates {
-            let Ok(out) = Command::new(bin)
+            let mut cmd = Command::new(bin);
+            utf8_locale(&mut cmd, bin);
+            let Ok(out) = cmd
                 .args(args)
                 .stdin(Stdio::null())
                 .stderr(Stdio::null())
@@ -1419,6 +1482,12 @@ pub async fn open_external(url: String) -> ApiResult<()> {
             }
         }
         std::process::Command::new("xdg-open")
+            .arg(parsed.as_str())
+            .spawn()?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("/usr/bin/open")
             .arg(parsed.as_str())
             .spawn()?;
     }

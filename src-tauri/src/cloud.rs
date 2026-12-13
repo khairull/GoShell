@@ -1,5 +1,6 @@
 //! Penyimpanan kredensial cloud GoShell (`id.my.elkhair.goshell`):
-//! Di Linux memakai Secret Service D-Bus (`secret-tool` / `libsecret` → GNOME Keyring / KWallet)
+//! Di Linux memakai Secret Service D-Bus (`secret-tool` / `libsecret` → GNOME Keyring / KWallet), di macOS Keychain
+//! (lihat `keystore.rs`),
 //! dengan fallback kunci perangkat lokal `0600` bila sesi berjalan tanpa daemon keyring, lalu
 //! setiap berkas disegel memakai XChaCha20-Poly1305 yang terikat konteks (`entropy` sebagai kunci turunan + AAD).
 use crate::state::{ApiError, ApiResult, Runtime};
@@ -27,23 +28,7 @@ fn key_cache() -> &'static Mutex<Option<[u8; 32]>> {
 }
 
 fn secret_tool_lookup() -> Option<[u8; 32]> {
-    if std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_none() {
-        return None;
-    }
-    let out = std::process::Command::new("secret-tool")
-        .args([
-            "lookup",
-            "application",
-            "id.my.elkhair.goshell",
-            "purpose",
-            "local-master-v1",
-        ])
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let hex_str = String::from_utf8_lossy(&out.stdout);
+    let hex_str = crate::keystore::lookup("purpose", "local-master-v1")?;
     let trimmed = hex_str.trim();
     if trimmed.len() != 64 {
         return None;
@@ -56,31 +41,14 @@ fn secret_tool_lookup() -> Option<[u8; 32]> {
 }
 
 fn secret_tool_store(key: &[u8; 32]) -> bool {
-    if std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_none() {
-        return false;
-    }
-    let hex_str: String = key.iter().map(|b| format!("{b:02x}")).collect();
-    let Ok(mut child) = std::process::Command::new("secret-tool")
-        .args([
-            "store",
-            "--label=GoShell Local Credential Key",
-            "application",
-            "id.my.elkhair.goshell",
-            "purpose",
-            "local-master-v1",
-        ])
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-    else {
-        return false;
-    };
-    if let Some(mut stdin) = child.stdin.take() {
-        use std::io::Write;
-        let _ = stdin.write_all(hex_str.as_bytes());
-    }
-    child.wait().map(|s| s.success()).unwrap_or(false)
+    let hex_str: Zeroizing<String> =
+        Zeroizing::new(key.iter().map(|b| format!("{b:02x}")).collect());
+    crate::keystore::store(
+        "GoShell Local Credential Key",
+        "purpose",
+        "local-master-v1",
+        &hex_str,
+    )
 }
 
 fn fallback_key_file() -> PathBuf {

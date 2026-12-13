@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { isMac, mod, shortcut } from '../lib/platform';
   import { onMount, onDestroy } from 'svelte';
   import { Channel, invoke } from '@tauri-apps/api/core';
   import {
@@ -566,7 +567,7 @@
   <div>
     <div class="eyebrow">TRANSFER & EDIT BERKAS</div>
     <h1>SFTP</h1>
-    <p>Berkas lokal Linux dan server jarak jauh, dilengkapi editor teks langsung (`&le; 1 MiB`) serta antrean resume.</p>
+    <p>Berkas lokal {isMac ? 'Mac' : 'Linux'} dan server jarak jauh, dilengkapi editor teks langsung (`&le; 1 MiB`) serta antrean resume.</p>
   </div>
 </div>
 
@@ -699,7 +700,7 @@
       <div class="local-picker">
         <div class="large-icon"><HardDrive size={25} /></div>
         <h3>Folder lokal</h3>
-        <p>Pilih folder di komputer Linux Anda untuk menampilkan berkas.</p>
+        <p>Pilih folder di komputer {isMac ? 'Mac' : 'Linux'} Anda untuk menampilkan berkas.</p>
         <button class="button secondary" onclick={chooseLocal}><Folder size={16} />Pilih folder lokal</button>
         <button class="text-button" disabled={!sessionId} onclick={() => transfer('upload')}>Unggah berkas…</button>
         <button class="text-button" disabled={!sessionId} onclick={() => transfer('upload', undefined, undefined, true)}>Unggah folder…</button>
@@ -924,14 +925,14 @@
         disabled={textEditorBusy}
         data-initial-focus
         onkeydown={e => {
-          if (e.ctrlKey && e.key.toLowerCase() === 's') {
+          if (mod(e) && e.key.toLowerCase() === 's') {
             e.preventDefault();
             void saveTextEditor();
           }
         }}
       ></textarea>
       <p class="field-hint">
-        {textEditorContent.split('\n').length} baris · {bytes(new TextEncoder().encode(textEditorContent).length)} · Tekan <kbd>Ctrl+S</kbd> untuk menyimpan langsung ke server.
+        {textEditorContent.split('\n').length} baris · {bytes(new TextEncoder().encode(textEditorContent).length)} · Tekan <kbd>{shortcut('Ctrl+S')}</kbd> untuk menyimpan langsung ke server.
       </p>
     </div>
     <div class="modal-footer between">

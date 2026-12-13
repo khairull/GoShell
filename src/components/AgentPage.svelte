@@ -7,6 +7,7 @@
   import type { AgentCatalog, AgentView } from '../lib/agent';
   import type { AuditEntry, Tab } from '../lib/types';
   import { errorText } from '../lib/types';
+  import { isMac } from '../lib/platform';
 
   let {
     agents,
@@ -108,7 +109,7 @@
     <TriangleAlert size={18} />
     <div>
       <strong>goshell-bridge tidak ditemukan</strong>
-      <span>Pasang ulang paket GoShell (.deb/.AppImage), atau saat pengembangan jalankan cargo build -p goshell-bridge.</span>
+      <span>{isMac ? 'Pasang ulang GoShell.app dari berkas .dmg' : 'Pasang ulang paket GoShell (.deb/.AppImage)'}, atau saat pengembangan jalankan cargo build -p goshell-bridge.</span>
     </div>
   </div>
 {/if}

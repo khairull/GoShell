@@ -100,8 +100,11 @@ fn key(s: &Settings) -> String {
         Sha256::digest(format!("{}\0{}", s.url, s.public_key).as_bytes())
     )
 }
+/// Kunci `platforms` di manifest. macOS memakai satu paket universal (Apple Silicon + Intel).
 fn arch() -> &'static str {
-    if cfg!(target_arch = "aarch64") {
+    if cfg!(target_os = "macos") {
+        "macos-universal"
+    } else if cfg!(target_arch = "aarch64") {
         "linux-arm64"
     } else {
         "linux-amd64"
@@ -291,6 +294,22 @@ pub fn update_status(state: State<'_, Runtime>) -> ApiResult<Value> {
     state.work()?;
     Ok(state.update.lock().unwrap().as_ref().map(|p|json!({"id":p.id,"version":p.version,"notes":p.notes,"state":p.state,"done":p.done,"total":p.payload.size,"error":p.error})).unwrap_or(json!({"state":"idle"})))
 }
+/// Akhiran berkas paket yang diunduh.
+const PACKAGE_EXT: &str = if cfg!(target_os = "macos") {
+    "app.tar.gz"
+} else {
+    "deb"
+};
+/// macOS: paket pembaruan = `GoShell.app` dalam arsip tar+gzip (diawali magic gzip `1f 8b`). Isinya diperiksa lagi
+/// sesudah diekstrak (`macos_install`).
+#[cfg(target_os = "macos")]
+fn native_installer(bytes: &[u8]) -> ApiResult<()> {
+    if bytes.len() < 1024 || bytes[..2] != [0x1f, 0x8b] {
+        return Err(err("Paket bukan arsip aplikasi macOS (.app.tar.gz) yang valid"));
+    }
+    Ok(())
+}
+#[cfg(not(target_os = "macos"))]
 fn native_installer(bytes: &[u8]) -> ApiResult<()> {
     // Paket Debian/Ubuntu (.deb) adalah arsip ar standar diawali "!<arch>\n" dan memuat debian-binary
     if bytes.len() < 128 || &bytes[..8] != b"!<arch>\n" {
@@ -324,7 +343,7 @@ pub async fn update_download(state: State<'_, Runtime>, id: String) -> ApiResult
     let dir = state.data_dir.join("updates");
     std::fs::create_dir_all(&dir)?;
     let tmp = dir.join(format!("{}.part", uuid::Uuid::new_v4()));
-    let final_path = dir.join(format!("goshell_{}_{}.deb", p.version, arch()));
+    let final_path = dir.join(format!("goshell_{}_{}.{PACKAGE_EXT}", p.version, arch()));
     let operation = async {
         let settings: Settings = load_settings(&state.data_dir)?;
         if key(&settings) != p.config_hash {
@@ -454,6 +473,21 @@ pub async fn update_install(
     }
     verify_installer_bytes(&bytes, &p.payload)?;
     let _ = app;
+    #[cfg(target_os = "macos")]
+    {
+        let archive = path.clone();
+        let result = tokio::task::spawn_blocking(move || macos_install(&archive))
+            .await
+            .map_err(|_| err("Pemasangan pembaruan terhenti"))??;
+        if result["installed"] == true
+            && let Some(p) = state.update.lock().unwrap().as_mut()
+        {
+            p.state = "installed".into();
+        }
+        return Ok(result);
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
     // Terpasang dari paket .deb (/usr/bin/goshell) dan pkexec tersedia: pasang lewat apt-get dengan otorisasi
     // administrator sistem (polkit). Selain itu (AppImage, build pengembang): buka folder paket seperti sebelumnya.
     let manual = |reason: &str| {
@@ -494,12 +528,91 @@ pub async fn update_install(
             "apt-get gagal memasang paket. Coba pasang manual dari folder unduhan.",
         )),
     }
+    }
+}
+/// Bundle `.app` tempat aplikasi ini berjalan (`…/GoShell.app/Contents/MacOS/goshell`); `None` untuk build
+/// pengembang yang tidak berjalan dari bundle.
+#[cfg(target_os = "macos")]
+fn macos_bundle() -> Option<PathBuf> {
+    let exe = std::fs::canonicalize(std::env::current_exe().ok()?).ok()?;
+    let macos_dir = exe.parent()?;
+    let contents = macos_dir.parent()?;
+    let bundle = contents.parent()?;
+    (macos_dir.file_name()? == "MacOS"
+        && contents.file_name()? == "Contents"
+        && bundle.extension()? == "app")
+        .then(|| bundle.to_path_buf())
+}
+/// Pasang `GoShell.app` dari arsip terverifikasi: ekstrak ke folder sementara di samping bundle (volume sama, jadi
+/// `rename` atomik), periksa identitas bundle, tukar bundle lama ↔ baru, lalu hapus yang lama. Bila folder aplikasi
+/// tidak bisa ditulis (akun standar di /Applications), folder paket dibuka untuk pemasangan manual.
+#[cfg(target_os = "macos")]
+fn macos_install(archive: &std::path::Path) -> ApiResult<Value> {
+    use std::process::{Command, Stdio};
+    let manual = |reason: &str| {
+        if let Some(parent) = archive.parent() {
+            let _ = Command::new("/usr/bin/open").arg(parent).spawn();
+        }
+        json!({"installed": false, "reason": reason, "command": format!("tar -xzf {} -C /Applications", shell_quote(archive))})
+    };
+    let Some(bundle) = macos_bundle() else {
+        return Ok(manual("bukan-app"));
+    };
+    let Some(parent) = bundle.parent() else {
+        return Ok(manual("bukan-app"));
+    };
+    let tag = uuid::Uuid::new_v4();
+    let staging = parent.join(format!(".goshell-update-{tag}"));
+    if std::fs::create_dir(&staging).is_err() {
+        return Ok(manual("tanpa-izin-tulis"));
+    }
+    let fail = |msg: &str| {
+        let _ = std::fs::remove_dir_all(&staging);
+        Err(err(msg))
+    };
+    // tar bawaan macOS (bsdtar) menolak path absolut dan `..` kecuali diberi -P
+    let extracted = Command::new("/usr/bin/tar")
+        .arg("-xzf")
+        .arg(archive)
+        .arg("-C")
+        .arg(&staging)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success());
+    if !extracted {
+        return fail("Arsip pembaruan tidak dapat diekstrak");
+    }
+    let new_app = staging.join("GoShell.app");
+    let plist = std::fs::read_to_string(new_app.join("Contents/Info.plist")).unwrap_or_default();
+    let single = std::fs::read_dir(&staging).map(|d| d.count()).unwrap_or(0) == 1;
+    if !single
+        || !new_app.join("Contents/MacOS/goshell").is_file()
+        || !plist.contains("<string>id.my.elkhair.goshell</string>")
+    {
+        return fail("Isi arsip pembaruan bukan aplikasi GoShell");
+    }
+    let old = parent.join(format!(".goshell-old-{tag}"));
+    if std::fs::rename(&bundle, &old).is_err() {
+        let _ = std::fs::remove_dir_all(&staging);
+        return Ok(manual("tanpa-izin-tulis"));
+    }
+    if let Err(e) = std::fs::rename(&new_app, &bundle) {
+        let _ = std::fs::rename(&old, &bundle);
+        return fail(&format!("Aplikasi baru tidak dapat dipasang: {e}"));
+    }
+    let _ = std::fs::remove_dir_all(&old);
+    let _ = std::fs::remove_dir_all(&staging);
+    let _ = std::fs::remove_file(archive);
+    Ok(json!({"installed": true}))
 }
 /// Kutip path untuk perintah shell yang ditampilkan ke pengguna.
 fn shell_quote(p: &std::path::Path) -> String {
     format!("'{}'", p.to_string_lossy().replace('\'', "'\\''"))
 }
 /// `pkexec` dan `apt-get` bila aplikasi berjalan dari paket .deb terpasang.
+#[cfg(not(target_os = "macos"))]
 fn system_install_tools() -> Option<(&'static str, &'static str)> {
     // Tanpa bus sistem D-Bus tidak ada polkitd, jadi pkexec pasti gagal (mis. WSL tanpa systemd)
     if !std::path::Path::new("/run/dbus/system_bus_socket").exists() {
@@ -616,7 +729,21 @@ fn verify_installer_bytes(bytes: &[u8], payload: &Payload) -> ApiResult<()> {
     }
     native_installer(bytes)
 }
-#[cfg(test)]
+#[cfg(all(test, target_os = "macos"))]
+mod macos_payload_tests {
+    use super::*;
+    #[test]
+    fn paket_macos_harus_arsip_gzip() {
+        let mut bytes = vec![0u8; 2048];
+        bytes[..2].copy_from_slice(&[0x1f, 0x8b]);
+        assert!(native_installer(&bytes).is_ok());
+        bytes[0] = b'!';
+        assert!(native_installer(&bytes).is_err());
+        assert!(native_installer(&[0x1f, 0x8b]).is_err());
+        assert_eq!(arch(), "macos-universal");
+    }
+}
+#[cfg(all(test, not(target_os = "macos")))]
 mod payload_tests {
     use super::*;
     #[test]

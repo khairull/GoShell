@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { mod } from '../lib/platform';
   import { onMount, onDestroy } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   import {
@@ -400,7 +401,7 @@
             <div class="host-card-title">
               <button
                 class="host-title-button"
-                onclick={e => (e.ctrlKey ? toggle(host.id) : onedit(host))}
+                onclick={e => (mod(e) ? toggle(host.id) : onedit(host))}
                 ondblclick={() => onconnect(host)}
               >
                 <h3>{host.label || host.hostname}</h3>

@@ -1,4 +1,5 @@
-//! Port serial POSIX Linux (`/dev/ttyUSB*`, `/dev/ttyACM*`, `/dev/ttyS*`, `/dev/ttyAMA*`, `/dev/rfcomm*`).
+//! Port serial POSIX: Linux (`/dev/ttyUSB*`, `/dev/ttyACM*`, `/dev/ttyS*`, `/dev/ttyAMA*`, `/dev/rfcomm*`),
+//! macOS (`/dev/cu.*`).
 use crate::state::{ApiError, ApiResult, Runtime};
 use goshell_core::ShellEvent;
 use serde::{Deserialize, Serialize};
@@ -28,6 +29,30 @@ fn invalid(s: &str) -> ApiError {
     ApiError::new("serial", s)
 }
 
+/// macOS: hanya perangkat *callout* `/dev/cu.<nama>` (mis. `cu.usbserial-1410`, `cu.usbmodem14101`).
+#[cfg(target_os = "macos")]
+fn is_allowed_linux_serial_path(port: &str) -> bool {
+    let Some(name) = port.strip_prefix("/dev/cu.") else {
+        return false;
+    };
+    !name.is_empty()
+        && name.len() <= 64
+        && !name.starts_with('.')
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+}
+
+/// Port bawaan macOS yang bukan perangkat serial pengguna.
+#[cfg(target_os = "macos")]
+fn is_system_serial_port(path: &str) -> bool {
+    matches!(
+        path,
+        "/dev/cu.Bluetooth-Incoming-Port" | "/dev/cu.debug-console" | "/dev/cu.wlan-debug"
+    )
+}
+
+#[cfg(not(target_os = "macos"))]
 fn is_allowed_linux_serial_path(port: &str) -> bool {
     const PREFIXES: &[&str] = &[
         "/dev/ttyUSB",
@@ -56,13 +81,15 @@ pub fn validate(o: &SerialOptions) -> ApiResult<()> {
         || !(5..=8).contains(&o.data_bits)
         || !matches!(o.stop_bits, 1 | 2)
     {
-        return Err(invalid(
-            "Konfigurasi serial tidak valid (gunakan mis. /dev/ttyUSB0 atau /dev/ttyACM0)",
-        ));
+        return Err(invalid(if cfg!(target_os = "macos") {
+            "Konfigurasi serial tidak valid (gunakan mis. /dev/cu.usbserial-1410)"
+        } else {
+            "Konfigurasi serial tidak valid (gunakan mis. /dev/ttyUSB0 atau /dev/ttyACM0)"
+        }));
     }
     if !matches!(o.parity.as_str(), "none" | "even" | "odd") {
         return Err(invalid(
-            "Parity serial pada Linux mendukung none, even, atau odd",
+            "Parity serial mendukung none, even, atau odd",
         ));
     }
     if !matches!(o.flow.as_str(), "none" | "hardware" | "software") {
@@ -71,7 +98,7 @@ pub fn validate(o: &SerialOptions) -> ApiResult<()> {
     Ok(())
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 pub struct SerialSession {
     input: mpsc::Sender<Vec<u8>>,
     cancel: CancellationToken,
@@ -79,7 +106,7 @@ pub struct SerialSession {
     _keepalive: Arc<Mutex<Option<serialport::TTYPort>>>,
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 impl SerialSession {
     pub fn open(o: SerialOptions) -> ApiResult<(Arc<Self>, mpsc::Receiver<ShellEvent>)> {
         use serialport::{DataBits, FlowControl, Parity, StopBits};
@@ -115,7 +142,11 @@ impl SerialSession {
             .timeout(Duration::from_millis(100))
             .open_native()
             .map_err(|e| {
-                if e.kind == serialport::ErrorKind::Io(std::io::ErrorKind::PermissionDenied) {
+                if e.kind == serialport::ErrorKind::Io(std::io::ErrorKind::PermissionDenied)
+                    && cfg!(target_os = "macos")
+                {
+                    invalid("Akses ditolak ke port serial. Tutup aplikasi lain yang sedang memakai port ini.")
+                } else if e.kind == serialport::ErrorKind::Io(std::io::ErrorKind::PermissionDenied) {
                     invalid("Akses ditolak ke port serial. Tambahkan akun ke grup dialout: sudo usermod -aG dialout $USER (lalu login ulang).")
                 } else {
                     invalid(&format!("Gagal membuka {}: {e}", o.port))
@@ -233,7 +264,7 @@ impl SerialSession {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 impl Drop for SerialSession {
     fn drop(&mut self) {
         self.close();
@@ -247,6 +278,12 @@ pub fn serial_ports(state: State<'_, Runtime>) -> ApiResult<Vec<String>> {
     if let Ok(entries) = std::fs::read_dir("/dev") {
         for e in entries.flatten() {
             let path = e.path().to_string_lossy().into_owned();
+            #[cfg(target_os = "macos")]
+            if is_allowed_linux_serial_path(&path) && !is_system_serial_port(&path) {
+                ports.push(path);
+                continue;
+            }
+            #[cfg(not(target_os = "macos"))]
             if is_allowed_linux_serial_path(&path) {
                 // Untuk /dev/ttyS*, hanya tampilkan yang benar-benar punya driver perangkat fisik
                 if let Some(name) = path.strip_prefix("/dev/") {
@@ -269,6 +306,37 @@ pub fn serial_ports(state: State<'_, Runtime>) -> ApiResult<Vec<String>> {
 mod tests {
     use super::*;
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_serial_only_accepts_callout_devices() {
+        let mut o = SerialOptions {
+            port: "/dev/cu.usbserial-1410".into(),
+            baud: 115200,
+            data_bits: 8,
+            stop_bits: 1,
+            parity: "none".into(),
+            flow: "none".into(),
+            echo: false,
+        };
+        assert!(validate(&o).is_ok());
+        o.port = "/dev/cu.usbmodem14101".into();
+        assert!(validate(&o).is_ok());
+        for bad in [
+            "/dev/cu.",
+            "/dev/cu../disk0",
+            "/dev/cu.a/b",
+            "/dev/tty.usbserial-1410",
+            "/dev/disk0",
+            "/dev/ttyUSB0",
+            "",
+        ] {
+            o.port = bad.into();
+            assert!(validate(&o).is_err(), "{bad}");
+        }
+        assert!(is_system_serial_port("/dev/cu.Bluetooth-Incoming-Port"));
+    }
+
+    #[cfg(not(target_os = "macos"))]
     #[test]
     fn serial_configuration_cannot_open_other_devices() {
         let mut o = SerialOptions {

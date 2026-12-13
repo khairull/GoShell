@@ -1,4 +1,5 @@
-//! Bridge Host Linux: server JSON-RPC lokal untuk `goshell-bridge` (crates/goshell-bridge) lewat Unix domain socket.
+//! Bridge Host Linux/macOS: server JSON-RPC lokal untuk `goshell-bridge` (crates/goshell-bridge) lewat Unix domain
+//! socket. Identitas klien dari `peer_cred` tokio: `SO_PEERCRED` di Linux, `getpeereid` + `LOCAL_PEEREPID` di macOS.
 //! Padanan bagian pipe di `Agent/AgentHub.cs` (Windows), sesuai docs/RENCANA-AGEN-AI.md §5.3 dan §0.2:
 //!
 //! - socket di `$XDG_RUNTIME_DIR/goshell/` (folder 0700, socket 0600; tanpa XDG_RUNTIME_DIR: `/tmp/goshell-<uid>/`
@@ -373,15 +374,27 @@ async fn reply(
     wr.flush().await
 }
 
-/// Folder socket bawaan: `$XDG_RUNTIME_DIR/goshell`, atau `<tmp>/goshell-<uid>` bila tidak ada.
+/// Folder socket bawaan: `$XDG_RUNTIME_DIR/goshell`, atau `<tmp>/goshell-<uid>` bila tidak ada. Di macOS `<tmp>`
+/// adalah `$TMPDIR` per pengguna (`/var/folders/…/T/`, sudah 0700). Path socket dibatasi `sun_path` (104 byte di
+/// macOS, 108 di Linux), jadi folder yang terlalu panjang diganti `/tmp/goshell-<uid>` (diperiksa pemilik & izinnya
+/// oleh [`ensure_private_dir`]).
 pub fn socket_dir() -> io::Result<PathBuf> {
     if let Some(x) = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from) {
-        if x.is_absolute() && x.is_dir() {
+        if x.is_absolute() && x.is_dir() && fits_socket(&x.join("goshell")) {
             return Ok(x.join("goshell"));
         }
     }
     let uid = unsafe { libc::geteuid() };
-    Ok(std::env::temp_dir().join(format!("goshell-{uid}")))
+    let tmp = std::env::temp_dir().join(format!("goshell-{uid}"));
+    if tmp.is_absolute() && fits_socket(&tmp) {
+        return Ok(tmp);
+    }
+    Ok(PathBuf::from(format!("/tmp/goshell-{uid}")))
+}
+
+/// Folder muat untuk nama socket `bridge-<pid>-<12 heksa>.sock` (≤ 34 byte + `/`) dalam batas `sun_path` 104 byte.
+fn fits_socket(dir: &Path) -> bool {
+    dir.as_os_str().len() + 1 + 34 < 104
 }
 
 /// Buat folder 0700 milik pengguna ini; folder yang sudah ada harus folder sungguhan (bukan symlink), milik
@@ -476,6 +489,11 @@ mod tests {
         }
     }
 
+    /// Folder uji di /tmp: TMPDIR macOS (/var/folders/…) terlalu panjang untuk batas path socket 104 byte.
+    fn short_tmp() -> tempfile::TempDir {
+        tempfile::tempdir_in("/tmp").unwrap()
+    }
+
     fn start(dir: &Path) -> Arc<Bridge> {
         Bridge::start_with(
             Some(dir.join("sock")),
@@ -537,7 +555,7 @@ mod tests {
 
     #[tokio::test]
     async fn socket_privat_dan_dihapus_saat_shutdown() {
-        let d = tempfile::tempdir().unwrap();
+        let d = short_tmp();
         let b = start(d.path());
         let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode(&d.path().join("sock")), 0o700);
@@ -548,7 +566,7 @@ mod tests {
 
     #[test]
     fn folder_yang_ada_diketatkan_symlink_ditolak() {
-        let d = tempfile::tempdir().unwrap();
+        let d = short_tmp();
         let p = d.path().join("longgar");
         std::fs::create_dir(&p).unwrap();
         std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o777)).unwrap();
@@ -564,7 +582,7 @@ mod tests {
 
     #[tokio::test]
     async fn hello_sah_lalu_alat_diteruskan_ke_host() {
-        let d = tempfile::tempdir().unwrap();
+        let d = short_tmp();
         let b = start(d.path());
         let ctx = b.register("claude", "Claude Code");
         ctx.set_root_pid(std::process::id()); // klien uji = proses ini sendiri
@@ -604,7 +622,7 @@ mod tests {
 
     #[tokio::test]
     async fn token_salah_atau_tanpa_hello_ditolak_dan_koneksi_ditutup() {
-        let d = tempfile::tempdir().unwrap();
+        let d = short_tmp();
         let b = start(d.path());
         let ctx = b.register("claude", "Claude Code");
         ctx.set_root_pid(std::process::id());
@@ -621,7 +639,7 @@ mod tests {
 
     #[tokio::test]
     async fn bukan_turunan_tab_agen_ditolak_walau_token_benar() {
-        let d = tempfile::tempdir().unwrap();
+        let d = short_tmp();
         let b = start(d.path());
         let ctx = b.register("antigravity", "Antigravity");
         let mut other = std::process::Command::new("sleep")
@@ -650,7 +668,7 @@ mod tests {
 
     #[tokio::test]
     async fn satu_token_satu_koneksi_hidup() {
-        let d = tempfile::tempdir().unwrap();
+        let d = short_tmp();
         let b = start(d.path());
         let ctx = b.register("claude", "Claude Code");
         ctx.set_root_pid(std::process::id());
@@ -671,7 +689,7 @@ mod tests {
 
     #[tokio::test]
     async fn kill_switch_menutup_koneksi_termasuk_saat_alat_berjalan() {
-        let d = tempfile::tempdir().unwrap();
+        let d = short_tmp();
         let b = start(d.path());
         let ctx = b.register("claude", "Claude Code");
         ctx.set_root_pid(std::process::id());
@@ -700,7 +718,7 @@ mod tests {
             eprintln!("GOSHELL_BRIDGE_BIN kosong — uji ujung ke ujung dilewati");
             return;
         };
-        let d = tempfile::tempdir().unwrap();
+        let d = short_tmp();
         let b = start(d.path());
         let ctx = b.register("claude", "Claude Code");
         ctx.set_root_pid(std::process::id()); // biner dijalankan sebagai anak proses ini
@@ -769,7 +787,7 @@ mod tests {
 
     #[tokio::test]
     async fn pesan_terlalu_besar_dan_json_rusak() {
-        let d = tempfile::tempdir().unwrap();
+        let d = short_tmp();
         let b = start(d.path());
         let mut c = Client::connect(&b).await;
         c.send_raw("{bukan json").await;

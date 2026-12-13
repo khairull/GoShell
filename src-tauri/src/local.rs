@@ -1,10 +1,10 @@
-//! Terminal lokal: POSIX PTY di Linux (`openpty` + grup proses `setsid` + `SIGHUP`), ConPTY di Windows.
+//! Terminal lokal: POSIX PTY di Linux & macOS (`openpty` + grup proses `setsid` + `SIGHUP`), ConPTY di Windows.
 use crate::state::{ApiError, ApiResult};
 use goshell_core::ShellEvent;
 use std::sync::Arc;
 use tokio::sync::mpsc;
 
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 mod linux_pty {
     use super::*;
     use std::{
@@ -76,7 +76,12 @@ mod linux_pty {
                         return Ok((trimmed.to_string(), vec!["-l".into()]));
                     }
                 }
-                vec!["/bin/bash", "/usr/bin/bash", "/bin/sh"]
+                // macOS: zsh adalah shell bawaan; /bin/bash di macOS masih versi 3.2
+                if cfg!(target_os = "macos") {
+                    vec!["/bin/zsh", "/bin/bash", "/bin/sh"]
+                } else {
+                    vec!["/bin/bash", "/usr/bin/bash", "/bin/sh"]
+                }
             }
             _ => return Err(ApiError::new("invalid", "Shell lokal tidak dikenal")),
         };
@@ -93,7 +98,7 @@ mod linux_pty {
         }
         Err(ApiError::new(
             "missing_shell",
-            "Shell lokal yang diminta belum terpasang di sistem Linux ini",
+            "Shell lokal yang diminta belum terpasang di sistem ini",
         ))
     }
 
@@ -117,7 +122,8 @@ mod linux_pty {
             rows: u32,
         ) -> ApiResult<(Arc<Self>, mpsc::Receiver<ShellEvent>)> {
             let exe = exe.to_string();
-            let ws = libc::winsize {
+            // `mut`: openpty macOS meminta `*mut winsize`, Linux `*const` (keduanya menerima `&mut`).
+            let mut ws = libc::winsize {
                 ws_col: cols.clamp(1, 1000) as u16,
                 ws_row: rows.clamp(1, 1000) as u16,
                 ws_xpixel: 0,
@@ -132,7 +138,7 @@ mod linux_pty {
                     &mut slave,
                     std::ptr::null_mut(),
                     std::ptr::null_mut(),
-                    &ws,
+                    &mut ws,
                 )
             };
             if rc != 0 {
@@ -169,6 +175,15 @@ mod linux_pty {
             }
             if std::env::var_os("COLORTERM").is_none() {
                 env_pairs.push(CString::new("COLORTERM=truecolor").unwrap());
+            }
+            // macOS: aplikasi yang dibuka dari Finder tidak mewarisi LANG, sehingga zsh/nano/CLI agen menampilkan
+            // karakter UTF-8 sebagai <0300>. Terminal.app/iTerm juga menyetel LANG sendiri.
+            if cfg!(target_os = "macos")
+                && ["LANG", "LC_ALL", "LC_CTYPE"]
+                    .iter()
+                    .all(|k| std::env::var_os(k).is_none_or(|v| v.is_empty()))
+            {
+                env_pairs.push(CString::new("LANG=en_US.UTF-8").unwrap());
             }
             for (k, v) in extra_env {
                 let prefix = format!("{k}=");
@@ -301,7 +316,8 @@ mod linux_pty {
             Ok((Arc::new(Self { inner, input }), events))
         }
 
-        /// PID proses utama PTY (pemimpin grup proses).
+        /// PID proses utama PTY (pemimpin grup proses). Dipakai Agen AI (Linux).
+        #[cfg_attr(not(unix), allow(dead_code))]
         pub fn pid(&self) -> u32 {
             self.inner.child_pid.max(0) as u32
         }
@@ -336,12 +352,12 @@ mod linux_pty {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 pub use linux_pty::LocalTerminal;
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(unix))]
 pub struct LocalTerminal;
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(unix))]
 impl LocalTerminal {
     pub fn open(_: &str, _: u32, _: u32) -> ApiResult<(Arc<Self>, mpsc::Receiver<ShellEvent>)> {
         Err(ApiError::new(
@@ -356,7 +372,7 @@ impl LocalTerminal {
     pub fn close(&self) {}
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 

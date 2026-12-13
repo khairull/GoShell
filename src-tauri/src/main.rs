@@ -1,4 +1,4 @@
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 mod agent;
 mod api;
 mod api_client;
@@ -11,6 +11,7 @@ mod files;
 mod forwarding;
 mod google;
 mod hello;
+mod keystore;
 mod local;
 mod monitor;
 mod recordings;
@@ -72,11 +73,13 @@ fn main() {
             let _ = std::fs::remove_dir_all(data_dir.join("sftp-relay"));
             app.manage(state::Runtime::new(data_dir));
             // AGEN-AI: cabut entri MCP Antigravity sisa GoShell yang tertutup tidak wajar
-            #[cfg(target_os = "linux")]
+            #[cfg(unix)]
             if agent::glue::AgentRuntime::enabled() {
                 if let Some(home) = std::env::var_os("HOME") {
                     std::thread::spawn(move || {
-                        agent::launcher::cleanup_stale_agy_entry(std::path::Path::new(&home))
+                        agent::launcher::cleanup_stale_agy_entry(std::path::Path::new(&home));
+                        // macOS: baca PATH login shell sekarang agar halaman Agen AI tidak menunggu nanti
+                        let _ = agent::launcher::agent_path_var();
                     });
                 }
             }
@@ -226,17 +229,17 @@ fn main() {
             sessions::terminal_resize,
             sessions::terminal_ack,
             sessions::terminal_close,
-            #[cfg(target_os = "linux")]
+            #[cfg(unix)]
             agent::glue::agent_status,
-            #[cfg(target_os = "linux")]
+            #[cfg(unix)]
             agent::glue::agent_approval_answer,
-            #[cfg(target_os = "linux")]
+            #[cfg(unix)]
             agent::glue::agent_stop,
-            #[cfg(target_os = "linux")]
+            #[cfg(unix)]
             agent::glue::agent_give_back,
-            #[cfg(target_os = "linux")]
+            #[cfg(unix)]
             agent::glue::agent_interrupt,
-            #[cfg(target_os = "linux")]
+            #[cfg(unix)]
             agent::glue::agent_catalog,
             api::sftp_open,
             api::sftp_list,
@@ -257,5 +260,5 @@ fn main() {
             }
         })
         .run(tauri::generate_context!())
-        .expect("GoShell Linux gagal dijalankan");
+        .expect("GoShell gagal dijalankan");
 }

@@ -57,7 +57,7 @@ export function checkDeb(bytes) {
   }
 }
 
-function verifySignature(sshKeygen, publicKey, message, signature) {
+export function verifySignature(sshKeygen, publicKey, message, signature) {
   const dir = mkdtempSync(join(tmpdir(), 'goshell-rilis-verify-'));
   try {
     const allowed = join(dir, 'allowed_signers');

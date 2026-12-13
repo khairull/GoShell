@@ -4,6 +4,30 @@
   import { Fingerprint } from '@lucide/svelte';
   import Modal from './Modal.svelte';
   import { errorText } from '../lib/types';
+  import { isMac } from '../lib/platform';
+
+  /** Teks khusus platform: Keychain + Touch ID di macOS, Secret Service di Linux. */
+  const T = isMac
+    ? {
+        unlock: 'Buka dengan Touch ID',
+        unlocking: 'Menunggu Touch ID…',
+        heading: 'Keychain macOS + Touch ID',
+        enabled: 'Kunci pembuka vault disimpan terbungkus AES-256-GCM di Keychain macOS; tiap pembukaan dikonfirmasi Touch ID atau password Mac.',
+        available: 'Buka cepat vault lewat Keychain macOS, dikonfirmasi Touch ID atau password Mac.',
+        unavailable: 'Keychain macOS atau konfirmasi Touch ID/password Mac tidak dapat dipakai pada sesi ini.',
+        modalTitle: 'Aktifkan Pembuka Touch ID',
+        modalSubtitle: 'Konfirmasi master password untuk membungkus kunci pembuka di Keychain macOS.',
+      }
+    : {
+        unlock: 'Buka dengan Keyring Sistem',
+        unlocking: 'Membuka dari Keyring Sistem…',
+        heading: 'Keyring Sistem Linux (Secret Service)',
+        enabled: 'Kunci pembuka vault disimpan terbungkus AES-256-GCM pada layanan keyring desktop.',
+        available: 'Buka cepat vault melalui GNOME Keyring / KDE Wallet (secret-tool).',
+        unavailable: 'Aktifkan daemon GNOME Keyring atau KWallet serta paket libsecret-tools untuk pembuka cepat.',
+        modalTitle: 'Aktifkan Pembuka Keyring Sistem',
+        modalSubtitle: 'Konfirmasi master password untuk membungkus kunci pembuka pada Secret Service desktop Linux Anda.',
+      };
 
   let {
     locked = false,
@@ -79,19 +103,19 @@
 {#if locked}
   {#if status.enabled}
     <button class="button secondary auth-submit" type="button" onclick={unlock} disabled={busy}>
-      <Fingerprint size={18} />{busy ? 'Membuka dari Keyring Sistem…' : 'Buka dengan Keyring Sistem'}
+      <Fingerprint size={18} />{busy ? T.unlocking : T.unlock}
     </button>
   {/if}
 {:else}
   <div class="setting-row">
     <div>
-      <strong>Keyring Sistem Linux (Secret Service)</strong>
+      <strong>{T.heading}</strong>
       <p>
         {status.enabled
-          ? 'Kunci pembuka vault disimpan terbungkus AES-256-GCM pada layanan keyring desktop.'
+          ? T.enabled
           : status.available
-            ? 'Buka cepat vault melalui GNOME Keyring / KDE Wallet (secret-tool).'
-            : 'Aktifkan daemon GNOME Keyring atau KWallet serta paket libsecret-tools untuk pembuka cepat.'}
+            ? T.available
+            : T.unavailable}
         Master password tetap diperlukan untuk pemulihan.
       </p>
     </div>
@@ -107,8 +131,8 @@
 
 {#if show}
   <Modal
-    title="Aktifkan Pembuka Keyring Sistem"
-    subtitle="Konfirmasi master password untuk membungkus kunci pembuka pada Secret Service desktop Linux Anda."
+    title={T.modalTitle}
+    subtitle={T.modalSubtitle}
     dismissible={!busy}
     onclose={() => {
       show = false;
@@ -147,7 +171,7 @@
           Batal
         </button>
         <button class="button primary" disabled={busy}>
-          {busy ? 'Menyimpan ke Keyring…' : 'Simpan ke Keyring'}
+          {busy ? (isMac ? 'Menyimpan ke Keychain…' : 'Menyimpan ke Keyring…') : isMac ? 'Simpan ke Keychain' : 'Simpan ke Keyring'}
         </button>
       </div>
     </form>

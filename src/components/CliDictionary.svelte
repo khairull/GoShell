@@ -17,6 +17,7 @@
   import Modal from './Modal.svelte';
   import type { CliCategory, CliEntry } from '../lib/types';
   import { errorText } from '../lib/types';
+  import { isMac } from '../lib/platform';
 
   let {
     compact = false,
@@ -211,7 +212,7 @@
         <div class="eyebrow">REFERENSI INTERAKTIF ADMIN & CSIRT</div>
         <h1>Kamus CLI & Shortcut</h1>
         <p>
-          {entries.length} referensi terkurasi (Nano, Vim, Bash, Debian/Ubuntu, Docker, DB, dan CSIRT).
+          {entries.length} referensi terkurasi (Nano, Vim, Bash, Debian/Ubuntu, {isMac ? 'macOS/Homebrew, ' : ''}Docker, DB, dan CSIRT).
           Kirim kombinasi tombol langsung ke editor aktif atau tempel ke terminal.
         </p>
       </div>

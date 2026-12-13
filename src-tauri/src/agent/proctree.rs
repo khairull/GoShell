@@ -3,10 +3,13 @@
 //! Antigravity: berkas global yang juga dibaca IDE-nya), jadi token saja tidak cukup sebagai bukti identitas.
 //!
 //! Linux: PID & UID klien dari `SO_PEERCRED` (lihat `bridge.rs`), rantai induk dari `/proc/<pid>/stat`.
+//! macOS: PID & UID klien dari `LOCAL_PEEREPID` + `getpeereid` (keduanya lewat `peer_cred` tokio), rantai induk dari
+//! `proc_pidinfo(PROC_PIDTBSDINFO)` (PID induk dan waktu mulai proses).
 
 use std::path::Path;
 
-/// Isi `/proc/<pid>/stat` yang dibutuhkan: PID induk dan waktu mulai (clock tick sejak boot).
+/// Data proses yang dibutuhkan: PID induk dan waktu mulai. Satuan waktu mulai berbeda per OS (Linux: clock tick
+/// sejak boot, macOS: mikrodetik sejak epoch), tetapi hanya dibandingkan antarproses di OS yang sama.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Stat {
     pub ppid: u32,
@@ -15,6 +18,7 @@ pub struct Stat {
 
 /// Urai satu baris `/proc/<pid>/stat`. Nama perintah (kolom 2) bisa berisi spasi dan `)`, jadi kolom berikutnya
 /// dihitung dari `)` TERAKHIR. Kolom 4 = ppid, kolom 22 = starttime.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub fn parse_stat(line: &str) -> Option<Stat> {
     let rest = &line[line.rfind(')')? + 1..];
     let f: Vec<&str> = rest.split_whitespace().collect();
@@ -25,19 +29,84 @@ pub fn parse_stat(line: &str) -> Option<Stat> {
     })
 }
 
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn read_stat(proc_root: &Path, pid: u32) -> Option<Stat> {
     parse_stat(&std::fs::read_to_string(proc_root.join(pid.to_string()).join("stat")).ok()?)
+}
+
+/// PID induk dan waktu mulai proses `pid` (None bila proses tidak ada atau tidak terbaca).
+#[cfg(target_os = "linux")]
+pub fn stat_of(pid: u32) -> Option<Stat> {
+    read_stat(Path::new("/proc"), pid)
+}
+
+/// PID induk dan waktu mulai proses `pid` (None bila proses tidak ada atau tidak terbaca).
+#[cfg(target_os = "macos")]
+pub fn stat_of(pid: u32) -> Option<Stat> {
+    let pid = libc::c_int::try_from(pid).ok().filter(|p| *p > 0)?;
+    let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+    let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
+    // SAFETY: buffer berukuran tepat `proc_bsdinfo`; kernel hanya menulis paling banyak `size` byte.
+    let n = unsafe {
+        libc::proc_pidinfo(
+            pid,
+            libc::PROC_PIDTBSDINFO,
+            0,
+            (&mut info as *mut libc::proc_bsdinfo).cast(),
+            size,
+        )
+    };
+    if n != size || info.pbi_pid != pid as u32 {
+        return None;
+    }
+    Some(Stat {
+        ppid: info.pbi_ppid,
+        start: info
+            .pbi_start_tvsec
+            .saturating_mul(1_000_000)
+            .saturating_add(info.pbi_start_tvusec),
+    })
+}
+
+/// Nama program proses `pid` (Linux: `/proc/<pid>/comm`, macOS: `proc_name`).
+#[cfg(target_os = "linux")]
+pub fn name_of(pid: u32) -> Option<String> {
+    std::fs::read_to_string(format!("/proc/{pid}/comm"))
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+/// Nama program proses `pid` (Linux: `/proc/<pid>/comm`, macOS: `proc_name`).
+#[cfg(target_os = "macos")]
+pub fn name_of(pid: u32) -> Option<String> {
+    let pid = libc::c_int::try_from(pid).ok().filter(|p| *p > 0)?;
+    // PROC_PIDPATHINFO_MAXSIZE berlebihan untuk nama; 2*MAXCOMLEN+1 cukup untuk proc_name
+    let mut buf = [0u8; 2 * libc::MAXCOMLEN + 1];
+    // SAFETY: buffer milik kita dengan panjang yang diberikan; proc_name mengembalikan jumlah byte yang ditulis.
+    let n = unsafe { libc::proc_name(pid, buf.as_mut_ptr().cast(), buf.len() as u32) };
+    if n <= 0 {
+        return None;
+    }
+    let s = String::from_utf8_lossy(&buf[..(n as usize).min(buf.len())]);
+    let s = s.trim_end_matches('\0').trim();
+    (!s.is_empty()).then(|| s.to_string())
 }
 
 /// `pid` adalah `root` sendiri atau turunannya. Rantai induk dicek dengan waktu mulai proses agar PID induk yang
 /// sudah mati lalu dipakai ulang proses lain tidak dianggap induk.
 pub fn is_descendant(pid: u32, root: u32) -> bool {
-    is_descendant_in(Path::new("/proc"), pid, root)
+    is_descendant_with(pid, root, stat_of)
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn is_descendant_in(proc_root: &Path, pid: u32, root: u32) -> bool {
+    is_descendant_with(pid, root, |p| read_stat(proc_root, p))
+}
+
+fn is_descendant_with(pid: u32, root: u32, stat: impl Fn(u32) -> Option<Stat>) -> bool {
     let mut cur = pid;
-    let Some(mut cur_stat) = read_stat(proc_root, cur) else {
+    let Some(mut cur_stat) = stat(cur) else {
         return false;
     };
     for _ in 0..32 {
@@ -48,7 +117,7 @@ pub(crate) fn is_descendant_in(proc_root: &Path, pid: u32, root: u32) -> bool {
         if parent <= 1 || parent == cur {
             return false;
         }
-        let Some(parent_stat) = read_stat(proc_root, parent) else {
+        let Some(parent_stat) = stat(parent) else {
             return false;
         };
         if parent_stat.start > cur_stat.start {
@@ -120,9 +189,9 @@ mod tests {
     }
 
     #[test]
-    fn proses_sendiri_turunan_induknya_di_proc_asli() {
+    fn proses_sendiri_turunan_induknya_di_sistem_asli() {
         let me = std::process::id();
-        let parent = read_stat(Path::new("/proc"), me).unwrap().ppid;
+        let parent = stat_of(me).unwrap().ppid;
         assert!(is_descendant(me, me));
         assert!(is_descendant(me, parent));
         let mut child = std::process::Command::new("sleep")
@@ -134,6 +203,8 @@ mod tests {
             "induk bukan turunan anaknya"
         );
         assert!(is_descendant(child.id(), me));
+        assert_eq!(name_of(child.id()).as_deref(), Some("sleep"));
+        assert!(stat_of(u32::MAX).is_none());
         let _ = child.kill();
         let _ = child.wait();
     }

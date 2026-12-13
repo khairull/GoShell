@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { invoke, isTauri } from '@tauri-apps/api/core';
   import { listen } from '@tauri-apps/api/event';
+  import { isMac, mod, shortcut, modLabel } from './lib/platform';
   import {
     Plug,
     Cloud,
@@ -960,48 +961,48 @@
 
   function keyboard(e: KeyboardEvent) {
     if (!unlocked) return;
-    if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'k') {
+    if (mod(e) && e.shiftKey && e.key.toLowerCase() === 'k') {
       e.preventDefault();
       e.stopPropagation();
       toggleSidePanel('cli');
       return;
     }
-    if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 's') {
+    if (mod(e) && e.shiftKey && e.key.toLowerCase() === 's') {
       e.preventDefault();
       e.stopPropagation();
       toggleSidePanel('snippets');
       return;
     }
-    if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'h') {
+    if (mod(e) && e.shiftKey && e.key.toLowerCase() === 'h') {
       e.preventDefault();
       e.stopPropagation();
       toggleSidePanel('history');
       return;
     }
-    if (!document.querySelector('dialog[open]') && e.ctrlKey && !e.shiftKey && e.key.toLowerCase() === 'k') {
+    if (!document.querySelector('dialog[open]') && mod(e) && !e.shiftKey && e.key.toLowerCase() === 'k') {
       e.preventDefault();
       e.stopPropagation();
       paletteSearch = '';
       dialog = 'palette';
     }
-    if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'l') {
+    if (mod(e) && e.shiftKey && e.key.toLowerCase() === 'l') {
       e.preventDefault();
       e.stopPropagation();
       void lock();
     }
     if (dialog || prompt || editingHost !== undefined || document.querySelector('dialog[open]')) return;
-    if (e.ctrlKey && e.shiftKey && e.key === 'Enter') {
+    if (mod(e) && e.shiftKey && e.key === 'Enter') {
       e.preventDefault();
       e.stopPropagation();
       toggleFocus();
       return;
     }
-    if (e.ctrlKey && e.key.toLowerCase() === 't') {
+    if (mod(e) && e.key.toLowerCase() === 't') {
       e.preventDefault();
       e.stopPropagation();
       openTerminal('default');
     }
-    if (e.ctrlKey && e.key.toLowerCase() === 'w' && page === 'terminal' && activeTab) {
+    if (mod(e) && e.key.toLowerCase() === 'w' && page === 'terminal' && activeTab) {
       e.preventDefault();
       e.stopPropagation();
       closeTab(activeTab);
@@ -1013,8 +1014,14 @@
       activeTab = tabs[(n + (e.shiftKey ? tabs.length - 1 : 1)) % tabs.length].id;
       page = 'terminal';
     }
-    if (e.altKey && /^[0-9]$/.test(e.key)) {
-      const target = nav.find(n => n.key === e.key);
+    // macOS: Option+angka menghasilkan karakter khusus, jadi navigasi memakai ⌘+angka (dibaca dari e.code)
+    // ⌘0 di dalam terminal adalah reset zoom font, bukan navigasi
+    const inTerminal = e.target instanceof Element && !!e.target.closest('.xterm');
+    const navDigit = isMac
+      ? (e.metaKey && !e.shiftKey && /^Digit[0-9]$/.test(e.code) && !(inTerminal && e.code === 'Digit0') ? e.code.slice(5) : '')
+      : (e.altKey && /^[0-9]$/.test(e.key) ? e.key : '');
+    if (navDigit) {
+      const target = nav.find(n => n.key === navDigit);
       if (target) {
         e.preventDefault();
         e.stopPropagation();
@@ -1303,7 +1310,7 @@
               (page === 'terminal' && item.id === 'hosts')
             }
             onclick={() => navigate(item.id)}
-            title={item.key ? `${item.label} · Alt+${item.key}` : item.label}
+            title={item.key ? `${item.label} · ${isMac ? '⌘' : 'Alt+'}${item.key}` : item.label}
           >
             <span class="nav-icon"><item.icon size={17} /></span>
             {#if !collapsed}
@@ -1374,7 +1381,7 @@
           class="icon-button"
           class:active={sidePanel === 'snippets' && page === 'terminal'}
           aria-label="Panel cepat Snippets"
-          title="Snippets Vault · Ctrl+Shift+S"
+          title={shortcut('Snippets Vault · Ctrl+Shift+S')}
           onclick={() => toggleSidePanel('snippets')}
         >
           <FileCode2 size={17} />
@@ -1383,7 +1390,7 @@
           class="icon-button"
           class:active={sidePanel === 'history' && page === 'terminal'}
           aria-label="Panel cepat Riwayat Perintah"
-          title="Riwayat Perintah Sesi · Ctrl+Shift+H"
+          title={shortcut('Riwayat Perintah Sesi · Ctrl+Shift+H')}
           onclick={() => toggleSidePanel('history')}
         >
           <Clock3 size={17} />
@@ -1392,7 +1399,7 @@
           class="icon-button"
           class:active={sidePanel === 'cli' && page === 'terminal'}
           aria-label="Panel cepat Kamus CLI"
-          title="Kamus CLI & Shortcut · Ctrl+Shift+K"
+          title={shortcut('Kamus CLI & Shortcut · Ctrl+Shift+K')}
           onclick={() => toggleSidePanel('cli')}
         >
           <BookOpen size={17} />
@@ -1473,7 +1480,7 @@
           class="icon-button"
           class:active={focusMode && page === 'terminal'}
           aria-label={focusMode ? 'Keluar mode fokus' : 'Mode fokus terminal'}
-          title="Mode fokus · Ctrl+Shift+Enter"
+          title={shortcut('Mode fokus · Ctrl+Shift+Enter')}
           disabled={!tabs.length}
           onclick={toggleFocus}
         >
@@ -1535,9 +1542,9 @@
                 Pilih host SSH<ArrowRight size={15} />
               </button>
               <div class="shortcut-hint">
-                <kbd>Ctrl T</kbd> shell lokal baru <span>·</span>
-                <kbd>Ctrl K</kbd> cari host <span>·</span>
-                <kbd>Ctrl ⇧ K</kbd> kamus CLI
+                <kbd>{modLabel} T</kbd> shell lokal baru <span>·</span>
+                <kbd>{modLabel} K</kbd> cari host <span>·</span>
+                <kbd>{modLabel} ⇧ K</kbd> kamus CLI
               </div>
             </div>
           {:else}
@@ -1965,7 +1972,7 @@
                 </select>
               </div>
               <div class="setting-row">
-                <div><strong>Ukuran font terminal</strong><p>JetBrains Mono · gunakan Ctrl +/−/0 di terminal untuk zoom cepat.</p></div>
+                <div><strong>Ukuran font terminal</strong><p>JetBrains Mono · gunakan {modLabel} +/−/0 di terminal untuk zoom cepat.</p></div>
                 <div class="font-size-setting">
                   <input
                     type="range"
@@ -2107,18 +2114,24 @@
                   <span class="badge neutral">{status.version}</span>
                 </div>
               </div>
+              {#if isMac}
+              <p class="settings-about">
+                SSH murni (<code>russh</code>), terminal lokal macOS (POSIX PTY Zsh/Bash), SFTP + editor teks, Keychain Ed25519, 8 mesin database tanpa ketergantungan OpenSSL sistem, tunnel SSH, kolaborasi Team E2E GoCloud/Nextcloud, Telnet/serial <code>/dev/cu.*</code>, X11 <code>xauth</code> & SSH agent forwarding, SudoGuard, serta Kamus CLI interaktif.
+              </p>
+              {:else}
               <p class="settings-about">
                 SSH murni (<code>russh</code>), terminal lokal Linux (POSIX PTY Bash/Zsh), SFTP + editor teks, Keychain Ed25519, 8 mesin database tanpa ketergantungan OpenSSL sistem, tunnel SSH, kolaborasi Team E2E GoCloud/Nextcloud, Google Drive, Telnet/serial <code>/dev/tty*</code>, X11 <code>xauth</code> & SSH agent forwarding, SudoGuard, serta Kamus CLI interaktif.
               </p>
+              {/if}
               <div class="data-location">
                 <HardDrive size={16} />
                 <div><strong>Penyimpanan aplikasi ini</strong><code>{status.dataDir}</code></div>
               </div>
               <div class="shortcut-grid">
-                <span><kbd>Ctrl K</kbd>Cari koneksi</span>
-                <span><kbd>Ctrl T</kbd>Shell lokal</span>
-                <span><kbd>Ctrl ⇧ K</kbd>Kamus CLI</span>
-                <span><kbd>Ctrl ⇧ L</kbd>Kunci vault</span>
+                <span><kbd>{modLabel} K</kbd>Cari koneksi</span>
+                <span><kbd>{modLabel} T</kbd>Shell lokal</span>
+                <span><kbd>{modLabel} ⇧ K</kbd>Kamus CLI</span>
+                <span><kbd>{modLabel} ⇧ L</kbd>Kunci vault</span>
               </div>
             </section>
           </div>
@@ -2280,7 +2293,7 @@
       <button onclick={() => openTerminal('default')}>
         <Terminal size={19} />
         <span><strong>Shell Sistem ($SHELL)</strong><small>Shell interaktif bawaan akun Linux Anda</small></span>
-        <kbd>Ctrl T</kbd>
+        <kbd>{modLabel} T</kbd>
       </button>
       <button onclick={() => openTerminal('bash')}>
         <Code2 size={19} />

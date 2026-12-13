@@ -264,7 +264,8 @@ impl Env {
             Timing { scale: 0.02 },
         );
         fake.hub.set(Arc::downgrade(&hub)).ok();
-        let dir = tempfile::tempdir().unwrap();
+        // /tmp: TMPDIR macOS terlalu panjang untuk batas path socket 104 byte
+        let dir = tempfile::tempdir_in("/tmp").unwrap();
         let bridge = Bridge::start(Some(dir.path().join("s")), hub.clone()).unwrap();
         hub.set_bridge(&bridge);
         let ctx = bridge.register("claude", "Claude Code");

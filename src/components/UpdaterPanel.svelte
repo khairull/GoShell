@@ -3,6 +3,9 @@
   import { invoke } from '@tauri-apps/api/core';
   import { Download, RefreshCw, ShieldCheck } from '@lucide/svelte';
   import { errorText, bytes } from '../lib/types';
+  import { isMac } from '../lib/platform';
+
+  const pkg = isMac ? '.app.tar.gz' : '.deb';
 
   let {
     onerror,
@@ -107,7 +110,9 @@
     if (
       !(await confirm(
         'Pasang pembaruan GoShell?',
-        'Tutup semua sesi dan transfer dahulu. Paket .deb yang sudah diverifikasi (tanda tangan Ed25519 dan SHA-256) dipasang lewat apt-get; sistem akan meminta password administrator. Bila aplikasi tidak terpasang dari .deb, folder paket dibuka untuk dipasang manual.'
+        isMac
+          ? 'Tutup semua sesi dan transfer dahulu. GoShell.app yang sudah diverifikasi (tanda tangan Ed25519 dan SHA-256) menggantikan aplikasi yang sedang terpasang. Bila folder aplikasi tidak bisa ditulis, folder paket dibuka untuk dipasang manual.'
+          : 'Tutup semua sesi dan transfer dahulu. Paket .deb yang sudah diverifikasi (tanda tangan Ed25519 dan SHA-256) dipasang lewat apt-get; sistem akan meminta password administrator. Bila aplikasi tidak terpasang dari .deb, folder paket dibuka untuk dipasang manual.'
       ))
     )
       return;
@@ -119,7 +124,11 @@
         ? 'Pembaruan terpasang. Mulai ulang GoShell untuk memakai versi baru.'
         : r.reason === 'tanpa-polkit'
           ? 'Sistem ini tidak menyediakan dialog otorisasi administrator (polkit), misalnya WSL. Pasang paket terverifikasi lewat terminal dengan perintah di bawah, lalu mulai ulang GoShell.'
-          : 'Aplikasi tidak berjalan dari paket .deb. Folder paket terverifikasi telah dibuka; pasang manual dengan perintah di bawah.';
+          : r.reason === 'tanpa-izin-tulis'
+            ? 'Folder aplikasi tidak dapat ditulis akun ini. Folder paket terverifikasi telah dibuka; ekstrak GoShell.app ke /Applications (mis. dengan perintah di bawah), lalu mulai ulang GoShell.'
+            : r.reason === 'bukan-app'
+              ? 'GoShell tidak berjalan dari GoShell.app. Folder paket terverifikasi telah dibuka; pasang manual dengan perintah di bawah.'
+              : 'Aplikasi tidak berjalan dari paket .deb. Folder paket terverifikasi telah dibuka; pasang manual dengan perintah di bawah.';
       await poll();
     } catch (e) {
       onerror(errorText(e));
@@ -150,7 +159,7 @@
           },
         })
       ) {
-        message = 'Konfigurasi build rilis Linux diekspor.';
+        message = `Konfigurasi build rilis ${isMac ? 'macOS' : 'Linux'} diekspor.`;
       }
     } catch (e) {
       onerror(errorText(e));
@@ -165,7 +174,7 @@
 </script>
 
 <section class="panel settings-card">
-  <div class="section-heading"><h3><ShieldCheck size={17} />Pembaruan aplikasi (.deb)</h3></div>
+  <div class="section-heading"><h3><ShieldCheck size={17} />Pembaruan aplikasi ({pkg})</h3></div>
   <form class="form-body" onsubmit={save}>
     {#if builtin}
       <p class="field-hint">
@@ -189,7 +198,7 @@
       </select>
     </label>
     <p class="field-hint">
-      Manifest diverifikasi menggunakan tanda tangan Ed25519 dan paket <code>.deb</code> diperiksa struktur arsip serta SHA-256 sebelum disediakan.
+      Manifest diverifikasi menggunakan tanda tangan Ed25519 dan paket <code>{pkg}</code> diperiksa struktur arsip serta SHA-256 sebelum disediakan.
     </p>
     <div class="row-actions">
       <button class="button secondary small" disabled={busy || status.state === 'downloading'}>Simpan sumber rilis</button>
@@ -205,13 +214,13 @@
         <p>{bytes(status.done || 0)} / {bytes(status.total || 0)}</p>
         <button class="button secondary small" onclick={() => invoke('update_cancel')}>Batalkan unduhan</button>
       {:else if status.state === 'ready'}
-        <span class="badge success">Tanda tangan Ed25519 dan SHA-256 paket .deb terverifikasi</span>
+        <span class="badge success">Tanda tangan Ed25519 dan SHA-256 paket {pkg} terverifikasi</span>
         <button class="button primary" onclick={install}>Pasang pembaruan</button>
       {:else if status.state === 'installed' || installed}
         <span class="badge success">Versi {status.version} terpasang</span>
         <button class="button primary" onclick={restart}>Mulai ulang sekarang</button>
       {:else}
-        <button class="button secondary small" disabled={busy} onclick={download}><Download size={14} />Unduh paket .deb terverifikasi</button>
+        <button class="button secondary small" disabled={busy} onclick={download}><Download size={14} />Unduh paket {pkg} terverifikasi</button>
       {/if}
       {#if status.error}<div class="inline-error">{status.error}</div>{/if}
     </div>
@@ -224,7 +233,7 @@
     </div>
   {/if}
   <details class="form-body">
-    <summary>Konfigurasi penerbit / build rilis Linux</summary>
+    <summary>Konfigurasi penerbit / build rilis {isMac ? 'macOS' : 'Linux'}</summary>
     <p class="field-hint">
       Diisi pada mesin pengembang. Kunci privat Ed25519 tetap berada pada lokasi milik penerbit; aplikasi hanya mengekspor konfigurasi lokasi tanpa menyalin kunci.
     </p>

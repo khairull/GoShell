@@ -150,7 +150,7 @@ impl Paths {
         Ok(Self {
             home,
             data_dir: data_dir.to_path_buf(),
-            path_var: std::env::var("PATH").unwrap_or_default(),
+            path_var: agent_path_var(),
             bridge,
         })
     }
@@ -162,7 +162,7 @@ impl Paths {
                 .map(PathBuf::from)
                 .filter(|h| h.is_absolute())?,
             data_dir: data_dir.to_path_buf(),
-            path_var: std::env::var("PATH").unwrap_or_default(),
+            path_var: agent_path_var(),
             bridge: PathBuf::new(),
         })
     }
@@ -184,6 +184,8 @@ impl Paths {
             home.join(".bun/bin"),
             home.join(".volta/bin"),
             home.join(".cargo/bin"),
+            // Homebrew di Mac Apple Silicon (Intel memakai /usr/local/bin)
+            PathBuf::from("/opt/homebrew/bin"),
             PathBuf::from("/usr/local/bin"),
             PathBuf::from("/usr/bin"),
         ];
@@ -335,6 +337,107 @@ impl Paths {
     }
 }
 
+/// PATH untuk mencari dan menjalankan CLI agen.
+///
+/// Linux: PATH proses aplikasi. macOS: aplikasi yang dibuka dari Finder/Dock hanya mendapat PATH minimal dari
+/// launchd (`/usr/bin:/bin:/usr/sbin:/sbin`), sehingga Homebrew, `~/.local/bin`, atau Node (dibutuhkan `codex`)
+/// tidak terlihat. PATH dibaca sekali dari login shell pengguna lalu digabung dengan folder umum.
+#[cfg(not(target_os = "macos"))]
+pub fn agent_path_var() -> String {
+    std::env::var("PATH").unwrap_or_default()
+}
+
+/// PATH untuk mencari dan menjalankan CLI agen.
+///
+/// Linux: PATH proses aplikasi. macOS: aplikasi yang dibuka dari Finder/Dock hanya mendapat PATH minimal dari
+/// launchd (`/usr/bin:/bin:/usr/sbin:/sbin`), sehingga Homebrew, `~/.local/bin`, atau Node (dibutuhkan `codex`)
+/// tidak terlihat. PATH dibaca sekali dari login shell pengguna lalu digabung dengan folder umum.
+#[cfg(target_os = "macos")]
+pub fn agent_path_var() -> String {
+    static PATH: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    PATH.get_or_init(|| {
+        let current = std::env::var("PATH").unwrap_or_default();
+        let login = login_shell_path().unwrap_or_default();
+        merge_path(&[
+            &login,
+            &current,
+            "/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+        ])
+    })
+    .clone()
+}
+
+/// Gabungkan daftar PATH: urutan pertama menang, entri ganda/kosong/relatif dibuang.
+pub fn merge_path(parts: &[&str]) -> String {
+    let mut seen = std::collections::HashSet::new();
+    parts
+        .iter()
+        .flat_map(|p| p.split(':'))
+        .filter(|d| d.starts_with('/') && !d.contains('\0'))
+        .filter(|d| seen.insert(d.to_string()))
+        .collect::<Vec<_>>()
+        .join(":")
+}
+
+const PATH_BEGIN: &str = "__GOSHELL_PATH_BEGIN__";
+const PATH_END: &str = "__GOSHELL_PATH_END__";
+
+/// Ambil PATH dari keluaran shell yang dibungkus penanda (berkas profil pengguna bisa ikut mencetak teks).
+pub fn extract_marked_path(out: &str) -> Option<String> {
+    let start = out.rfind(PATH_BEGIN)? + PATH_BEGIN.len();
+    let len = out[start..].find(PATH_END)?;
+    let path = out[start..start + len].trim();
+    (!path.is_empty()).then(|| path.to_string())
+}
+
+/// PATH dari login shell pengguna (`$SHELL -l -c`), maksimal 3 detik. Shell interaktif (`-i`) sengaja tidak dipakai:
+/// bisa menunggu input (prompt pembaruan oh-my-zsh, dll.).
+#[cfg(target_os = "macos")]
+fn login_shell_path() -> Option<String> {
+    use std::io::Read;
+    use std::process::{Command, Stdio};
+    use std::time::Duration;
+    let shell = std::env::var("SHELL")
+        .ok()
+        .filter(|s| s.starts_with('/') && Path::new(s).is_file())
+        .unwrap_or_else(|| "/bin/zsh".into());
+    let script = format!("printf '\\n{PATH_BEGIN}%s{PATH_END}\\n' \"$PATH\"");
+    let mut child = Command::new(&shell)
+        .args(["-l", "-c", &script])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    // Dibaca di thread lain: proses latar yang dijalankan profil bisa mewarisi stdout dan menahannya tetap terbuka
+    let stdout = child.stdout.take()?;
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut out = Vec::new();
+        let mut buf = [0u8; 4096];
+        let mut rd = stdout.take(64 * 1024);
+        // Berhenti begitu penanda akhir terbaca, tanpa menunggu EOF
+        while let Ok(n) = rd.read(&mut buf) {
+            if n == 0 {
+                break;
+            }
+            out.extend_from_slice(&buf[..n]);
+            if out.windows(PATH_END.len()).any(|w| w == PATH_END.as_bytes()) {
+                break;
+            }
+        }
+        let _ = tx.send(String::from_utf8_lossy(&out).into_owned());
+    });
+    let out = rx.recv_timeout(Duration::from_secs(3)).ok();
+    if out.is_none() {
+        eprintln!("goshell agen-ai: PATH login shell tidak terbaca dalam 3 detik");
+    }
+    // PATH sudah didapat (atau batas waktu habis): sisa kerja shell (mis. .zlogout) tidak perlu ditunggu
+    let _ = child.kill();
+    let _ = child.wait();
+    extract_marked_path(&out?)
+}
+
 fn is_executable(p: &Path) -> bool {
     std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
 }
@@ -468,12 +571,8 @@ fn agy_entry_owner(config: &Path) -> Option<u32> {
 
 /// Proses `pid` masih hidup dan merupakan GoShell (nama program sama dengan proses ini).
 fn is_live_goshell(pid: u32) -> bool {
-    let comm = |p: &str| {
-        std::fs::read_to_string(format!("/proc/{p}/comm"))
-            .ok()
-            .map(|s| s.trim().to_string())
-    };
-    pid > 0 && comm(&pid.to_string()).is_some_and(|c| Some(c) == comm("self"))
+    use super::proctree::name_of;
+    pid > 0 && name_of(pid).is_some_and(|c| Some(c) == name_of(std::process::id()))
 }
 
 /// Saat aplikasi mulai: cabut entri `goshell` sisa GoShell yang tertutup tidak wajar (crash) — tokennya sudah tidak
@@ -514,6 +613,30 @@ mod tests {
     }
 
     const TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef";
+
+    #[test]
+    fn path_login_shell_digabung_dan_dibaca_dari_penanda() {
+        assert_eq!(
+            merge_path(&[
+                "/opt/homebrew/bin:/Users/a/.local/bin",
+                "/usr/bin:/bin::relatif:/opt/homebrew/bin",
+                "/usr/local/bin:/usr/bin",
+            ]),
+            "/opt/homebrew/bin:/Users/a/.local/bin:/usr/bin:/bin:/usr/local/bin"
+        );
+        assert_eq!(merge_path(&["", ""]), "");
+        let out = format!(
+            "Selamat datang!\n{PATH_BEGIN}palsu{PATH_END}\n\n{PATH_BEGIN}/opt/homebrew/bin:/usr/bin{PATH_END}\nbye\n"
+        );
+        assert_eq!(
+            extract_marked_path(&out).as_deref(),
+            Some("/opt/homebrew/bin:/usr/bin"),
+            "penanda terakhir yang dipakai"
+        );
+        assert!(extract_marked_path("tanpa penanda").is_none());
+        assert!(extract_marked_path(&format!("{PATH_BEGIN}{PATH_END}")).is_none());
+        assert!(extract_marked_path(&format!("{PATH_BEGIN}/usr/bin")).is_none());
+    }
 
     #[test]
     fn program_belum_terpasang_memberi_pesan_jelas() {

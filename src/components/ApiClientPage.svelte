@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { isMac, mod } from '../lib/platform';
   import { onMount } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   import {
@@ -205,7 +206,7 @@
     response = null;
     try {
       if (current.bodyMode === 'form' || current.bodyMode === 'multipart') {
-        onerror('Body form/multipart dari GoShell Windows belum didukung di Linux. Kirim request ini dari GoShell Windows.');
+        onerror(`Body form/multipart dari GoShell Windows belum didukung di ${isMac ? 'macOS' : 'Linux'}. Kirim request ini dari GoShell Windows.`);
         return;
       }
       const url = buildUrl(current, resolveVars);
@@ -478,7 +479,7 @@
           placeholder={'https://api.example.com/v1/status atau {{base_url}}/users'}
           aria-label="URL tujuan"
           onkeydown={e => {
-            if (e.ctrlKey && e.key === 'Enter') {
+            if (mod(e) && e.key === 'Enter') {
               e.preventDefault();
               void sendRequest();
             }
@@ -579,7 +580,7 @@
           {#if current.bodyMode === 'form' || current.bodyMode === 'multipart'}
             <p class="muted">
               Body <code>{current.bodyMode === 'form' ? 'x-www-form-urlencoded' : 'multipart/form-data'}</code> dibuat di GoShell Windows.
-              Isinya tetap tersimpan utuh, tetapi belum bisa diedit atau dikirim dari Linux.
+              Isinya tetap tersimpan utuh, tetapi belum bisa diedit atau dikirim dari {isMac ? 'macOS' : 'Linux'}.
             </p>
           {:else if current.bodyMode !== 'none'}
             <textarea

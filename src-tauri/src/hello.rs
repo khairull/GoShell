@@ -1,4 +1,5 @@
-//! Pembukaan cepat terverifikasi perangkat (Polkit + Secret Service di Linux Desktop).
+//! Pembukaan cepat terverifikasi perangkat (Polkit + Secret Service di Linux Desktop, Touch ID / sandi Mac +
+//! Keychain di macOS).
 use crate::state::{ApiError, ApiResult, Runtime, Workspace};
 use aes_gcm::{
     Aes256Gcm,
@@ -82,40 +83,13 @@ fn unseal(wrap: &[u8; 32], blob: &[u8]) -> ApiResult<Zeroizing<Vec<u8>>> {
         })
 }
 
-fn linux_polkit_available() -> bool {
-    if std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_none() {
-        return false;
-    }
-    // Di WSL2 tanpa sesi desktop penuh (polkit agent), kembalikan false agar UI tidak membingungkan
-    if std::path::Path::new("/proc/sys/fs/binfmt_misc/WSLInterop").exists() {
-        return false;
-    }
-    std::process::Command::new("pkcheck")
-        .arg("--version")
-        .output()
-        .is_ok_and(|o| o.status.success())
-        && std::process::Command::new("secret-tool")
-            .arg("--version")
-            .output()
-            .is_ok_and(|o| o.status.success())
+/// Linux: Polkit + Secret Service; macOS: Touch ID / sandi Mac + Keychain (`keystore.rs`).
+fn device_unlock_available() -> bool {
+    crate::keystore::presence_available() && crate::keystore::secret_store_available()
 }
 
-fn verify_polkit_prompt() -> ApiResult<()> {
-    let pid = std::process::id().to_string();
-    let status = std::process::Command::new("pkcheck")
-        .args([
-            "--action-id",
-            "org.freedesktop.policykit.exec",
-            "--process",
-            &pid,
-            "--allow-user-interaction",
-        ])
-        .status()
-        .map_err(|_| err("Polkit tidak tersedia pada sistem ini"))?;
-    if !status.success() {
-        return Err(err("Verifikasi pengguna Polkit/sidik jari dibatalkan atau ditolak"));
-    }
-    Ok(())
+fn verify_presence_prompt() -> ApiResult<()> {
+    crate::keystore::verify_presence("membuka vault GoShell").map_err(err)
 }
 
 pub fn forget_file(dir: &Path) -> ApiResult<()> {
@@ -123,17 +97,7 @@ pub fn forget_file(dir: &Path) -> ApiResult<()> {
     if f.exists() {
         std::fs::remove_file(f)?;
     }
-    if std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_some() {
-        let _ = std::process::Command::new("secret-tool")
-            .args([
-                "clear",
-                "application",
-                "id.my.elkhair.goshell",
-                "hello_scope",
-                &keyring_id(dir),
-            ])
-            .status();
-    }
+    crate::keystore::clear("hello_scope", &keyring_id(dir));
     Ok(())
 }
 
@@ -141,7 +105,7 @@ pub fn forget_file(dir: &Path) -> ApiResult<()> {
 pub async fn hello_status(state: State<'_, Runtime>) -> ApiResult<Value> {
     let stored =
         std::fs::read(file(&state.data_dir)).is_ok_and(|b| b.len() == SIZE && &b[..4] == MAGIC);
-    let available = tokio::task::spawn_blocking(linux_polkit_available)
+    let available = tokio::task::spawn_blocking(device_unlock_available)
         .await
         .unwrap_or(false);
     Ok(json!({"available": available, "enabled": stored}))
@@ -157,10 +121,12 @@ pub async fn hello_enable(state: State<'_, Runtime>, password: String) -> ApiRes
     let expected_hash = Sha256::digest(expected.as_slice());
     let path = directory.join("vault.goshell");
     let blob = tokio::task::spawn_blocking(move || {
-        if !linux_polkit_available() {
-            return Err(err(
-                "Autentikasi perangkat (Polkit + GNOME Keyring) belum aktif pada sesi Linux ini.",
-            ));
+        if !device_unlock_available() {
+            return Err(err(if cfg!(target_os = "macos") {
+                "Autentikasi perangkat (Touch ID / sandi Mac) tidak tersedia di Mac ini."
+            } else {
+                "Autentikasi perangkat (Polkit + GNOME Keyring) belum aktif pada sesi Linux ini."
+            }));
         }
         let checked = goshell_core::Vault::unlock(path.to_string_lossy().into(), password.to_string())
             .map_err(err)?;
@@ -168,7 +134,7 @@ pub async fn hello_enable(state: State<'_, Runtime>, password: String) -> ApiRes
         if supplied.as_slice() != expected.as_slice() {
             return Err(err("Vault berubah; ulangi aktivasi"));
         }
-        verify_polkit_prompt()?;
+        verify_presence_prompt()?;
         let mut secret_seed = Zeroizing::new([0u8; 32]);
         let mut challenge = [0u8; 32];
         let mut nonce = [0u8; 12];
@@ -178,24 +144,12 @@ pub async fn hello_enable(state: State<'_, Runtime>, password: String) -> ApiRes
         let hex_seed: Zeroizing<String> =
             Zeroizing::new(secret_seed.iter().map(|b| format!("{b:02x}")).collect());
         let scope = keyring_id(&directory);
-        let mut child = std::process::Command::new("secret-tool")
-            .args([
-                "store",
-                "--label=GoShell Vault Unlock Secret",
-                "application",
-                "id.my.elkhair.goshell",
-                "hello_scope",
-                &scope,
-            ])
-            .stdin(std::process::Stdio::piped())
-            .spawn()
-            .map_err(|_| err("Gagal menyimpan kunci ke Secret Service"))?;
-        if let Some(mut stdin) = child.stdin.take() {
-            use std::io::Write;
-            stdin.write_all(hex_seed.as_bytes()).map_err(err)?;
-        }
-        if !child.wait().map_err(err)?.success() {
-            return Err(err("Secret Service menolak penyimpanan kunci"));
+        if !crate::keystore::store("GoShell Vault Unlock Secret", "hello_scope", &scope, &hex_seed) {
+            return Err(err(if cfg!(target_os = "macos") {
+                "Keychain menolak penyimpanan kunci"
+            } else {
+                "Secret Service menolak penyimpanan kunci"
+            }));
         }
         let mut mat = Zeroizing::new(Vec::with_capacity(64));
         mat.extend_from_slice(secret_seed.as_ref());
@@ -219,7 +173,11 @@ pub async fn hello_enable(state: State<'_, Runtime>, password: String) -> ApiRes
     w.vault.audit(
         "hello.enable".into(),
         "".into(),
-        "Kunci dibungkus setelah verifikasi Polkit + Secret Service".into(),
+        if cfg!(target_os = "macos") {
+            "Kunci dibungkus setelah verifikasi Touch ID / sandi Mac + Keychain".into()
+        } else {
+            "Kunci dibungkus setelah verifikasi Polkit + Secret Service".into()
+        },
         true,
     );
     Ok(())
@@ -248,23 +206,12 @@ pub async fn hello_unlock(state: State<'_, Runtime>) -> ApiResult<()> {
         if blob.len() != SIZE {
             return Err(err("Buka vault dengan master password"));
         }
-        verify_polkit_prompt()?;
+        verify_presence_prompt()?;
         let scope = keyring_id(&directory);
-        let out = std::process::Command::new("secret-tool")
-            .args([
-                "lookup",
-                "application",
-                "id.my.elkhair.goshell",
-                "hello_scope",
-                &scope,
-            ])
-            .output()
-            .map_err(|_| err("Gagal menghubungi Secret Service"))?;
-        if !out.status.success() {
-            return Err(err("Kunci perangkat tidak tersedia di Keyring; gunakan master password"));
-        }
-        let hex_str = Zeroizing::new(String::from_utf8_lossy(&out.stdout).trim().to_string());
-        if hex_str.len() != 64 {
+        let hex_str = crate::keystore::lookup("hello_scope", &scope).ok_or_else(|| {
+            err("Kunci perangkat tidak tersedia di Keyring; gunakan master password")
+        })?;
+        if hex_str.len() != 64 || !hex_str.is_ascii() {
             return Err(err("Data kunci di Keyring rusak; gunakan master password"));
         }
         let mut seed = Zeroizing::new([0u8; 32]);

@@ -87,7 +87,7 @@ fn c_entry(id: &str, cat: &str, code: &str, title: &str, desc: &str, caution: bo
 }
 
 pub fn builtin_entries() -> Vec<CliEntry> {
-    vec![
+    let mut v = vec![
         // ---- NANO EDITOR ----
         s_entry("nano-save", "Nano", "Ctrl+O", "Simpan file (Write Out)", "Menyimpan perubahan ke disk tanpa keluar dari Nano (tekan Enter untuk konfirmasi nama).", "\x0f", false),
         s_entry("nano-exit", "Nano", "Ctrl+X", "Keluar dari Nano", "Menutup Nano (akan bertanya Y/N bila ada perubahan yang belum disimpan).", "\x18", false),
@@ -212,6 +212,52 @@ pub fn builtin_entries() -> Vec<CliEntry> {
         c_entry("sec-cron", "Keamanan", "crontab -l ; ls -la /etc/cron* /var/spool/cron/crontabs 2>/dev/null", "Audit seluruh jadwal Cron (cek backdoor/persistence)", "Langkah standar investigasi insiden CSIRT untuk memeriksa task terjadwal mencurigakan.", false),
         c_entry("sec-suid", "Keamanan", "sudo find / -perm -4000 -type f 2>/dev/null", "Audit file ber-izin SUID root", "Mendeteksi binary yang dapat dieksekusi dengan hak root.", false),
         c_entry("sec-sha", "Keamanan", "sha256sum nama_file", "Hitung hash SHA-256 file (verifikasi integritas / IOC)", "Mencocokkan keaslian paket atau sampel artefak insiden.", false),
+    ];
+    if cfg!(target_os = "macos") {
+        v.extend(macos_entries());
+    }
+    v
+}
+
+/// Kategori kamus. Di macOS ditambah kategori "macOS & Homebrew" setelah "Ubuntu & Root".
+pub fn categories() -> Vec<CliCategory> {
+    let mut v = CATEGORIES.to_vec();
+    if cfg!(target_os = "macos") {
+        let at = v.iter().position(|c| c.id == "Ubuntu").map_or(v.len(), |i| i + 1);
+        v.insert(at, MACOS_CATEGORY);
+    }
+    v
+}
+
+const MACOS_CATEGORY: CliCategory = CliCategory { id: "macOS", label: "macOS & Homebrew", tint: "#94A3B8" };
+
+/// Perintah untuk shell lokal Mac (zsh). Hanya dimuat di build macOS.
+fn macos_entries() -> Vec<CliEntry> {
+    vec![
+        c_entry("mac-sw", "macOS", "sw_vers && uname -m", "Versi macOS & arsitektur", "arm64 = Apple Silicon, x86_64 = Intel.", false),
+        c_entry("mac-brew-update", "macOS", "brew update && brew upgrade", "Perbarui Homebrew & semua paket", "Menyegarkan daftar formula lalu memperbarui seluruh paket yang terpasang lewat Homebrew.", false),
+        c_entry("mac-brew-install", "macOS", "brew install wget htop mtr nmap", "Pasang alat admin lewat Homebrew", "Homebrew adalah pengganti apt di Mac; pasang dulu dari brew.sh bila belum ada.", false),
+        c_entry("mac-brew-info", "macOS", "brew search nama && brew info nama", "Cari paket & lihat detailnya", "Menampilkan versi, dependensi, dan catatan pemasangan paket Homebrew.", false),
+        c_entry("mac-brew-services", "macOS", "brew services list", "Daftar layanan Homebrew", "Status layanan latar seperti postgresql, redis, atau nginx yang dipasang lewat Homebrew.", false),
+        c_entry("mac-softupdate", "macOS", "softwareupdate -l", "Cek pembaruan macOS", "Menampilkan pembaruan sistem yang tersedia tanpa memasangnya.", false),
+        c_entry("mac-ports", "macOS", "sudo lsof -nP -iTCP -sTCP:LISTEN", "Port TCP yang sedang listen", "Pengganti ss -tlnp di Mac: menampilkan proses dan port yang terbuka.", false),
+        c_entry("mac-ip", "macOS", "ipconfig getifaddr en0 && netstat -rn -f inet | head -n 15", "IP lokal & tabel routing IPv4", "en0 biasanya Wi-Fi; gunakan networksetup -listallhardwareports untuk melihat nama antarmuka lain.", false),
+        c_entry("mac-netports", "macOS", "networksetup -listallhardwareports", "Daftar antarmuka jaringan", "Memetakan nama perangkat (Wi-Fi, Ethernet, Thunderbolt) ke en0, en1, dan seterusnya.", false),
+        c_entry("mac-dns", "macOS", "sudo dscacheutil -flushcache; sudo killall -HUP mDNSResponder", "Bersihkan cache DNS", "Berguna setelah mengubah DNS, /etc/hosts, atau tersambung ke VPN.", false),
+        c_entry("mac-pbcopy", "macOS", "pbcopy < ~/.ssh/id_ed25519.pub", "Salin public key SSH ke clipboard", "pbcopy menyalin masukan ke clipboard Mac; pbpaste menempelkannya ke terminal.", false),
+        c_entry("mac-sshadd", "macOS", "ssh-add --apple-use-keychain ~/.ssh/id_ed25519", "Simpan passphrase SSH key di Keychain", "Passphrase diingat Keychain macOS sehingga ssh-agent tidak menanyakannya lagi.", false),
+        c_entry("mac-open", "macOS", "open .", "Buka folder saat ini di Finder", "open juga dapat membuka berkas dengan aplikasi bawaannya atau URL di browser.", false),
+        c_entry("mac-caffeinate", "macOS", "caffeinate -dimsu", "Cegah Mac tidur selama proses berjalan", "Jalankan sebelum transfer atau tunnel panjang; hentikan dengan Ctrl+C.", false),
+        c_entry("mac-disk", "macOS", "diskutil list && df -h /", "Daftar disk & ruang kosong", "Menampilkan partisi/volume APFS dan sisa ruang disk sistem.", false),
+        c_entry("mac-mem", "macOS", "vm_stat && memory_pressure | tail -n 1", "Pemakaian memori & tekanan memori", "Baris terakhir memory_pressure menunjukkan persentase memori bebas sistem.", false),
+        c_entry("mac-serial", "macOS", "ls /dev/cu.*", "Daftar port serial", "Adaptor USB-serial muncul sebagai /dev/cu.usbserial-* atau /dev/cu.usbmodem*.", false),
+        c_entry("mac-mdfind", "macOS", "mdfind -name nama_file", "Cari berkas lewat indeks Spotlight", "Jauh lebih cepat daripada find untuk mencari di seluruh disk.", false),
+        c_entry("mac-shasum", "macOS", "shasum -a 256 nama_file", "Hitung hash SHA-256 file", "Pengganti sha256sum di Mac untuk verifikasi unduhan atau artefak insiden.", false),
+        c_entry("mac-log", "macOS", "log show --last 1h --info --predicate 'process == \"sshd\"'", "Log sistem 1 jam terakhir (contoh: sshd)", "macOS memakai unified log, bukan /var/log/auth.log; ganti nama proses sesuai kebutuhan.", false),
+        c_entry("mac-launchd", "macOS", "launchctl list | grep -v com.apple", "Layanan launchd non-Apple", "Audit persistence CSIRT: proses latar yang bukan bawaan Apple.", false),
+        c_entry("mac-persist", "macOS", "ls -la ~/Library/LaunchAgents /Library/LaunchAgents /Library/LaunchDaemons", "Audit LaunchAgents & LaunchDaemons", "Lokasi umum backdoor/persistence di macOS; periksa berkas .plist yang tidak dikenal.", false),
+        c_entry("mac-codesign", "macOS", "codesign -dv --verbose=2 /Applications/NamaApp.app; spctl -a -vv /Applications/NamaApp.app", "Cek tanda tangan & status Gatekeeper aplikasi", "Menampilkan penanda tangan aplikasi dan apakah Gatekeeper mengizinkannya.", false),
+        c_entry("mac-quarantine", "macOS", "xattr -dr com.apple.quarantine /Applications/GoShell.app", "Lepas tanda karantina aplikasi", "Untuk aplikasi tepercaya tanpa notarisasi (mis. GoShell) yang ditolak Gatekeeper saat pertama dibuka.", true),
     ]
 }
 
@@ -382,7 +428,7 @@ pub fn cli_dict_list(state: State<'_, Runtime>) -> ApiResult<Value> {
     let mut all = custom;
     all.extend(builtin_entries());
     Ok(json!({
-        "categories": CATEGORIES,
+        "categories": categories(),
         "favorites": favs,
         "entries": all,
     }))
@@ -456,5 +502,27 @@ mod tests {
         assert_eq!(parse_key_sequence("Alt+6").unwrap(), "\x1b6");
         assert_eq!(parse_key_sequence("Ctrl+Shift+Up").unwrap(), "\x1b[1;6A");
         assert!(builtin_entries().len() >= 80);
+    }
+
+    #[test]
+    fn builtin_ids_are_unique_and_macos_entries_have_category() {
+        let mut all = builtin_entries();
+        if !cfg!(target_os = "macos") {
+            all.extend(macos_entries());
+        }
+        let mut seen = HashSet::new();
+        for e in &all {
+            assert!(seen.insert(e.id.clone()), "id ganda: {}", e.id);
+        }
+        let cats = categories();
+        assert!(macos_entries().iter().all(|e| e.category == MACOS_CATEGORY.id));
+        assert_eq!(cats.iter().any(|c| c.id == MACOS_CATEGORY.id), cfg!(target_os = "macos"));
+        for e in &all {
+            assert!(
+                e.category == MACOS_CATEGORY.id || cats.iter().any(|c| c.id == e.category),
+                "kategori tidak dikenal: {}",
+                e.category
+            );
+        }
     }
 }

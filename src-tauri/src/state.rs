@@ -287,7 +287,7 @@ pub struct Runtime {
     pub lifecycle: tokio::sync::Mutex<()>,
     pub reveal_guard: Mutex<(u32, Option<Instant>)>,
     /// AGEN-AI: runtime agen (bridge + hub), dimulai saat pertama dibutuhkan.
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     pub agent: Mutex<Option<Arc<crate::agent::glue::AgentRuntime>>>,
 }
 impl Runtime {
@@ -304,7 +304,7 @@ impl Runtime {
             workspace: Mutex::new(None),
             lifecycle: tokio::sync::Mutex::new(()),
             reveal_guard: Mutex::new((0, None)),
-            #[cfg(target_os = "linux")]
+            #[cfg(unix)]
             agent: Mutex::new(None),
         }
     }
@@ -323,7 +323,7 @@ impl Runtime {
             p.cancel.cancel();
         }
         // AGEN-AI: vault dikunci / aplikasi ditutup → semua agen dicabut dan socket bridge ditutup
-        #[cfg(target_os = "linux")]
+        #[cfg(unix)]
         self.agent_shutdown();
         *self.cloud_login.lock().unwrap() = None;
         if let Some(login) = self.google_login.lock().unwrap().take() {

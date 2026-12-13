@@ -89,6 +89,7 @@ pub struct TerminalEntry {
     flight: Mutex<Flight>,
     wake: Notify,
     /// AGEN-AI: byte untuk layar di luar aliran output (gema tersembunyi yang dilepas hub agen).
+    #[cfg_attr(not(unix), allow(dead_code))]
     inject: tokio::sync::mpsc::UnboundedSender<Vec<u8>>,
 }
 impl TerminalEntry {
@@ -96,6 +97,7 @@ impl TerminalEntry {
         !self.cancel.is_cancelled()
     }
     /// AGEN-AI: tampilkan byte di layar tab (lewat loop output agar urutan & kontrol aliran terjaga).
+    #[cfg_attr(not(unix), allow(dead_code))]
     pub fn inject(&self, data: Vec<u8>) {
         if !data.is_empty() {
             let _ = self.inject.send(data);
@@ -103,6 +105,7 @@ impl TerminalEntry {
     }
     /// AGEN-AI: ketik ke proses tab atas nama agen — seperti ketikan pengguna (ikut dilacak SudoGuard), tetapi tidak
     /// dihitung sebagai pengguna mengambil alih tab.
+    #[cfg_attr(not(unix), allow(dead_code))]
     pub async fn agent_write(&self, data: Vec<u8>) -> Result<(), String> {
         if let Some(ref g) = self.sudo_guard {
             let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -219,7 +222,7 @@ pub async fn terminal_open(
         id: id.clone(),
     };
     let mut sudo_guard = None;
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     let mut agent_launch: Option<crate::agent::glue::Launch> = None;
     let (backend, mut events) = if request.kind == "ssh" {
         let mut target = work.target(
@@ -310,7 +313,7 @@ pub async fn terminal_open(
         (Backend::Serial(session), events)
     } else if let Some(agent) = request.kind.strip_prefix("agent:") {
         // AGEN-AI: tab Agen AI — CLI agen di PTY lokal dengan env bridge
-        #[cfg(target_os = "linux")]
+        #[cfg(unix)]
         {
             let (session, events, launch) = crate::agent::glue::launch_agent(
                 &state,
@@ -322,7 +325,7 @@ pub async fn terminal_open(
             agent_launch = Some(launch);
             (Backend::Local(session), events)
         }
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(not(unix))]
         {
             let _ = (agent, &app);
             return Err(ApiError::new("platform", "Agen AI hanya tersedia di Linux"));
@@ -348,7 +351,7 @@ pub async fn terminal_open(
     };
     let (inject, mut injected) = tokio::sync::mpsc::unbounded_channel::<Vec<u8>>();
     // AGEN-AI: tab server yang dikendalikan agen — output lewat hub (penanda OSC 133, gema tersembunyi)
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     let agent_hub = state.agent_hub();
     let entry = Arc::new(TerminalEntry {
         recording: Mutex::new(None),
@@ -371,7 +374,7 @@ pub async fn terminal_open(
         }
         sessions.insert(id.clone(), entry.clone());
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     if let Some(launch) = agent_launch {
         launch.attach(&id, &work);
     }
@@ -412,7 +415,7 @@ pub async fn terminal_open(
                         }))
                         .ok()
                     });
-                    #[cfg(target_os = "linux")]
+                    #[cfg(unix)]
                     let data = match &agent_hub {
                         Some(h) if h.is_agent_tab(&event_id) => h.output(&event_id, &data),
                         _ => data,
@@ -497,7 +500,7 @@ pub async fn terminal_open(
             }
         }
         entry.close();
-        #[cfg(target_os = "linux")]
+        #[cfg(unix)]
         if let Some(h) = &agent_hub {
             h.closed(&event_id);
         }
@@ -538,7 +541,7 @@ pub async fn terminal_input(
         .cloned()
         .ok_or_else(|| ApiError::new("closed", "Sesi sudah ditutup"))?;
     // AGEN-AI: ketikan pengguna di tab yang dikendalikan agen = menjawab prompt, Ctrl+C, atau ambil alih
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     if let Some(h) = state.agent_hub().filter(|h| h.is_agent_tab(&session_id)) {
         h.user_typed(&session_id, &data);
     }
@@ -705,13 +708,13 @@ pub async fn terminal_sudo_respond(
 
 /// Judul tab Agen AI (`agent:<id>`), atau None untuk jenis tab lain.
 fn agent_label(kind: &str) -> Option<String> {
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     {
         kind.strip_prefix("agent:")
             .and_then(crate::agent::launcher::label_of)
             .map(str::to_string)
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(unix))]
     {
         let _ = kind;
         None

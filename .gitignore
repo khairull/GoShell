@@ -1,6 +1,9 @@
 /node_modules/
 /dist/
 /dist-deb/
+/dist-mac/
+*.dmg
+*.app.tar.gz
 /target/
 /.test-data/
 /.cache/

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { mod, shortcut } from '../lib/platform';
   import { onMount, onDestroy } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   import {
@@ -1962,14 +1963,14 @@
                   oninput={e => patchWs(ws.id, w => (w.sql = e.currentTarget.value))}
                   spellcheck="false"
                   onkeydown={e => {
-                    if (e.ctrlKey && e.key === 'Enter') {
+                    if (mod(e) && e.key === 'Enter') {
                       e.preventDefault();
                       void runSql(ws.id);
                     }
                   }}
                 ></textarea>
                 <div class="sql-actions">
-                  <span class="muted">Ctrl+Enter (blok sebagian SQL untuk jalankan seleksi)</span>
+                  <span class="muted">{shortcut('Ctrl+Enter')} (blok sebagian SQL untuk jalankan seleksi)</span>
                   <div class="row-actions">
                     {#if ws.busy}
                       <button class="button destructive small" onclick={() => void cancelActiveQuery(ws.id)}>

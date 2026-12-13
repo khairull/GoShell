@@ -10,6 +10,7 @@
   import type { ApiError, GoShellHighlighter, Preferences, Tab, TerminalEvent } from '../lib/types';
   import { errorText } from '../lib/types';
   import { needsPasteConfirmation, safeLink, autoReply } from '../lib/terminal';
+  import { isMac } from '../lib/platform';
 
   let {
     tab,
@@ -276,7 +277,7 @@
       term?.paste(data);
       term?.focus();
     } catch {
-      onerror('Clipboard tidak dapat dibaca. Gunakan Ctrl+Shift+V.');
+      onerror(isMac ? 'Clipboard tidak dapat dibaca. Coba ⌘V lagi.' : 'Clipboard tidak dapat dibaca. Gunakan Ctrl+Shift+V.');
     }
     context = null;
   }
@@ -464,6 +465,10 @@
       scrollback: 10000,
       allowProposedApi: false,
       convertEol: false,
+      // macOS: Option bertindak sebagai Alt/Meta (Esc+) agar pintasan Alt di Nano/Bash/Emacs berfungsi;
+      // Option+klik memaksa seleksi teks walau aplikasi (htop, mc) memakai mode mouse.
+      macOptionIsMeta: isMac,
+      macOptionClickForcesSelection: isMac,
       theme: colors(terminalTheme),
     });
     fit = new FitAddon();
@@ -520,6 +525,35 @@
     });
     term.attachCustomKeyEventHandler(event => {
       if (event.type !== 'keydown') return true;
+      // macOS: pintasan aplikasi memakai ⌘ (salin/tempel/cari/zoom); Ctrl selalu diteruskan ke terminal.
+      if (isMac && event.metaKey) {
+        const k = event.key.toLowerCase();
+        if (!event.shiftKey && !event.altKey && (k === '+' || k === '=')) {
+          event.preventDefault();
+          onfontsizechange?.(Math.min(22, Number((preferences.fontSize + 1).toFixed(1))));
+        } else if (!event.shiftKey && !event.altKey && k === '-') {
+          event.preventDefault();
+          onfontsizechange?.(Math.max(11, Number((preferences.fontSize - 1).toFixed(1))));
+        } else if (!event.shiftKey && !event.altKey && k === '0') {
+          event.preventDefault();
+          onfontsizechange?.(13.5);
+        } else if (k === 'f') {
+          event.preventDefault();
+          searchOpen = !searchOpen;
+        } else if (!event.shiftKey && k === 'c') {
+          event.preventDefault();
+          if (term?.hasSelection()) void copyClipboard(term.getSelection());
+        } else if (!event.shiftKey && k === 'v') {
+          // Biarkan menu Edit › Paste bawaan memicu event `paste` (ditangani onPaste di bawah); menanganinya di sini
+          // juga berisiko tempelan ganda.
+          return false;
+        } else if (!event.shiftKey && k === 'a') {
+          event.preventDefault();
+          term?.selectAll();
+        }
+        // ⌘ lain (⌘K, ⌘T, ⌘W, ⌘Q, …) milik aplikasi/menu, tidak dikirim ke shell
+        return false;
+      }
       if (event.ctrlKey && !event.shiftKey && !event.altKey && (event.key === '+' || event.key === '=')) {
         event.preventDefault();
         onfontsizechange?.(Math.min(22, Number((preferences.fontSize + 1).toFixed(1))));
@@ -662,7 +696,7 @@
   {:else}
     <div class="terminal-floating-tools" class:recording aria-label="Kontrol terminal">
       {@render recordButton()}
-      <button class="icon-button" aria-label="Cari di terminal" title="Cari · Ctrl+Shift+F" onclick={() => (searchOpen = !searchOpen)}>
+      <button class="icon-button" aria-label="Cari di terminal" title={isMac ? 'Cari · ⌘F' : 'Cari · Ctrl+Shift+F'} onclick={() => (searchOpen = !searchOpen)}>
         <Search size={14} />
       </button>
       {#if tab.state === 'closed' || tab.state === 'error'}

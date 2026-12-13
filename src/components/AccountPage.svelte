@@ -4,6 +4,7 @@
   import { invoke } from '@tauri-apps/api/core';
   import { Cloud, RefreshCw, LogOut, ShieldCheck, ExternalLink, X } from '@lucide/svelte';
   import { errorText } from '../lib/types';
+  import { isMac } from '../lib/platform';
 
   let {
     onerror,
@@ -220,9 +221,12 @@
   <div>
     <strong>Master password tetap di perangkat</strong>
     <span>
-      Hanya vault terenkripsi yang dikirim. Kredensial akun dilindungi melalui Linux Secret Service (GNOME Keyring / KWallet) atau enkripsi XChaCha20-Poly1305 khusus pengguna Linux ini. Sinkronkan melalui tombol di atas atau aktifkan interval otomatis pada Pengaturan.
+      Hanya vault terenkripsi yang dikirim. Kredensial akun dilindungi melalui {isMac ? 'Keychain macOS' : 'Linux Secret Service (GNOME Keyring / KWallet)'} atau enkripsi XChaCha20-Poly1305 khusus pengguna {isMac ? 'Mac' : 'Linux'} ini. Sinkronkan melalui tombol di atas atau aktifkan interval otomatis pada Pengaturan.
     </span>
   </div>
 </div>
 
-<GoogleDrivePanel {onerror} {onchange} {confirm} />
+<!-- macOS: sinkron hanya lewat GoCloud/Nextcloud untuk sementara (docs/RENCANA-MACOS.md) -->
+{#if !isMac}
+  <GoogleDrivePanel {onerror} {onchange} {confirm} />
+{/if}

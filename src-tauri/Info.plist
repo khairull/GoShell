@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Digabung Tauri ke Info.plist bundle macOS. -->
+<plist version="1.0">
+<dict>
+  <!-- macOS 15+: izin "Jaringan Lokal" diminta saat pertama menyambung ke host LAN (SSH/SFTP/DB/Telnet). -->
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>GoShell perlu mengakses jaringan lokal untuk tersambung ke server SSH, SFTP, database, dan perangkat Telnet di LAN Anda.</string>
+  <key>NSHumanReadableCopyright</key>
+  <string>© eLKhair Dev untuk Godigi · MIT</string>
+</dict>
+</plist>
