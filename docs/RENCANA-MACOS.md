@@ -98,6 +98,10 @@ tetap berlaku.
 ## 4. Fase kerja
 
 ### Fase 0 — Infrastruktur build
+- **Sudah:** job GitLab `macos:cross-check` (`.gitlab-ci.yml`) di branch `macos`: Zig 0.17.1 (SHA-256 dipatok) +
+  cargo-zigbuild 0.25.0, `cargo-zigbuild check --locked` untuk aarch64/x86_64-apple-darwin atas `goshell-core`, `goshell`,
+  `goshell-bridge` (semua target termasuk tes). Job Linux (core, frontend, tauri) ikut berjalan di branch ini.
+  Butir GitHub Actions di bawah tetap opsional (hanya bila build `.dmg` otomatis dibutuhkan).
 - Keputusan §7 diambil.
 - Repo GitHub privat + mirror branch `linux` (push dari lokal, atau mirror otomatis GitLab → GitHub).
 - Workflow `.github/workflows/macos.yml`: `cargo test` (core + `src-tauri`), `npm ci && npm run build`,
@@ -198,5 +202,5 @@ Batasan: Touch ID tidak bisa diuji di runner (tidak ada sensor), sehingga hanya 
 - Kunci rilis: memakai kunci rilis Linux yang sama (`release-public-key.pub` sudah tertanam di build); manifest terpisah
   `latest-macos.json`.
 - Build `.dmg` final: di Mac pinjaman (`npm ci && npx tauri build --target universal-apple-darwin`), atau GitHub Actions
-  bila nanti dibutuhkan. Fase 0 (CI) ditunda sampai tahap final.
+  bila nanti dibutuhkan. CI GitLab hanya cek kompilasi silang (`macos:cross-check`), tidak membuat `.dmg`.
 - Fase 6 (Apple Developer) tidak dikerjakan.

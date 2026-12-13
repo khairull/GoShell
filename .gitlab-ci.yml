@@ -1,4 +1,4 @@
-# CI GoShell Linux (branch `linux`) — docs/SARAN-PRIORITAS-RANCANGAN.md §3.3, tindakan L8.
+# CI GoShell Linux (branch `linux`) dan macOS (branch `macos`, docs/RENCANA-MACOS.md Fase 0) — docs/SARAN-PRIORITAS-RANCANGAN.md §3.3, tindakan L8.
 #
 # Prinsip: CI hanya MENGUJI. Tidak ada rahasia di CI (OAuth client Google, kunci rilis); paket .deb, SHA256SUMS
 # dan manifest pembaruan tetap dibuat & ditandatangani lokal (scripts/wsl-build-deb.sh, scripts/rilis-linux.mjs).
@@ -12,6 +12,7 @@ workflow:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
     - if: $CI_COMMIT_BRANCH == "linux"
     - if: $CI_COMMIT_TAG =~ /-linux$/
+    - if: $CI_COMMIT_BRANCH == "macos"
 
 variables:
   CARGO_HOME: $CI_PROJECT_DIR/.cargo-home
@@ -68,3 +69,49 @@ linux:tauri:
     # Biner goshell-bridge untuk uji ujung ke ujung bridge Agen AI (src-tauri/src/agent/bridge.rs)
     - cargo build --locked -p goshell-bridge
     - GOSHELL_BRIDGE_BIN="$PWD/target/debug/goshell-bridge" cargo test --locked -p goshell
+
+# macOS: tanpa runner Mac (dan tanpa Apple Developer), branch `macos` hanya dicek lewat kompilasi silang ke
+# aarch64/x86_64-apple-darwin dengan Zig sebagai linker C (cargo-zigbuild). Ini `cargo check` (tanpa link: SDK Apple
+# tidak tersedia di Linux), jadi kode khusus macOS (cfg target_os = "macos") ikut diperiksa tipe/borrow-nya.
+# Tes Linux di atas tetap berjalan di branch ini. .dmg dibuat di Mac: scripts/mac-build.sh.
+macos:cross-check:
+  stage: test
+  image: rust:1
+  rules:
+    - if: $CI_COMMIT_BRANCH == "macos"
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "macos"
+  variables:
+    ZIG_VERSION: "0.17.1"
+    ZIG_SHA256: "3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a"
+    CARGO_ZIGBUILD_VERSION: "0.25.0"
+    MACOSX_DEPLOYMENT_TARGET: "12.0"
+  cache:
+    key:
+      files:
+        - Cargo.lock
+      prefix: rust-macos
+    paths:
+      - .cargo-home/registry/
+      - .cargo-home/git/
+      - .cargo-home/bin/
+      - .zig/
+      - target/
+  before_script:
+    - export PATH="$CARGO_HOME/bin:$PWD/.zig:$PATH"
+    - |
+      if [ "$(.zig/zig version 2>/dev/null)" != "$ZIG_VERSION" ]; then
+        f="zig-x86_64-linux-$ZIG_VERSION.tar.xz"
+        curl -sSfLO "https://ziglang.org/download/$ZIG_VERSION/$f"
+        echo "$ZIG_SHA256  $f" | sha256sum -c -
+        rm -rf .zig && tar -xf "$f" && mv "zig-x86_64-linux-$ZIG_VERSION" .zig && rm "$f"
+      fi
+    - zig version
+    - cargo-zigbuild --version | grep -qF "$CARGO_ZIGBUILD_VERSION" || cargo install --locked "cargo-zigbuild@$CARGO_ZIGBUILD_VERSION"
+    - rustup target add aarch64-apple-darwin x86_64-apple-darwin
+  script:
+    - mkdir -p dist && [ -f dist/index.html ] || echo '<!doctype html><html><body></body></html>' > dist/index.html
+    - |
+      for t in aarch64-apple-darwin x86_64-apple-darwin; do
+        echo "=== $t ==="
+        cargo-zigbuild check --locked --target "$t" -p goshell-core -p goshell -p goshell-bridge --all-targets
+      done
