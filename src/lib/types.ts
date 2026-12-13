@@ -308,6 +308,8 @@ export interface Preferences {
   highlightMode: HighlightMode;
   autoSudo: boolean;
   idleLockMinutes: number;
+  /** macOS: kunci vault saat layar Mac dikunci (src-tauri/src/macscreen.rs) */
+  lockOnScreenLock: boolean;
   revealDurationSeconds: number;
 }
 
@@ -322,6 +324,7 @@ export const defaultPreferences: Preferences = {
   highlightMode: 'full',
   autoSudo: true,
   idleLockMinutes: 15,
+  lockOnScreenLock: true,
   revealDurationSeconds: 60,
 };
 

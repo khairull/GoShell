@@ -48,7 +48,7 @@ serialport = { version = "4.10", default-features = false }
 security-framework = "3"
 objc2 = "0.6"
 block2 = "0.6"
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSError"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSString", "NSError", "NSNotification", "NSDistributedNotificationCenter", "NSOperation"] }
 objc2-local-authentication = { version = "0.3", default-features = false, features = ["std", "block2", "LAContext"] }
 
 [target.'cfg(windows)'.dependencies]

@@ -15,6 +15,8 @@ mod keystore;
 mod local;
 #[cfg(target_os = "macos")]
 mod macmenu;
+#[cfg(target_os = "macos")]
+mod macscreen;
 mod monitor;
 mod recordings;
 mod serial;
@@ -85,6 +87,9 @@ fn main() {
                     });
                 }
             }
+            // macOS: layar dikunci → antarmuka mengunci vault (preferensi lockOnScreenLock)
+            #[cfg(target_os = "macos")]
+            macscreen::watch(app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

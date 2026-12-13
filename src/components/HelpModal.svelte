@@ -20,7 +20,7 @@
         isMac
           ? 'Anda dapat mengaktifkan pembuka cepat lewat Keychain macOS (dikonfirmasi Touch ID atau password Mac)'
           : 'Anda dapat mengaktifkan pembuka cepat lewat Keyring Sistem Linux (GNOME Keyring / KWallet)'
-      } dan Auto-Lock saat idle di Pengaturan.`,
+      } dan Auto-Lock saat idle di Pengaturan.${isMac ? '\n• Vault otomatis terkunci saat layar Mac dikunci (⌃⌘Q, Mac tidur, ganti pengguna); dapat dimatikan di Pengaturan.' : ''}`,
     },
     {
       id: 'ssh',

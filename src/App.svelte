@@ -705,6 +705,9 @@
       listen<string>('agent-flash', e => notify(e.payload, 'success')),
       listen('agent-changed', () => void refreshAgents()),
       listen<string>('goshell-menu', e => void menuAction(e.payload)),
+      listen('os-screen-locked', () => {
+        if (unlocked && preferences.lockOnScreenLock) void lock();
+      }),
     ];
     return () => offs.forEach(p => void p.then(off => off()));
   });
@@ -1083,6 +1086,7 @@
           idleLockMinutes: [0, 5, 15, 30, 60].includes(Number(saved.idleLockMinutes))
             ? Number(saved.idleLockMinutes)
             : 0,
+          lockOnScreenLock: saved.lockOnScreenLock !== false,
           revealDurationSeconds: [15, 30, 60, 300, 900].includes(Number(saved.revealDurationSeconds))
             ? Number(saved.revealDurationSeconds)
             : 60,
@@ -2074,6 +2078,12 @@
                   <option value={60}>Setelah 60 menit</option>
                 </select>
               </div>
+              {#if isMac}
+                <div class="setting-row">
+                  <div><strong>Kunci saat layar Mac dikunci</strong><p>Vault ikut terkunci saat layar dikunci (⌃⌘Q, Mac tidur, ganti pengguna). Sesi yang terbuka ditutup.</p></div>
+                  <input type="checkbox" class="switch" aria-label="Kunci vault saat layar Mac dikunci" bind:checked={preferences.lockOnScreenLock} />
+                </div>
+              {/if}
               <div class="setting-row">
                 <div><strong>Lama kata sandi terlihat</strong><p>Otomatis disembunyikan setelah verifikasi Master Password (5× salah = jeda 30 dtk).</p></div>
                 <select aria-label="Durasi tampil kata sandi" bind:value={preferences.revealDurationSeconds}>
