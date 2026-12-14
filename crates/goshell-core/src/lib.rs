@@ -14,6 +14,7 @@ mod release;
 mod server_info;
 mod sftp;
 mod shell;
+mod shot;
 pub mod ssh;
 mod sync;
 mod team;
@@ -38,6 +39,10 @@ pub use server_info::{
     DiskInfo, ServerInfo, ServerMonitor, ServerSample, ServerUpdateInfo, check_server_updates,
 };
 pub use sftp::{RemoteEntry, ResumePlan, SftpClient, TransferProgress};
+pub use shot::{
+    SHOT_EXTENSION, ShotData, ShotMeta, shot_expired, shot_export_name, shot_id_valid, shot_list, shot_new_path,
+    shot_path,
+};
 pub use shell::{ShellEvent, ShellListener, ShellOptions, ShellSession};
 pub use ssh::{
     AuthPrompt, AuthRequest, InteractiveAuth, JumpTarget, SshTarget, key_fingerprint,

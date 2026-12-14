@@ -2463,6 +2463,7 @@ dependencies = [
 name = "goshell-core"
 version = "0.8.6"
 dependencies = [
+ "aes-gcm 0.10.3",
  "argon2",
  "base64 0.22.1",
  "chacha20poly1305",
