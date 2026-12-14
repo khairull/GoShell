@@ -459,7 +459,11 @@ pub async fn shot_save_edit(state: State<'_, Runtime>, req: EditReq) -> ApiResul
 #[tauri::command]
 pub fn shot_settings(state: State<'_, Runtime>) -> ApiResult<Value> {
     let s = settings(&state);
-    Ok(json!({ "settings": s, "reportRoot": path_str(&report_root(&s)) }))
+    Ok(json!({
+        "settings": s,
+        "reportRoot": path_str(&report_root(&s)),
+        "defaultRoot": path_str(&default_report_root()),
+    }))
 }
 
 #[tauri::command]
@@ -501,10 +505,14 @@ fn documents_dir() -> PathBuf {
     home.join("Documents")
 }
 
+fn default_report_root() -> PathBuf {
+    documents_dir().join("GoShell").join("Laporan")
+}
+
 pub fn report_root(s: &ShotSettings) -> PathBuf {
     match &s.report_dir {
         Some(d) => PathBuf::from(d),
-        None => documents_dir().join("GoShell").join("Laporan"),
+        None => default_report_root(),
     }
 }
 

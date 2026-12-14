@@ -31,8 +31,9 @@ Seluruh perubahan penting untuk **GoShell Linux** (`id.my.elkhair.goshell`) dica
 - Audit: `screenshot.take/redact/delete/export/cleanup`, `report.create`, `ai.screenshot.list/read/take`.
 - Tes: `screenshots::{report,snap}::tests`, `screenshots::tests`, `agent::hub_shots::tests`,
   `agent::hub::tests::skrinsut_daftar_ambil_dan_potret_tab_milik_agen`, `launcher::tests::prompt_awal_laporan_per_agen`
-  (`cargo test -p goshell`: 79 lulus). Diuji di aplikasi (WSLg): potret tampilan/jendela/terminal, galeri, samarkan,
-  catatan, salin ke clipboard, laporan sederhana, audit. Alat MCP baru diuji dengan tes hub (belum dengan CLI agen sungguhan).
+  (`cargo test -p goshell` dengan `GOSHELL_BRIDGE_BIN`: 79 lulus). Diuji di aplikasi (WSLg): potret tampilan/jendela/terminal,
+  galeri, catatan, samarkan, potong, salin ke clipboard (manual dan otomatis), ekspor PNG lewat dialog GTK, pengaturan (path
+  relatif ditolak), laporan sederhana, audit. Alat MCP baru diuji dengan tes hub (belum dengan CLI agen sungguhan).
 
 ### Diperbaiki — auto-isi password sudo di Ubuntu 25.10+/26.04 (sudo-rs) (`src-tauri/src/sudo_guard.rs`)
 - Ubuntu 25.10+ memakai sudo-rs. Prompt-nya `[sudo: authenticate] Password:` (tanpa nama user), sehingga sebelumnya tidak dikenali

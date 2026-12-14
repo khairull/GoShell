@@ -72,6 +72,7 @@
   let settingsOpen = $state(false);
   let settings = $state<ShotSettings>({ retentionDays: 90, maxTotalMb: 1024, autoCopy: false, reportDir: null });
   let reportRoot = $state('');
+  let defaultRoot = $state('');
   // laporan
   let reportOpen = $state(false);
   let report = $state({ kind: 'pekerjaan', title: '', note: '', creator: '' });
@@ -334,9 +335,10 @@
 
   async function loadSettings() {
     try {
-      const r = await invoke<{ settings: ShotSettings; reportRoot: string }>('shot_settings');
+      const r = await invoke<{ settings: ShotSettings; reportRoot: string; defaultRoot: string }>('shot_settings');
       settings = r.settings;
       reportRoot = r.reportRoot;
+      defaultRoot = r.defaultRoot;
     } catch (e) {
       onerror(errorText(e));
     }
@@ -562,8 +564,8 @@
         <label>Masa simpan (hari, 0 = selamanya)<input type="number" min="0" max="3650" bind:value={settings.retentionDays} /></label>
         <label>Batas total folder (MB, 0 = tanpa batas)<input type="number" min="0" bind:value={settings.maxTotalMb} /></label>
         <label class="check-label"><input type="checkbox" bind:checked={settings.autoCopy} />Salin otomatis ke clipboard setiap mengambil skrinsut</label>
-        <label>Folder laporan<input placeholder={reportRoot} value={settings.reportDir ?? ''} oninput={e => (settings.reportDir = (e.target as HTMLInputElement).value)} /></label>
-        <p class="field-hint">Kosongkan untuk memakai {reportRoot}. Skrinsut terlama dihapus otomatis bila melewati masa simpan atau batas total.</p>
+        <label>Folder laporan<input placeholder={defaultRoot} value={settings.reportDir ?? ''} oninput={e => (settings.reportDir = (e.target as HTMLInputElement).value)} /></label>
+        <p class="field-hint">Kosongkan untuk memakai {defaultRoot}. Skrinsut terlama dihapus otomatis bila melewati masa simpan atau batas total.</p>
       </div>
       <div class="modal-footer">
         <button class="button secondary" type="button" onclick={() => (settingsOpen = false)}>Batal</button>

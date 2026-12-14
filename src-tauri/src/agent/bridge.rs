@@ -756,7 +756,8 @@ mod tests {
             .collect();
         assert_eq!(lines.len(), 3);
         assert_eq!(lines[0]["result"]["serverInfo"]["name"], "goshell");
-        assert_eq!(lines[1]["result"]["tools"].as_array().unwrap().len(), 4);
+        // 4 alat dasar + 3 alat skrinsut (hub_shots)
+        assert_eq!(lines[1]["result"]["tools"].as_array().unwrap().len(), 7);
         assert_eq!(
             lines[2]["result"]["content"][0]["text"],
             "claude:status_tab:{\"tab_id\":\"t1\"}"
