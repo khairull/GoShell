@@ -621,6 +621,18 @@
           "markdownDescription": "Enables the release_config_export command without any pre-configured scope."
         },
         {
+          "description": "Enables the report_create command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-report-create",
+          "markdownDescription": "Enables the report_create command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the report_open_folder command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-report-open-folder",
+          "markdownDescription": "Enables the report_open_folder command without any pre-configured scope."
+        },
+        {
           "description": "Enables the serial_ports command without any pre-configured scope.",
           "type": "string",
           "const": "allow-serial-ports",
@@ -697,6 +709,72 @@
           "type": "string",
           "const": "allow-sftp-write-text",
           "markdownDescription": "Enables the sftp_write_text command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the shot_agent_reply command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-shot-agent-reply",
+          "markdownDescription": "Enables the shot_agent_reply command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the shot_capture command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-shot-capture",
+          "markdownDescription": "Enables the shot_capture command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the shot_copy command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-shot-copy",
+          "markdownDescription": "Enables the shot_copy command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the shot_delete command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-shot-delete",
+          "markdownDescription": "Enables the shot_delete command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the shot_export command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-shot-export",
+          "markdownDescription": "Enables the shot_export command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the shot_note command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-shot-note",
+          "markdownDescription": "Enables the shot_note command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the shot_open command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-shot-open",
+          "markdownDescription": "Enables the shot_open command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the shot_save_edit command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-shot-save-edit",
+          "markdownDescription": "Enables the shot_save_edit command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the shot_settings command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-shot-settings",
+          "markdownDescription": "Enables the shot_settings command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the shot_settings_save command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-shot-settings-save",
+          "markdownDescription": "Enables the shot_settings_save command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the shots_list command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-shots-list",
+          "markdownDescription": "Enables the shots_list command without any pre-configured scope."
         },
         {
           "description": "Enables the snippet_delete command without any pre-configured scope.",
@@ -1425,6 +1503,18 @@
           "markdownDescription": "Denies the release_config_export command without any pre-configured scope."
         },
         {
+          "description": "Denies the report_create command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-report-create",
+          "markdownDescription": "Denies the report_create command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the report_open_folder command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-report-open-folder",
+          "markdownDescription": "Denies the report_open_folder command without any pre-configured scope."
+        },
+        {
           "description": "Denies the serial_ports command without any pre-configured scope.",
           "type": "string",
           "const": "deny-serial-ports",
@@ -1501,6 +1591,72 @@
           "type": "string",
           "const": "deny-sftp-write-text",
           "markdownDescription": "Denies the sftp_write_text command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the shot_agent_reply command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-shot-agent-reply",
+          "markdownDescription": "Denies the shot_agent_reply command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the shot_capture command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-shot-capture",
+          "markdownDescription": "Denies the shot_capture command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the shot_copy command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-shot-copy",
+          "markdownDescription": "Denies the shot_copy command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the shot_delete command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-shot-delete",
+          "markdownDescription": "Denies the shot_delete command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the shot_export command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-shot-export",
+          "markdownDescription": "Denies the shot_export command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the shot_note command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-shot-note",
+          "markdownDescription": "Denies the shot_note command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the shot_open command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-shot-open",
+          "markdownDescription": "Denies the shot_open command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the shot_save_edit command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-shot-save-edit",
+          "markdownDescription": "Denies the shot_save_edit command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the shot_settings command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-shot-settings",
+          "markdownDescription": "Denies the shot_settings command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the shot_settings_save command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-shot-settings-save",
+          "markdownDescription": "Denies the shot_settings_save command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the shots_list command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-shots-list",
+          "markdownDescription": "Denies the shots_list command without any pre-configured scope."
         },
         {
           "description": "Denies the snippet_delete command without any pre-configured scope.",

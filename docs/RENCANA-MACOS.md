@@ -29,6 +29,7 @@ Sudah di branch `macos`:
 | Kamus CLI | `cli_dict.rs`, `CliDictionary.svelte` | Kategori "macOS & Homebrew" (24 entri) hanya di build macOS |
 | Menu bar | `macmenu.rs` (baru), `main.rs`, `App.svelte`, `UpdaterPanel.svelte` | Menu Indonesia: GoShell (Tentang, Pengaturan… ⌘,, Periksa Pembaruan…, Sembunyikan, Keluar), Berkas (Shell Lokal Baru, Kunci Vault), Edit, Tampilan (Layar Penuh), Jendela, Bantuan (Panduan). Tanpa "Tutup Jendela" ⌘W agar sesi tidak tertutup |
 | Jendela & Dock | `main.rs`, `macmenu.rs`, `HelpModal.svelte` | Tombol tutup menyembunyikan jendela (sesi tetap jalan), klik Dock/instans kedua/item menu memunculkan lagi, ⌘Q menutup semua sesi lewat `RunEvent::Exit` |
+| Skrinsut (tahap 4) | dari branch linux (`64a3c25` core `.gsshot`, `fb0c754` UI/galeri/laporan/MCP) + `macsnap.rs` (baru), `screenshots/snap.rs`, `Cargo.toml` | Potret lewat `WKWebView takeSnapshotWithConfiguration` (tanpa izin Screen Recording), salin gambar lewat `NSPasteboard` (`public.png`), pintasan ⌘⇧S / ⌘⇧⌥S (Snippets pindah ke ⌘⇧P), laporan dibuka dengan `open` |
 | Kunci saat layar dikunci | `macscreen.rs` (baru), `main.rs`, `Cargo.toml` (fitur objc2-foundation), `App.svelte`, `types.ts`, `HelpModal.svelte` | Notifikasi `com.apple.screenIsLocked` → event `os-screen-locked` → vault dikunci bila preferensi "Kunci saat layar Mac dikunci" aktif (bawaan: aktif) |
 | X11 forwarding | `goshell-core/forwarding_client.rs`, `config.rs`, `X11Settings.svelte` | X server lokal lewat socket Unix `/tmp/.X11-unix/X<n>` lalu TCP (Linux ikut diuntungkan: Xorg/Xwayland bawaan tidak membuka TCP); XQuartz: socket launchd dari `$DISPLAY` (`/private/tmp/com.apple.launchd.…/org.xquartz:0`, menyalakan XQuartz otomatis) dicoba lebih dulu, `/opt/X11/bin/xauth`, display dari socket bila `$DISPLAY` tidak diwarisi |
 
@@ -186,6 +187,10 @@ Batasan: Touch ID tidak bisa diuji di runner (tidak ada sensor), sehingga hanya 
 10. X11: pasang XQuartz, buka host dengan X11 forwarding aktif, jalankan `xeyes`/`xclock` di server. Periksa
     dua jalur: (a) XQuartz belum berjalan, GoShell dibuka dari Dock → `xclock` menyalakan XQuartz lewat socket launchd;
     (b) XQuartz sudah berjalan → tetap tampil. Bila (a) gagal, catat `echo $DISPLAY` dan `ls -l /tmp/.X11-unix` di Mac.
+11. Skrinsut: ⌘⇧S di halaman Hosts (tampilan), di terminal (gambar + teks tersaring), ⌘⇧⌥S (seluruh jendela) → tidak ada
+    dialog izin Screen Recording; galeri Logs → Skrinsut: buka, samarkan/potong, salin (tempel di Pratinjau/Notes),
+    ekspor PNG, laporan sederhana → macOS meminta izin folder Dokumen sekali (teks dari `NSDocumentsFolderUsageDescription`), lalu
+    Finder membuka ~/Documents/GoShell/Laporan/…; gambar tajam di layar Retina.
 
 ## 6. Konsekuensi tanpa akun Apple Developer
 

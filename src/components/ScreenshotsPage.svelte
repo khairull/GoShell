@@ -20,6 +20,7 @@
     Bot,
   } from '@lucide/svelte';
   import Modal from './Modal.svelte';
+  import { isMac, shortcut } from '../lib/platform';
   import { errorText, bytes } from '../lib/types';
   import type { AgentCatalog } from '../lib/agent';
   import {
@@ -453,8 +454,8 @@
   </div>
 </div>
 <p class="field-hint">
-  Ambil skrinsut dengan ikon kamera di bilah atas atau <kbd>Ctrl+Shift+S</kbd> (tampilan/terminal aktif),
-  <kbd>Ctrl+Shift+Alt+S</kbd> (seluruh jendela). Berkas terenkripsi dengan kunci vault · {shots.length} berkas · {bytes(total)}
+  Ambil skrinsut dengan ikon kamera di bilah atas atau <kbd>{shortcut('Ctrl+Shift+S')}</kbd> (tampilan/terminal aktif),
+  <kbd>{isMac ? '⌘+Shift+⌥+S' : 'Ctrl+Shift+Alt+S'}</kbd> (seluruh jendela). Berkas terenkripsi dengan kunci vault · {shots.length} berkas · {bytes(total)}
   · simpan {settings.retentionDays ? `${settings.retentionDays} hari` : 'selamanya'}{settings.maxTotalMb ? `, maks ${settings.maxTotalMb} MB` : ''}.
 </p>
 

@@ -1621,7 +1621,7 @@
           <button
             class="icon-button"
             aria-label="Skrinsut"
-            title="Skrinsut (Ctrl+Shift+S) — terminal aktif atau tampilan ini; panah untuk pilihan lain"
+            title={shortcut('Skrinsut (Ctrl+Shift+S) — terminal aktif atau tampilan ini; panah untuk pilihan lain')}
             disabled={shotBusy}
             onclick={() => void takeShot(page === 'terminal' && activeTab ? 'terminal' : 'tampilan')}
           >

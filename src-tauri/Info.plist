@@ -6,6 +6,9 @@
   <!-- macOS 15+: izin "Jaringan Lokal" diminta saat pertama menyambung ke host LAN (SSH/SFTP/DB/Telnet). -->
   <key>NSLocalNetworkUsageDescription</key>
   <string>GoShell perlu mengakses jaringan lokal untuk tersambung ke server SSH, SFTP, database, dan perangkat Telnet di LAN Anda.</string>
+  <!-- Laporan skrinsut ditulis ke ~/Documents/GoShell/Laporan: macOS meminta izin folder Dokumen sekali. -->
+  <key>NSDocumentsFolderUsageDescription</key>
+  <string>GoShell menyimpan laporan skrinsut di folder Dokumen (GoShell/Laporan).</string>
   <key>NSHumanReadableCopyright</key>
   <string>© eLKhair Dev untuk Godigi · MIT</string>
 </dict>

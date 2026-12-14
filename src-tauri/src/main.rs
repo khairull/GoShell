@@ -17,6 +17,8 @@ mod local;
 mod macmenu;
 #[cfg(target_os = "macos")]
 mod macscreen;
+#[cfg(target_os = "macos")]
+mod macsnap;
 mod monitor;
 mod recordings;
 mod screenshots;

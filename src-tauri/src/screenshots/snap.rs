@@ -15,6 +15,8 @@ pub struct SnapRect {
 
 /// Area piksel gambar (dibulatkan & dipotong ke batas gambar) untuk `rect` CSS pada skala `scale`
 /// (piksel gambar per piksel CSS). `None` bila area kosong / di luar gambar.
+// macOS memotong lewat WKSnapshotConfiguration.rect (crate::macsnap), jadi hanya Linux yang memakainya
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub fn pixel_rect(
     rect: &SnapRect,
     scale: f64,
@@ -120,7 +122,15 @@ pub async fn copy_png<R: tauri::Runtime>(
         .map_err(|_| "Clipboard tidak tersedia".to_string())?
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "macos")]
+pub async fn copy_png<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    png: Vec<u8>,
+) -> Result<(), String> {
+    crate::macsnap::copy_png(app, png).await
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 pub async fn copy_png<R: tauri::Runtime>(
     _app: &tauri::AppHandle<R>,
     _png: Vec<u8>,

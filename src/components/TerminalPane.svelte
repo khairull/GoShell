@@ -591,7 +591,7 @@
       }
       if (event.ctrlKey && event.shiftKey && event.key === 'Enter') return false;
       // Ctrl+Shift+S (+Alt) = skrinsut (ditangani App); tanpa ini xterm mengirim Ctrl+S (XOFF) ke shell
-      if (event.ctrlKey && event.shiftKey && ['k', 's', 'h', 'p'].includes(event.key.toLowerCase())) return false;
+      if (!isMac && event.ctrlKey && event.shiftKey && ['k', 's', 'h', 'p'].includes(event.key.toLowerCase())) return false;
       if (event.ctrlKey && event.shiftKey && event.key.toLowerCase() === 'f') {
         event.preventDefault();
         searchOpen = !searchOpen;
