@@ -6,6 +6,8 @@ Seluruh perubahan penting untuk **GoShell Linux** (`id.my.elkhair.goshell`) dica
 
 ## [Belum dirilis]
 
+## [0.8.7-linux] — 2026-12-15
+
 ### Ditambahkan — Skrinsut terenkripsi + laporan (`src-tauri/src/screenshots/`, `ScreenshotsPage.svelte`)
 - Port Skrinsut tahap 4 dari branch windows (`docs/RENCANA-SKRINSUT.md`). Ikon kamera di bilah atas memotret sesuai
   konteks: terminal aktif di halaman Terminal, selain itu tampilan halaman. Panah di sebelahnya: tampilan, seluruh jendela,
