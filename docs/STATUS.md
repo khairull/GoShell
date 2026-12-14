@@ -1,4 +1,4 @@
-# Status Implementasi — GoShell v0.9.0 (core 1.2.0)
+# Status Implementasi — GoShell v0.9.2 (core 1.3.0)
 
 Diperbarui: 2026-12-14. Legenda: ✅ selesai & teruji · 🟡 terkompilasi, **belum diuji end-to-end** · ⬜ belum dikerjakan
 
@@ -6,13 +6,13 @@ Microsoft Store: **GoShell SSH Client** (`9NLMVVDMN0VZ`) — v0.7.7 terbit; v0.8
 
 > **Evaluasi tiga platform (2026-12-10):** saran prioritas & rancangan lintas Windows/Android/Linux (kompatibilitas vault & schema 4, penyatuan core, CI GitLab, rilis bertanda tangan, paritas fitur) ada di [SARAN-PRIORITAS-RANCANGAN.md](SARAN-PRIORITAS-RANCANGAN.md); hasil uji kompatibilitas vault di [UJI-KOMPAT-VAULT.md](UJI-KOMPAT-VAULT.md).
 
-### Belum dirilis — Perbaikan (Windows, 2026-12-14)
+### v0.9.2 — Perbaikan (Windows, 2026-12-14)
 | Item | Status | Catatan |
 |---|---|---|
 | **Isi password sudo otomatis di Ubuntu 25.10+/26.04 (sudo-rs)** | ✅ C# 110/110 | sudo-rs memakai prompt `[sudo: authenticate] Password:` (tanpa nama user) dan pesan gagal "Authentication failed" — dulu tidak dikenali `Terminal/SudoGuard.cs`. Kini diisi otomatis dari prompt `user@host` asli; nama user lain tetap ditolak; berhenti setelah password ditolak. Belum diuji ke server Ubuntu 26 sungguhan |
 | **Tab agen tidak berkedip; menu agen tanpa klik kanan** | ✅ uji demo | Mulai/selesai perintah agen tidak lagi menggambar ulang baris tab (event ringan `agent`): ikon/tooltip diperbarui di tempat, menu klik kanan yang terbuka tidak tertutup. Ikon agen di tab bisa diklik (Kembalikan ke agen / Batalkan perintah / Hentikan agen); bilah mengambang kanan atas saat tab diambil alih (tidak mengubah ukuran terminal agar gema pembungkus tidak digambar ulang ConPTY); halaman Agen AI punya tombol per server |
 
-### Belum dirilis — Skrinsut tahap 1–3 (Windows, 2026-12-14)
+### v0.9.2 — Skrinsut tahap 1–3 (Windows, 2026-12-14)
 | Item | Status | Catatan |
 |---|---|---|
 | **Tombol kamera + skrinsut terenkripsi** ([RENCANA-SKRINSUT.md](RENCANA-SKRINSUT.md) §11.1) | ✅ C# 100/100, uji demo | Ikon kamera di title bar (semua menu): klik = terminal aktif / tampilan ini, menu panah = tampilan, seluruh jendela, terminal, salin ke clipboard, galeri. `Ctrl+Shift+S` (+Alt = jendela), juga dari dalam terminal dan menu klik kanan terminal. Tanpa Windows.Graphics.Capture → tidak ada kapabilitas baru di build Store. Berkas `.gsshot` (AES-256-GCM, kunci turunan `recording_key`) di `LocalDir\screenshots\yyyy-MM`; skrinsut terminal menyimpan teks layar tersaring `SecretRedact`. Galeri: lihat, catatan, salin gambar/teks, ekspor PNG (peringatan), hapus. Tidak menyentuh core/format vault |
