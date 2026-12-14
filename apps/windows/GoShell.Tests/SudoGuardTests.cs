@@ -196,6 +196,38 @@ Test("gema perintah datang terlambat → tetap diisi", () =>
     Eq(SudoVerdict.Fill, g.OnOutput("u" + SudoPrompt));
 });
 
+Test("sudo-rs (Ubuntu 26.04): \"[sudo: authenticate] Password:\" → isi otomatis", () =>
+{
+    var g = New();
+    g.OnInput("sudo su\r", Home + "sudo su");
+    Eq(SudoVerdict.Fill, g.OnOutput("\r\n[sudo: authenticate] Password: "));
+    Eq(true, g.PromptStillWaiting(), "prompt masih menunggu");
+});
+
+Test("sudo-rs dengan nama user lain → tidak diisi", () =>
+{
+    var g = New();
+    g.OnInput("sudo su\r", Home + "sudo su");
+    Eq(SudoVerdict.OtherUser, g.OnOutput("\r\n[sudo: authenticate] Password for bob: "));
+});
+
+Test("sudo-rs dari prompt asing → tanya dulu", () =>
+{
+    var g = New();
+    g.OnInput("sudo su\r", "admin@db02:~$ sudo su");
+    Eq(SudoVerdict.Confirm, g.OnOutput("\r\n[sudo: authenticate] Password: "));
+});
+
+Test("sudo-rs password salah → berhenti, tidak mengisi ulang", () =>
+{
+    var g = New();
+    g.OnInput("sudo su\r", Home + "sudo su");
+    Eq(SudoVerdict.Fill, g.OnOutput("\r\n[sudo: authenticate] Password: "));
+    g.MarkFilled();
+    clock += TimeSpan.FromSeconds(5);
+    Eq(SudoVerdict.None, g.OnOutput("********\r\nsudo: Authentication failed, try again.\r\n[sudo: authenticate] Password: "));
+});
+
 Test("prompt sudo bahasa Indonesia", () =>
 {
     var g = New();

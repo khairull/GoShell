@@ -52,6 +52,18 @@ internal sealed class ShellPage : Grid
     private readonly Border _dictPanel = new() { Visibility = Visibility.Collapsed };
     /// <summary>Banner pembaruan Microsoft Store (Core/StoreUpdate.cs), di bawah strip tab.</summary>
     private readonly Border _updateBanner = new() { Visibility = Visibility.Collapsed };
+    // AGEN-AI: bilah "tab ini diambil alih" + tombol Kembalikan ke agen (tanpa harus klik kanan tab)
+    private readonly Border _agentBanner = new() { Visibility = Visibility.Collapsed };
+    private string? _agentBannerKey;
+    /// <summary>AGEN-AI: bagian tab yang berubah saat agen mulai/selesai menjalankan perintah (diperbarui di tempat).</summary>
+    private sealed class AgentTabParts
+    {
+        public required Border Host;
+        public required Button Chip;
+        public required string BaseTip;
+        public AgentHub.TabMark Shown;
+    }
+    private readonly Dictionary<Guid, AgentTabParts> _agentParts = [];
     private ProgressBar? _updateBar;
     private TextBlock? _updateDetail;
     private string? _updateKey;
@@ -77,7 +89,12 @@ internal sealed class ShellPage : Grid
         ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
         SetColumn(_sidebar, 0);
-        var body = new Grid { Children = { _content, _terminals, _serverPanel, _dictPanel } };
+        // AGEN-AI: bilah ambil alih MENGAMBANG di atas terminal — bila ikut tata letak, ukuran terminal berubah dan ConPTY
+        // menggambar ulang layar (gema pembungkus perintah agen yang disembunyikan ikut muncul)
+        _agentBanner.HorizontalAlignment = HorizontalAlignment.Right;
+        _agentBanner.VerticalAlignment = VerticalAlignment.Top;
+        _agentBanner.Margin = new Thickness(0, 8, 22, 0);
+        var body = new Grid { Children = { _content, _terminals, _serverPanel, _dictPanel, _agentBanner } };
         body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         body.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         body.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -150,6 +167,7 @@ internal sealed class ShellPage : Grid
             case "serverinfo": RenderTabs(); RenderServerPanel(); break;
             case "dictionary": RenderTabs(); RenderDictionaryPanel(); break;
             case "session": RenderTabs(); break;
+            case "agent": UpdateAgentMarks(); break;
             case "editing": RenderInspector(); break;
             case "toast": RenderToast(); break;
             case StoreUpdate.ChangedEvent: RenderUpdateBanner(); break;
@@ -365,6 +383,8 @@ internal sealed class ShellPage : Grid
 
     private void RenderTabs()
     {
+        _agentParts.Clear();
+        RenderAgentBanner();
         var home = TabChip(M.ActiveSessionId == null, Ui.Icon(G.Apps, 13), M.ShowHome, null);
         ToolTipService.SetToolTip(home, "Daftar host (Ctrl+Shift+0)");
         var tabs = Ui.Row(6);
@@ -518,8 +538,9 @@ internal sealed class ShellPage : Grid
         };
         if (s.State is TerminalSession.Status.Connecting or TerminalSession.Status.Reconnecting && !s.IsLocal) Ui.Pulse(dot);
         var agentMark = AgentHub.Enabled ? AgentHub.Mark(s, M.Sessions) : null; // AGEN-AI
-        UIElement mark = agentMark is { IsAgentTab: true } am0
-            ? Ui.Icon(G.Robot, 12, Theme.Brush(am0.Color)).With(i => { if (am0.Busy) Ui.Pulse(i); })
+        // AGEN-AI: ikon agen bisa diklik (menu agen tanpa klik kanan); dibungkus Border agar bisa diganti di tempat
+        Border? agentHost = agentMark is { } amh ? new Border { Child = AgentIcon(s, amh) } : null;
+        UIElement mark = agentMark is { IsAgentTab: true } ? agentHost!
             : s.IsLocal ? Ui.Icon(G.Terminal, 11, active ? Theme.Text : Theme.Text2) : dot;
         if (M.Broadcast && M.ActiveSession is { } src && (s.Id == src.Id || M.BroadcastTargets(src).Contains(s)))
             mark = Ui.Row(4, mark, Ui.Icon("", 10, Theme.Brush(Theme.Orange)));
@@ -527,9 +548,7 @@ internal sealed class ShellPage : Grid
         if (s.Recording) mark = Ui.Row(4, mark, new Border { Width = 7, Height = 7, CornerRadius = new CornerRadius(4), Background = Theme.Brush("#E5484D") }.With(b => ToolTipService.SetToolTip(b, $"Merekam ke {s.RecordingPath}")));
         var title = Ui.Text(agentMark?.Title ?? s.Title, 12, FontWeights.Medium, active ? Theme.Text : Theme.Text2).With(t => t.MaxWidth = 150);
         // AGEN-AI: tab server yang dikendalikan agen — penanda kecil sesudah judul (robot / tangan bila diambil alih)
-        UIElement? agentTag = agentMark is { IsAgentTab: false } am1
-            ? Ui.Icon(am1.TakenOver ? G.Person : G.Robot, 10, Theme.Brush(am1.TakenOver ? Theme.Orange : am1.Color)).With(i => { if (am1.Busy) Ui.Pulse(i); })
-            : null;
+        UIElement? agentTag = agentMark is { IsAgentTab: false } ? agentHost : null;
         var close = Ui.IconBtn(G.Close, "Tutup tab (Ctrl+Shift+W)", () => M.Close(s), size: 8);
         close.Padding = new Thickness(4);
         close.Opacity = active ? 1 : 0.5;
@@ -537,8 +556,10 @@ internal sealed class ShellPage : Grid
             + (string.IsNullOrEmpty(s.ReconnectInfo) ? "" : $"  ·  {s.ReconnectInfo}")
             + (index < 9 ? $"  ·  Ctrl+Shift+{index + 1}" : "");
         if (s.IsLocal) tip = s.Local!.Name + (index < 9 ? $"  ·  Ctrl+Shift+{index + 1}" : "");
+        var baseTip = tip;
         if (agentMark is { } am2) tip = am2.Tip + "\n" + tip;
         var chip = TabChip(active, Ui.Row(7, mark, title, agentTag, close), () => M.Activate(s), tip);
+        if (agentMark is { } am4) _agentParts[s.Id] = new AgentTabParts { Host = agentHost!, Chip = chip, BaseTip = baseTip, Shown = am4 };
         if (agentMark is { } am3) { chip.BorderBrush = Theme.Brush(am3.Color, active ? 0.9 : 0.6); chip.BorderThickness = new Thickness(0, 0, 0, 2); } // AGEN-AI: garis bawah warna agen
         var menu = new MenuFlyout();
         void Item(string t, Action a) { var i = new MenuFlyoutItem { Text = t }; i.Click += (_, _) => a(); menu.Items.Add(i); }
@@ -572,23 +593,123 @@ internal sealed class ShellPage : Grid
             Item("Upload file ke folder terminal…", () => _ = TerminalTransfer.Upload(s));
             Item("Download dari folder terminal…", () => _ = TerminalTransfer.Download(s));
         }
-        // AGEN-AI: kendali manusia atas agen
-        if (s.Agent is { } agentState)
+        // AGEN-AI: kendali manusia atas agen (menu yang sama dengan klik ikon agen di tab)
+        if (s.Agent != null || AgentHub.AgentOf(s) != null)
         {
             menu.Items.Add(new MenuFlyoutSeparator());
-            if (agentState.TakenOver) Item("Kembalikan ke agen", () => AgentHub.GiveBack(s));
-            else if (agentState.Current != null) Item("Batalkan perintah agen (Ctrl+C)", () => AgentHub.Interrupt(s));
-            Item($"Hentikan agen {agentState.Owner.Label}", () => AgentHub.Stop(agentState.Owner));
-        }
-        else if (AgentHub.AgentOf(s) is { } agentCtx)
-        {
-            menu.Items.Add(new MenuFlyoutSeparator());
-            Item($"Hentikan agen {agentCtx.Label} (cabut akses ke server)", () => AgentHub.Stop(agentCtx));
+            AddAgentItems(menu, s);
         }
         menu.Items.Add(new MenuFlyoutSeparator());
         Item("Tutup", () => M.Close(s));
+        // Isi menu agen dibaca saat dibuka, jadi tetap benar walau status agen berubah tanpa render ulang tab
+        menu.Opening += (_, _) =>
+        {
+            for (var i = menu.Items.Count - 1; i >= 0; i--) if (menu.Items[i].Tag as string == "agent") menu.Items.RemoveAt(i);
+            var tmp = new MenuFlyout();
+            AddAgentItems(tmp, s);
+            var at = menu.Items.IndexOf(menu.Items.OfType<MenuFlyoutItem>().Last(i => i.Text == "Tutup")) - 1;
+            foreach (var it in tmp.Items.ToList()) { tmp.Items.Remove(it); menu.Items.Insert(at++, it); }
+        };
         chip.ContextFlyout = menu;
         return chip;
+    }
+
+    /// <summary>AGEN-AI: item menu kendali agen untuk tab server yang dikendalikan agen atau tab agen itu sendiri.</summary>
+    private void AddAgentItems(MenuFlyout menu, TerminalSession s)
+    {
+        void Item(string t, string glyph, Action a)
+        {
+            var i = new MenuFlyoutItem { Text = t, Tag = "agent", Icon = new FontIcon { Glyph = glyph } };
+            i.Click += (_, _) => a();
+            menu.Items.Add(i);
+        }
+        if (s.Agent is { } st)
+        {
+            if (st.TakenOver) Item("Kembalikan ke agen", G.Robot, () => AgentHub.GiveBack(s));
+            else if (st.Current != null) Item("Batalkan perintah agen (Ctrl+C)", G.Stop, () => AgentHub.Interrupt(s));
+            Item($"Hentikan agen {st.Owner.Label}", G.Close, () => AgentHub.Stop(st.Owner));
+        }
+        else if (AgentHub.AgentOf(s) is { } ctx)
+        {
+            foreach (var t in M.Sessions.Where(t => t.Agent?.Owner == ctx && t.Agent.TakenOver).ToList())
+                Item($"Kembalikan {t.Title} ke agen", G.Robot, () => AgentHub.GiveBack(t));
+            Item($"Hentikan agen {ctx.Label} (cabut akses ke server)", G.Close, () => AgentHub.Stop(ctx));
+        }
+    }
+
+    /// <summary>AGEN-AI: ikon agen di tab — tombol kecil yang membuka menu agen (alternatif klik kanan).</summary>
+    private Button AgentIcon(TerminalSession s, AgentHub.TabMark m)
+    {
+        var glyph = m.IsAgentTab ? G.Robot : m.TakenOver ? G.Person : G.Robot;
+        var icon = Ui.Icon(glyph, m.IsAgentTab ? 12 : 10, Theme.Brush(m.TakenOver ? Theme.Orange : m.Color));
+        if (m.Busy) Ui.Pulse(icon);
+        var b = new Button
+        {
+            Content = icon, Background = new SolidColorBrush(Colors.Transparent), BorderThickness = new Thickness(0),
+            Padding = new Thickness(3), CornerRadius = new CornerRadius(5), MinWidth = 0, MinHeight = 0, VerticalAlignment = VerticalAlignment.Center,
+        };
+        b.Resources["ButtonBackgroundPointerOver"] = Theme.Ink(0.12);
+        b.Resources["ButtonBackgroundPressed"] = Theme.Ink(0.18);
+        ToolTipService.SetToolTip(b, "Menu agen: " + (m.TakenOver ? "kembalikan ke agen, hentikan agen" : m.Busy ? "batalkan perintah, hentikan agen" : "hentikan agen"));
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(b, "Menu agen");
+        b.Click += (_, _) =>
+        {
+            var menu = new MenuFlyout();
+            AddAgentItems(menu, s);
+            if (menu.Items.Count > 0) menu.ShowAt(b);
+        };
+        return b;
+    }
+
+    /// <summary>
+    /// AGEN-AI: agen mulai/selesai menjalankan perintah — perbarui ikon & tooltip tab di tempat. Baris tab TIDAK digambar
+    /// ulang (dulu: tab berkedip dan menu klik kanan yang sedang terbuka tertutup setiap perintah agen).
+    /// </summary>
+    private void UpdateAgentMarks()
+    {
+        foreach (var s in M.Sessions)
+        {
+            var m = AgentHub.Enabled ? AgentHub.Mark(s, M.Sessions) : null;
+            _agentParts.TryGetValue(s.Id, out var parts);
+            if ((m == null) != (parts == null) || (m is { } mm && parts != null && (mm.IsAgentTab != parts.Shown.IsAgentTab || mm.Title != parts.Shown.Title)))
+            {
+                RenderTabs(); // struktur berubah (tab baru dikendalikan/dilepas agen): render penuh
+                return;
+            }
+            if (m is not { } mk || parts == null) continue;
+            if (mk.Busy != parts.Shown.Busy || mk.TakenOver != parts.Shown.TakenOver || mk.Color != parts.Shown.Color)
+                parts.Host.Child = AgentIcon(s, mk); // ikon baru hanya saat status berubah (animasi denyut tidak diulang)
+            if (mk.Tip != parts.Shown.Tip) ToolTipService.SetToolTip(parts.Chip, mk.Tip + "\n" + parts.BaseTip);
+            parts.Shown = mk;
+        }
+        RenderAgentBanner();
+    }
+
+    /// <summary>AGEN-AI: bilah di atas terminal saat tab aktif (atau panel split) sedang diambil alih dari agen.</summary>
+    private void RenderAgentBanner()
+    {
+        var taken = M.VisiblePanes.Where(p => p.Agent is { TakenOver: true }).ToList();
+        if (taken.Count == 0 && M.ActiveSession is { Agent.TakenOver: true } a) taken.Add(a);
+        if (M.ActiveSessionId == null) taken.Clear();
+        var key = string.Join("|", taken.Select(t => t.Id));
+        if (key == _agentBannerKey) return;
+        _agentBannerKey = key;
+        if (taken.Count == 0) { _agentBanner.Child = null; _agentBanner.Visibility = Visibility.Collapsed; return; }
+        var row = Ui.Row(10);
+        row.Children.Add(Ui.Icon(G.Person, 13, Theme.Brush(Theme.Orange)));
+        var who = taken.Count == 1 ? $"Diambil alih dari agen {taken[0].Agent!.Owner.Label}" : $"{taken.Count} tab diambil alih dari agen";
+        var label = Ui.Text(who, 12.5, fg: Theme.Text).With(t => t.VerticalAlignment = VerticalAlignment.Center);
+        ToolTipService.SetToolTip(label, "Agen tidak mengetik di tab ini sampai dikembalikan.");
+        row.Children.Add(label);
+        foreach (var t in taken)
+            row.Children.Add(Ui.Secondary(taken.Count == 1 ? "Kembalikan ke agen" : $"Kembalikan {t.Title}", G.Robot, () => AgentHub.GiveBack(t)));
+        _agentBanner.Child = row;
+        _agentBanner.Padding = new Thickness(14, 6, 8, 6);
+        _agentBanner.CornerRadius = new CornerRadius(10);
+        _agentBanner.Background = Theme.Brush(Theme.Dark ? "#2A1F14" : "#FFF4E8"); // padat: terminal di bawahnya tidak tembus
+        _agentBanner.BorderBrush = Theme.Brush(Theme.Orange, 0.6);
+        _agentBanner.BorderThickness = new Thickness(1);
+        _agentBanner.Visibility = Visibility.Visible;
     }
 
     private static string LevelName(string id) => id switch { "off" => "mati", "full" => "lengkap", _ => "ringan" };

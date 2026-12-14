@@ -50,14 +50,18 @@ internal sealed class SudoGuard
         new(@"(?:^|[\s;&|$#>\]])(?:ssh|telnet|mosh|autossh|sshpass)(?:\s|$)", RegexOptions.Compiled | RegexOptions.IgnoreCase);
     private static readonly Regex UserAtHostRegex =
         new(@"(?<u>[A-Za-z0-9._-]+)@(?<h>[A-Za-z0-9._-]+)", RegexOptions.Compiled);
+    /// <summary>
+    /// "[sudo] password for u:" (sudo klasik) atau "[sudo: authenticate] Password:" (sudo-rs — bawaan Ubuntu 25.10+;
+    /// tanpa nama user karena selalu meminta password user yang menjalankan sudo).
+    /// </summary>
     private static readonly Regex ExplicitPromptRegex =
-        new(@"^\[sudo\]\s*(?:password|kata\s+sandi|passwort|mot\s+de\s+passe)(?:\s+(?:for|untuk|für|de|pour)\s+(?<u>[^:\s]+))?\s*:$",
+        new(@"^\[sudo(?<rs>:\s*authenticate)?\]\s*(?:password|kata\s+sandi|passwort|mot\s+de\s+passe)(?:\s+(?:for|untuk|für|de|pour)\s+(?<u>[^:\s]+))?\s*:$",
             RegexOptions.Compiled | RegexOptions.IgnoreCase);
     private static readonly Regex GenericPromptRegex =
         new(@"^(?:password\s+for\s+(?<u>[^:\s]+)|kata\s+sandi\s+untuk\s+(?<u>[^:\s]+)|password)\s*:$",
             RegexOptions.Compiled | RegexOptions.IgnoreCase);
     private static readonly Regex FailRegex =
-        new(@"(Sorry,\s*try\s*again|incorrect\s*password|Maaf,\s*coba\s*lagi|authentication\s*failure)",
+        new(@"(Sorry,\s*try\s*again|incorrect\s*password|Maaf,\s*coba\s*lagi|authentication\s*failure|authentication\s*failed|incorrect\s*authentication)",
             RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
     private readonly string _username;
@@ -201,7 +205,9 @@ internal sealed class SudoGuard
             return SudoVerdict.OtherUser;
         }
 
-        if (_atHome && !Nested && user.Length > 0) return SudoVerdict.Fill;
+        // sudo-rs tidak menyebut nama user; penanda "[sudo: authenticate]" sudah memastikan ini prompt sudo
+        var sudoRs = m.Groups["rs"].Success;
+        if (_atHome && !Nested && (user.Length > 0 || sudoRs)) return SudoVerdict.Fill;
 
         _awaiting = true;
         _promptAt = _now();

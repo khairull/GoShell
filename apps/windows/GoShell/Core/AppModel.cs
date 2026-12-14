@@ -1681,6 +1681,9 @@ internal sealed partial class AppModel
         Activate(Sessions[next]);
     }
 
+    /// <summary>AGEN-AI: agen mulai/selesai menjalankan perintah — cukup perbarui penanda tab & halaman Agen AI.</summary>
+    public void AgentActivity() => Raise("agent");
+
     public void SessionStatusChanged()
     {
         Raise("sessions");

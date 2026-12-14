@@ -21,7 +21,7 @@ internal sealed class AgentPage : PageBase
     private readonly StackPanel _history = Ui.Col(6);
     private DateTime _historyLoadedUtc = DateTime.MinValue;
 
-    public AgentPage() : base("sessions", "data")
+    public AgentPage() : base("sessions", "data", "agent")
     {
         var refresh = Ui.IconBtn(G.Refresh, "Muat ulang", () => { RenderHistory(); Render(); }).With(b => b.Background = Theme.Ink(0.07));
         var header = Ui.Header("Agen AI",
@@ -38,6 +38,9 @@ internal sealed class AgentPage : PageBase
     }
 
     private static TextBlock Heading(string title) => Ui.Text(title, 15, FontWeights.SemiBold);
+
+    // Agen mulai/selesai menjalankan perintah: cukup perbarui daftar agen aktif
+    protected override void OnModelChanged(string what) { if (what == "agent") RenderActive(); else Render(); }
 
     protected override void Render()
     {
@@ -123,7 +126,12 @@ internal sealed class AgentPage : PageBase
                     : ("siaga", Theme.Green);
                 var row = Ui.Row(6, Ui.Icon(G.Server, 11, Theme.Text2), Ui.Text(s.Title, 12, FontWeights.Medium),
                     Ui.Text("· " + state, 12, fg: Theme.Brush(tint)).With(t => t.TextTrimming = TextTrimming.CharacterEllipsis));
-                lines.Children.Add(Ui.Plain(row, () => M.Activate(s), new Thickness(0, 1, 0, 1)));
+                // Tombol langsung per server (tanpa harus klik kanan tab yang sedang sibuk)
+                Button? act = st.TakenOver ? Ui.Secondary("Kembalikan ke agen", G.Robot, () => AgentHub.GiveBack(s))
+                    : st.Current != null ? Ui.Secondary("Batalkan perintah", G.Stop, () => AgentHub.Interrupt(s))
+                    : null;
+                act?.With(b => { b.Padding = new Thickness(8, 2, 8, 2); b.FontSize = 11.5; });
+                lines.Children.Add(Ui.Columns("*,Auto", 8, Ui.Plain(row, () => M.Activate(s), new Thickness(0, 1, 0, 1)), act));
             }
             var open = Ui.Secondary("Buka tab", G.Terminal, () => M.Activate(ctx.AgentTab!));
             var stop = Ui.Secondary("Hentikan", G.Stop, () => AgentHub.Stop(ctx), Theme.Brush("#E5484D"));

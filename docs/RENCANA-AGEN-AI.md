@@ -109,7 +109,9 @@ server muncul "perintah tambahan" yang tidak diminta.
 - **Tab ringkas**: bingkai kelompok dan label "Agen · n server" dihapus. Tab agen = ikon robot + nama agen + jumlah server
   (bukan judul terminal CLI-nya); tab server yang dikendalikan agen = judul host + ikon robot kecil (berdenyut saat
   bekerja, ikon orang bila diambil alih). Keduanya bergaris bawah warna agen dan tetap berurutan; rincian di tooltip, menu
-  klik kanan, dan halaman Agen AI (`AgentHub.Mark`).
+  klik kanan, dan halaman Agen AI (`AgentHub.Mark`). Sejak 2026-12-14: ikon agen di tab bisa diklik (menu agen tanpa klik
+  kanan), mulai/selesai perintah memakai event `agent` (penanda diperbarui di tempat, tab tidak digambar ulang/berkedip),
+  bilah mengambang "Diambil alih dari agen · Kembalikan ke agen" saat tab diambil alih, tombol per server di halaman Agen AI.
 - **"Perintah tambahan" di server**: itu (a) persiapan tab sekali per tab (`export PAGER=cat …` + uji shell POSIX §0.3),
   (b) pembungkus penanda OSC 133 di sekeliling setiap perintah, dan (c) perintah yang memang dipilih agen (mis. Codex
   menjalankan `hostname` untuk memastikan tersambung). Persiapan sempat tampil dua kali karena diketik sebelum prompt

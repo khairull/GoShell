@@ -459,7 +459,7 @@ internal static partial class AgentHub // skrinsut: Agent/AgentHub.Shots.cs
         st.LastReported = false;
         tab.AgentExpect(p.Nonce, cmd, ctx.Label);
         tab.AgentType(AgentText.Wrap(cmd, p.Nonce));
-        M.SessionStatusChanged();
+        M.AgentActivity(); // hanya ikon/tooltip tab, tanpa render ulang baris tab
 
         var status = await WaitFor(ctx, tab, st, p, TimeSpan.FromSeconds(wait));
         if (status == "selesai") st.LastReported = true;
@@ -656,7 +656,7 @@ internal static partial class AgentHub // skrinsut: Agent/AgentHub.Shots.cs
         Audit("ai.exec", p.Server,
             $"{st.Owner.Agent} · {p.Verdict.Label} · exit {p.Exit} · {ms} ms · output {AgentText.Sha256(p.Output)} · {AgentText.Clip(p.Command)}", p.Exit == 0);
         p.Done.TrySetResult(true);
-        M.SessionStatusChanged();
+        M.AgentActivity();
     }
 
     public static void Screen(JsonElement m)
@@ -686,7 +686,7 @@ internal static partial class AgentHub // skrinsut: Agent/AgentHub.Shots.cs
         }
         st.TakenOver = true;
         Audit("ai.takeover", s.Host.Title(), st.Owner.Agent);
-        M.Flash("Tab diambil alih — agen tidak mengetik di sini sampai kamu klik kanan tab → Kembalikan ke agen");
+        M.Flash("Tab diambil alih — agen tidak mengetik di sini sampai kamu klik \"Kembalikan ke agen\" (bilah kanan atas / ikon agen di tab)");
         M.SessionStatusChanged();
     }
 
@@ -783,7 +783,7 @@ internal static partial class AgentHub // skrinsut: Agent/AgentHub.Shots.cs
     {
         if (s.Agent is { } st)
         {
-            var state = st.TakenOver ? "diambil alih kamu — klik kanan → Kembalikan ke agen"
+            var state = st.TakenOver ? "diambil alih kamu — klik ikon agen di tab → Kembalikan ke agen"
                 : st.Current is { } c ? $"menjalankan: {AgentText.Clip(c.Command, 80)}" : "siaga";
             return new(ColorOf(st.Owner), false, null, st.Current != null, st.TakenOver, $"Dikendalikan agen {st.Owner.Label} · {state}");
         }
