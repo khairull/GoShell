@@ -177,7 +177,8 @@ class SudoGuard(
             return SudoVerdict.OTHER_USER
         }
 
-        if (atHome && !nested && user.isNotEmpty()) return SudoVerdict.FILL
+        // sudo-rs (Ubuntu 25.10+) tidak menyebut nama user; penanda "[sudo: authenticate]" sudah memastikan ini prompt sudo
+        if (atHome && !nested && (user.isNotEmpty() || isSudoRs(m))) return SudoVerdict.FILL
 
         awaiting = true
         promptAtMs = now
@@ -244,19 +245,25 @@ class SudoGuard(
         private val USER_AT_HOST_REGEX =
             Regex("""([A-Za-z0-9._-]+)@([A-Za-z0-9._-]+)""")
         private val EXPLICIT_PROMPT_REGEX =
-            Regex("""^\[sudo\]\s*(?:password|kata\s+sandi|passwort|mot\s+de\s+passe)(?:\s+(?:for|untuk|für|de|pour)\s+([^:\s]+))?\s*:$""", RegexOption.IGNORE_CASE)
+            Regex("""^\[sudo(:\s*authenticate)?\]\s*(?:password|kata\s+sandi|passwort|mot\s+de\s+passe)(?:\s+(?:for|untuk|für|de|pour)\s+([^:\s]+))?\s*:$""", RegexOption.IGNORE_CASE)
         private val GENERIC_PROMPT_REGEX =
             Regex("""^(?:password\s+for\s+([^:\s]+)|kata\s+sandi\s+untuk\s+([^:\s]+)|password)\s*:$""", RegexOption.IGNORE_CASE)
         private val FAIL_REGEX =
-            Regex("""(Sorry,\s*try\s*again|incorrect\s*password|Maaf,\s*coba\s*lagi|authentication\s*failure)""", RegexOption.IGNORE_CASE)
+            Regex("""(Sorry,\s*try\s*again|incorrect\s*password|Maaf,\s*coba\s*lagi|authentication\s*failure|authentication\s*failed|incorrect\s*authentication)""", RegexOption.IGNORE_CASE)
 
         private fun matchPrompt(line: String): MatchResult? {
             if (line.isEmpty()) return null
             return EXPLICIT_PROMPT_REGEX.matchEntire(line) ?: GENERIC_PROMPT_REGEX.matchEntire(line)
         }
 
+        /** Prompt eksplisit selalu diawali "[sudo"; grup 1-nya penanda sudo-rs, bukan nama user. */
+        private fun isExplicit(m: MatchResult): Boolean = m.value.startsWith("[")
+
+        /** "[sudo: authenticate] Password:" — sudo-rs, bawaan Ubuntu 25.10+/26.04. */
+        private fun isSudoRs(m: MatchResult): Boolean = isExplicit(m) && m.groupValues[1].isNotEmpty()
+
         private fun extractUser(m: MatchResult): String {
-            for (i in 1 until m.groupValues.size) {
+            for (i in (if (isExplicit(m)) 2 else 1) until m.groupValues.size) {
                 if (m.groupValues[i].isNotEmpty()) return m.groupValues[i]
             }
             return ""

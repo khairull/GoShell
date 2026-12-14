@@ -6,7 +6,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** 22 skenario uji pengaman auto-isi sudo (port dari `SudoGuardTests.cs` GoShell Windows). */
+/** 26 skenario uji pengaman auto-isi sudo (port dari `SudoGuardTests.cs` GoShell Windows). */
 class SudoGuardTest {
     private val home = "admin@web01:~$ "
     private val sudoPrompt = "\r\n[sudo] password for admin: "
@@ -181,5 +181,36 @@ class SudoGuardTest {
         val g = newGuard()
         g.onInput("sudo su\r", "${home}sudo su")
         assertEquals(SudoVerdict.FILL, g.onOutput("\r\n\u001b[1m[sudo] password for admin:\u001b[0m "))
+    }
+
+    @Test fun `23 sudo-rs Ubuntu 26_04 isi otomatis`() {
+        val g = newGuard()
+        g.onInput("sudo su\r", "${home}sudo su")
+        assertEquals(SudoVerdict.FILL, g.onOutput("\r\n[sudo: authenticate] Password: "))
+        assertTrue(g.promptStillWaiting())
+    }
+
+    @Test fun `24 sudo-rs dengan nama user lain tidak diisi`() {
+        val g = newGuard()
+        g.onInput("sudo su\r", "${home}sudo su")
+        assertEquals(SudoVerdict.OTHER_USER, g.onOutput("\r\n[sudo: authenticate] Password for bob: "))
+    }
+
+    @Test fun `25 sudo-rs dari prompt asing tanya dulu`() {
+        val g = newGuard()
+        g.onInput("sudo su\r", "admin@db02:~$ sudo su")
+        assertEquals(SudoVerdict.CONFIRM, g.onOutput("\r\n[sudo: authenticate] Password: "))
+    }
+
+    @Test fun `26 sudo-rs password salah berhenti tidak mengisi ulang`() {
+        val g = newGuard()
+        g.onInput("sudo su\r", "${home}sudo su")
+        assertEquals(SudoVerdict.FILL, g.onOutput("\r\n[sudo: authenticate] Password: "))
+        g.markFilled()
+        clock += 5_000L
+        assertEquals(
+            SudoVerdict.NONE,
+            g.onOutput("********\r\nsudo: Authentication failed, try again.\r\n[sudo: authenticate] Password: "),
+        )
     }
 }

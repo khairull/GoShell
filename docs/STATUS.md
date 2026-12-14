@@ -4,6 +4,8 @@ Diperbarui: **2026-12-11** · Branch: `android` · Versi kerja: `1.3.1` (`versio
 
 Legenda: ✅ selesai & teruji · 🟡 terkompilasi, belum diuji penuh di semua skenario · ⬜ belum dikerjakan
 
+> **Belum dirilis — auto-isi sudo untuk sudo-rs (2026-12-14, mengikuti Windows `35883af`):** Ubuntu 25.10+/26.04 memakai sudo-rs dengan prompt `[sudo: authenticate] Password:` (tanpa nama user), sehingga `SudoGuard` sebelumnya tidak mengisi password. Regex prompt eksplisit kini menerima penanda `[sudo: authenticate]`; isi otomatis bila dari prompt asli, tidak bersarang, dan (nama user cocok **atau** penanda sudo-rs); `Password for <user lain>` → OTHER_USER; prompt asing/bersarang → CONFIRM. Pesan gagal sudo-rs (`Authentication failed`, `incorrect authentication attempts`) menghentikan isi ulang. Tes `SudoGuardTest` 26/26 (4 skenario sudo-rs baru), `RevealGuardAndCliTest` 3/3.
+
 > **⬜ Untuk rilis Android berikutnya (permintaan pengguna, 2026-12-12) — layar Pengaturan → Tentang:**
 > - Tampilkan **versi rilis Play Store**: `versionName` + `versionCode` dari `PackageInfo` (mis. `Versi 1.3.1 (131)`; `longVersionCode` di API 28+). Saat ini `SettingsScreen.kt` (kartu "Tentang") hanya menampilkan `versionName`.
 > - Tampilkan **versi core**: `uniffi.goshell_core.coreVersion()` (sudah diekspor di `core/src/lib.rs` sebagai `core_version()`, belum dipakai UI), mis. `Core 1.3.1`.
