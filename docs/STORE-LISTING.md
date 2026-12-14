@@ -92,6 +92,7 @@ ssh, sftp, terminal, ssh client, database client, port forwarding, devops
 | 2 | 0.8.2.0 | 2026-12-01 | Terbit |
 | 3 | 0.9.0.0 | 2026-12-11 | Terbit (bundle dari `f2c621b`, termasuk sync Drive langkah 2; tag `v0.9.0`) |
 | 4 | 0.9.1.0 | 2026-12-11 | Dikirim ke sertifikasi (schema vault 4 fase B, core 1.3.0; tag `v0.9.1`; hanya What's new yang diubah) |
+| 5 | 0.9.2.0 | — | Bundle siap (`dist/GoShell-0.9.2-Store.msixbundle`, tag `v0.9.2`); belum dikirim |
 
 Update baru hanya bisa dibuat setelah submission sebelumnya selesai sertifikasi/terbit atau dibatalkan — cek status di
 Partner Center dulu.
@@ -99,6 +100,18 @@ Partner Center dulu.
 Submission 3 juga memperbarui: deskripsi (bagian Agen AI), 12 fitur produk, alasan `runFullTrust` versi bahasa Inggris
 495 karakter (menyebut CLI agen AI & goshell-bridge.exe), dan *Notes for certification* (catatan lama + draf 0.9.0 di
 bawah, digabung).
+
+## Catatan rilis (What's new) — 0.9.2
+Panjang: 630 karakter (batas Partner Center 1.500). Deskripsi, fitur, alasan `runFullTrust` dan *Notes for
+certification* tetap seperti submission 3 (tidak ada kapabilitas baru: skrinsut tanpa Windows.Graphics.Capture).
+```
+Versi 0.9.2
+• Skrinsut terenkripsi: tombol kamera di semua menu dan Ctrl+Shift+S, juga dari terminal (teks layar ikut disimpan dengan rahasia disamarkan). Galeri untuk catatan, salin, ekspor, dan hapus.
+• Samarkan & potong skrinsut sebelum dibagikan; hasilnya salinan baru.
+• Buat laporan dari skrinsut: laporan sederhana (Markdown & HTML) atau disusun Agen AI (Claude Code, Codex, Antigravity) dengan persetujuan Anda.
+• Isi password sudo otomatis kini juga bekerja di Ubuntu 25.10/26.04 (sudo-rs).
+• Agen AI: tab tidak lagi berkedip saat agen bekerja; "Kembalikan ke agen" bisa dari ikon agen di tab atau bilah di atas terminal.
+```
 
 ## Catatan rilis (What's new) — 0.9.1
 Hanya What's new yang berubah; deskripsi, fitur, alasan `runFullTrust` dan *Notes for certification* tetap seperti
