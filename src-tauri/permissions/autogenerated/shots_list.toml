@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-shots-list"
+description = "Enables the shots_list command without any pre-configured scope."
+commands.allow = ["shots_list"]
+
+[[permission]]
+identifier = "deny-shots-list"
+description = "Denies the shots_list command without any pre-configured scope."
+commands.deny = ["shots_list"]

@@ -2427,9 +2427,14 @@ dependencies = [
  "aes-gcm 0.10.3",
  "base64 0.22.1",
  "block2",
+ "cairo-rs",
  "chacha20poly1305",
+ "gdk",
+ "gdk-pixbuf",
  "getrandom 0.3.4",
+ "gio",
  "goshell-core",
+ "gtk",
  "libc",
  "objc2",
  "objc2-foundation",
@@ -2452,6 +2457,7 @@ dependencies = [
  "tokio",
  "tokio-util",
  "uuid",
+ "webkit2gtk",
  "windows",
  "windows-sys 0.61.2",
  "zeroize",
@@ -2468,6 +2474,7 @@ dependencies = [
 name = "goshell-core"
 version = "0.8.6"
 dependencies = [
+ "aes-gcm 0.10.3",
  "argon2",
  "base64 0.22.1",
  "chacha20poly1305",

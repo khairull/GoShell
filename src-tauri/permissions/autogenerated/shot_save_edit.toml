@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-shot-save-edit"
+description = "Enables the shot_save_edit command without any pre-configured scope."
+commands.allow = ["shot_save_edit"]
+
+[[permission]]
+identifier = "deny-shot-save-edit"
+description = "Denies the shot_save_edit command without any pre-configured scope."
+commands.deny = ["shot_save_edit"]

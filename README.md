@@ -19,7 +19,7 @@ Paket `.deb` dibangun di atas **Ubuntu 22.04 LTS (`glibc 2.35`)** tanpa ketergan
 - Kompatibel penuh dengan **GoShell Windows (`v0.8.2`)** dan **GoShell Android (`v1.1.1`)** melalui **GoCloud / Nextcloud** (Login Flow v2) maupun **Google Drive** (`appDataFolder` OAuth Desktop PKCE).
 - **Auto-Lock Idle** (`0 / 5 / 15 / 30 / 60` menit) di Pengaturan.
 - **Lihat & Salin Password** (Host SSH dan Database) dengan verifikasi **Master Password Vault** dan otomatis disembunyikan setelah **60 detik**.
-- **SudoGuard**: pengisian/konfirmasi `[sudo] password` yang sah dengan deteksi sesi bersarang, tahan karakter UTF-8, dan pencegahan spoofing prompt.
+- **SudoGuard**: pengisian/konfirmasi `[sudo] password` (termasuk sudo-rs `[sudo: authenticate]` di Ubuntu 25.10+) yang sah dengan deteksi sesi bersarang, tahan karakter UTF-8, dan pencegahan spoofing prompt.
 - **Audit Log berantai hash** dan verifikasi ketat fingerprint host (`known_hosts`).
 
 ### 2. Terminal SSH Murni (`russh`) & Shell Lokal Linux (POSIX PTY)
@@ -33,10 +33,11 @@ Paket `.deb` dibangun di atas **Ubuntu 22.04 LTS (`glibc 2.35`)** tanpa ketergan
 
 ### 3. Produktivitas Terminal & Kamus CLI
 - Panel samping 3 tab yang bisa dibuka langsung di samping terminal:
-  - **Snippets (`Ctrl+Shift+S`)** — mendukung parameter dinamis `{{nama}}` dan `{{nama=bawaan}}`.
+  - **Snippets (`Ctrl+Shift+P`)** — mendukung parameter dinamis `{{nama}}` dan `{{nama=bawaan}}`.
   - **Riwayat Perintah Sesi (`Ctrl+Shift+H`)** — klik untuk kirim ulang ke terminal.
   - **Kamus CLI & Shortcut (`Ctrl+Shift+K`)** — 90+ referensi berbahasa Indonesia (Nano, Vim, Bash, Debian/Ubuntu, Systemd, Jaringan, Docker, Database, CSIRT), favorit, entri kustom, dan pengiriman urutan tombol mentah.
 - **Panduan Interaktif (8 Bab)** dengan pencarian cepat melalui tombol `?`.
+- **Skrinsut terenkripsi (`Ctrl+Shift+S`)** — potret terminal aktif, tampilan, atau seluruh jendela GoShell ke berkas `.gsshot` (kunci vault, format sama dengan Windows/Android). Galeri dengan catatan, samarkan, potong, salin, ekspor PNG, dan **laporan** (Pekerjaan/Insiden/Perubahan/Bebas) yang disusun sendiri atau oleh Agen AI.
 
 ### 4. SFTP Dua Panel, Transfer Resumable & Editor Teks
 - Penjelajah berkas lokal ↔ remote dua panel, unggah/unduh dengan antrean terenkripsi yang dapat dijeda & dilanjutkan (*resumable*).
@@ -69,7 +70,8 @@ Paket `.deb` dibangun di atas **Ubuntu 22.04 LTS (`glibc 2.35`)** tanpa ketergan
 | :--- | :--- |
 | `Ctrl+T` | Buka tab shell lokal Linux baru |
 | `Ctrl+K` | Palet pencarian cepat host |
-| `Ctrl+Shift+S` | Buka/tutup panel samping **Snippets** |
+| `Ctrl+Shift+S` | **Skrinsut** terminal aktif / tampilan ini (`Ctrl+Shift+Alt+S` = seluruh jendela) |
+| `Ctrl+Shift+P` | Buka/tutup panel samping **Snippets** |
 | `Ctrl+Shift+H` | Buka/tutup panel samping **Riwayat Perintah Sesi** |
 | `Ctrl+Shift+K` | Buka/tutup panel samping **Kamus CLI** |
 | `Ctrl+Shift+Enter` | Mode fokus terminal (sembunyikan sidebar) |

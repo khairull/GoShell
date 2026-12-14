@@ -435,7 +435,7 @@ fn prop(ty: &str, desc: &str) -> Value {
 
 /// Definisi alat MCP — sama dengan `AgentHub.Tools()` Windows.
 pub fn tools() -> Value {
-    json!([
+    let mut list = json!([
         tool(
             "daftar_server",
             "Daftar server di vault GoShell pengguna (label saja, tanpa alamat/kredensial), status tersambung, dan tab yang sedang dipakai agen.",
@@ -469,7 +469,11 @@ pub fn tools() -> Value {
             json!({ "tab_id": prop("string", "Tab yang dipakai agen") }),
             &["tab_id"],
         ),
-    ])
+    ]);
+    if let Value::Array(a) = &mut list {
+        a.extend(super::hub_shots::tools(tool, prop));
+    }
+    list
 }
 
 #[cfg(test)]
@@ -599,7 +603,7 @@ mod tests {
             .collect();
         assert_eq!(
             names,
-            ["daftar_server", "jalankan", "baca_layar", "status_tab"]
+            ["daftar_server", "jalankan", "baca_layar", "status_tab", "daftar_skrinsut", "ambil_skrinsut", "skrinsut_terminal"]
         );
         let r = c
             .req(
@@ -770,7 +774,8 @@ mod tests {
             .collect();
         assert_eq!(lines.len(), 3);
         assert_eq!(lines[0]["result"]["serverInfo"]["name"], "goshell");
-        assert_eq!(lines[1]["result"]["tools"].as_array().unwrap().len(), 4);
+        // 4 alat dasar + 3 alat skrinsut (hub_shots)
+        assert_eq!(lines[1]["result"]["tools"].as_array().unwrap().len(), 7);
         assert_eq!(
             lines[2]["result"]["content"][0]["text"],
             "claude:status_tab:{\"tab_id\":\"t1\"}"

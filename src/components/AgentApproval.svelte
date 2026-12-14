@@ -31,6 +31,27 @@
   }
 </script>
 
+{#if request.shots}
+<Modal title={request.title ?? `${request.agentLabel} meminta skrinsut`} onclose={() => onanswer(null)} dismissible={false} wide>
+  <form onsubmit={e => { e.preventDefault(); onanswer('ok'); }}>
+    <div class="form-body approval">
+      {#if request.reason.trim()}
+        <p class="approval-reason">Alasan agen: {request.reason.trim()}</p>
+      {/if}
+      <ul class="approval-shots">
+        {#each request.shots as s}<li>{s}</li>{/each}
+      </ul>
+      {#if request.warning}
+        <p class="approval-warn" style="--c:#F97316"><TriangleAlert size={15} />{request.warning}</p>
+      {/if}
+    </div>
+    <div class="modal-footer">
+      <button class="button secondary" type="button" onclick={() => onanswer(null)} data-initial-focus>Tolak</button>
+      <button class="button primary">Berikan</button>
+    </div>
+  </form>
+</Modal>
+{:else}
 <Modal title={`${request.agentLabel} meminta izin menjalankan perintah`} onclose={() => onanswer(null)} dismissible={false} wide>
   <form onsubmit={run}>
     <div class="form-body approval">
@@ -66,8 +87,18 @@
     </div>
   </form>
 </Modal>
+{/if}
 
 <style>
+  .approval-shots {
+    margin: 0;
+    padding-left: 18px;
+    max-height: 260px;
+    overflow: auto;
+    font-size: 12.5px;
+    line-height: 1.6;
+    overflow-wrap: anywhere;
+  }
   .approval {
     min-width: 460px;
   }

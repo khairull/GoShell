@@ -27,6 +27,8 @@ struct Fake {
     opened: Mutex<Vec<(String, String, Option<String>)>>,
     flashes: Mutex<Vec<String>>,
     audits: Mutex<Vec<(String, String, String, bool)>>,
+    shots: Mutex<Vec<super::super::hub_shots::ShotRow>>,
+    shot_dir: OnceLock<std::path::PathBuf>,
 }
 
 impl Fake {
@@ -193,6 +195,43 @@ impl Terminals for Arc<Fake> {
             .unwrap()
             .push((kind.into(), target.into(), detail.into(), ok));
     }
+    fn shots(&self) -> Result<Vec<super::super::hub_shots::ShotRow>, String> {
+        Ok(self.shots.lock().unwrap().clone())
+    }
+    fn shot_read(&self, id: &str) -> Result<(goshell_core::ShotMeta, Vec<u8>), String> {
+        let rows = self.shots.lock().unwrap();
+        let r = rows.iter().find(|r| r.id == id).ok_or("tidak ada")?;
+        Ok((r.meta.clone(), format!("PNG-{id}").into_bytes()))
+    }
+    fn shot_take(
+        &self,
+        sid: &str,
+        agent_label: &str,
+        note: Option<String>,
+    ) -> BoxFut<Result<super::super::hub_shots::AgentShot, String>> {
+        let meta = goshell_core::ShotMeta {
+            v: 1,
+            time: "2026-12-15T10:00:00.000+08:00".into(),
+            menu: "Terminal".into(),
+            source: "terminal".into(),
+            note,
+            width: 800,
+            height: 600,
+            text: Some(format!("layar {sid}\npassword=hunter2")),
+            agent: Some(agent_label.into()),
+            ..Default::default()
+        };
+        Box::pin(async move {
+            Ok(super::super::hub_shots::AgentShot {
+                id: "20261215-100000".into(),
+                meta,
+                png: b"PNG-AGEN".to_vec(),
+            })
+        })
+    }
+    fn agent_shot_dir(&self, agent: &str, token: &str) -> std::path::PathBuf {
+        self.shot_dir.get().unwrap().join(agent).join(&token[..8])
+    }
 }
 
 #[derive(Default)]
@@ -266,6 +305,7 @@ impl Env {
         fake.hub.set(Arc::downgrade(&hub)).ok();
         // /tmp: TMPDIR macOS terlalu panjang untuk batas path socket 104 byte
         let dir = tempfile::tempdir_in("/tmp").unwrap();
+        fake.shot_dir.set(dir.path().join("agen")).ok();
         let bridge = Bridge::start(Some(dir.path().join("s")), hub.clone()).unwrap();
         hub.set_bridge(&bridge);
         let ctx = bridge.register("claude", "Claude Code");
@@ -727,4 +767,94 @@ async fn tab_agen_pty_sungguhan_memanggil_alat_lewat_bridge() {
     assert!(out.contains("SELESAI-0"), "{out}");
     assert!(out.contains(&cwd.path().to_string_lossy().into_owned()), "folder kerja agen: {out}");
     e.bridge.shutdown();
+}
+
+#[tokio::test]
+async fn skrinsut_daftar_ambil_dan_potret_tab_milik_agen() {
+    use super::super::hub_shots::ShotRow;
+    let e = Env::new().await;
+    let row = |id: &str, menu: &str, text: Option<&str>| ShotRow {
+        id: id.into(),
+        meta: goshell_core::ShotMeta {
+            v: 1,
+            time: format!("2026-12-{}T{}:{}:00.000+08:00", &id[6..8], &id[9..11], &id[11..13]),
+            menu: menu.into(),
+            source: "terminal".into(),
+            server: Some("web-01".into()),
+            text: text.map(Into::into),
+            width: 640,
+            height: 480,
+            ..Default::default()
+        },
+    };
+    *e.fake.shots.lock().unwrap() = vec![
+        row("20261214-101500", "Terminal", Some("$ cat .env\nDB_PASSWORD=hunter2")),
+        row("20261215-090000", "Database", None),
+    ];
+
+    // Daftar: tanpa persetujuan, terbaru dulu, tanpa teks
+    let (r, err) = e.call("daftar_skrinsut", json!({})).await;
+    assert!(!err, "{r}");
+    assert!(r.starts_with("2 skrinsut cocok:"), "{r}");
+    assert!(r.find("20261215-090000").unwrap() < r.find("20261214-101500").unwrap());
+    assert!(!r.contains("hunter2"));
+    assert!(e.appr.asked.lock().unwrap().is_empty());
+
+    // Ambil: id tidak dikenal ditolak tanpa bertanya
+    let (r, err) = e.call("ambil_skrinsut", json!({"id": ["x"], "alasan": "laporan"})).await;
+    assert!(err && r.contains("Id tidak dikenal: x"), "{r}");
+
+    // Ditolak pengguna
+    e.appr.answers.lock().unwrap().push_back(None);
+    let (r, err) = e.call("ambil_skrinsut", json!({"id": ["20261214-101500"], "alasan": "laporan"})).await;
+    assert!(err && r.contains("menolak"), "{r}");
+
+    // Disetujui: PNG ditulis ke folder agen, teks tersaring, kartu persetujuan jenis skrinsut
+    e.appr.answers.lock().unwrap().push_back(Some("ok".into()));
+    let (r, err) = e.call("ambil_skrinsut", json!({"id": "20261214-101500", "alasan": "laporan"})).await;
+    assert!(!err, "{r}");
+    let path = Env::line(&r, "path");
+    assert_eq!(std::fs::read(&path).unwrap(), b"PNG-20261214-101500");
+    assert!(r.contains("DB_PASSWORD=") && !r.contains("hunter2"), "{r}");
+    {
+        let asked = e.appr.asked.lock().unwrap();
+        let last = asked.last().unwrap();
+        assert_eq!(last.shots.as_ref().unwrap().len(), 1);
+        assert!(last.title.as_deref().unwrap().contains("1 skrinsut"));
+        assert!(last.warning.as_deref().unwrap().contains("tanpa enkripsi"));
+    }
+
+    // Potret tab: hanya tab milik agen
+    let (r, err) = e.call("skrinsut_terminal", json!({"tab_id": "t000000", "alasan": "bukti"})).await;
+    assert!(err && r.contains("bukan milik agen"), "{r}");
+    let (r, err) = e.run("uptime").await;
+    assert!(!err, "{r}");
+    let tid = Env::line(&r, "tab_id");
+    e.appr.answers.lock().unwrap().push_back(Some("ok".into()));
+    let (r, err) = e
+        .call("skrinsut_terminal", json!({"tab_id": tid, "alasan": "bukti", "catatan": "sesudah restart"}))
+        .await;
+    assert!(!err, "{r}");
+    assert!(r.starts_with("Skrinsut 20261215-100000 tersimpan"), "{r}");
+    assert_eq!(std::fs::read(Env::line(&r, "path")).unwrap(), b"PNG-AGEN");
+    assert!(!r.contains("hunter2"), "{r}");
+
+    let audits: Vec<(String, bool)> = e
+        .fake
+        .audits
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|a| a.0.starts_with("ai.screenshot"))
+        .map(|a| (a.0.clone(), a.3))
+        .collect();
+    assert_eq!(
+        audits,
+        [
+            ("ai.screenshot.list".to_string(), true),
+            ("ai.screenshot.read".into(), false),
+            ("ai.screenshot.read".into(), true),
+            ("ai.screenshot.take".into(), true),
+        ]
+    );
 }

@@ -42,6 +42,9 @@ export interface ApprovalRequest {
   class: AgentClass;
   classLabel: string;
   warning: string | null;
+  /** Permintaan skrinsut (bukan perintah): daftar gambar yang diminta. */
+  shots?: string[];
+  title?: string;
 }
 
 export interface AgentOpenTab {

@@ -19,6 +19,7 @@ mod macmenu;
 mod macscreen;
 mod monitor;
 mod recordings;
+mod screenshots;
 mod serial;
 mod sessions;
 mod state;
@@ -98,6 +99,19 @@ fn main() {
             recordings::recordings_list,
             recordings::recording_open,
             recordings::recording_next,
+            screenshots::shot_capture,
+            screenshots::shots_list,
+            screenshots::shot_open,
+            screenshots::shot_note,
+            screenshots::shot_delete,
+            screenshots::shot_copy,
+            screenshots::shot_export,
+            screenshots::shot_save_edit,
+            screenshots::shot_settings,
+            screenshots::shot_settings_save,
+            screenshots::shot_agent_reply,
+            screenshots::report_create,
+            screenshots::report_open_folder,
             recordings::recording_close,
             recordings::recording_delete,
             recordings::recording_export,
