@@ -8,9 +8,19 @@
             <RowDefinition Height="34" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
-        <Border x:Name="TitleBar" Grid.Row="0" Background="Transparent">
-            <TextBlock x:Name="TitleText" Text="GoShell" FontSize="12" Opacity="0.55" Margin="16,0,0,0" VerticalAlignment="Center" />
-        </Border>
+        <!-- Baris judul: area seret (TitleBar) + alat di kanan (kamera skrinsut) + ruang tombol jendela.
+             Alat diletakkan di luar elemen TitleBar agar tetap bisa diklik (bukan area seret). -->
+        <Grid Grid.Row="0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition x:Name="CaptionSpace" Width="140" />
+            </Grid.ColumnDefinitions>
+            <Border x:Name="TitleBar" Background="Transparent">
+                <TextBlock x:Name="TitleText" Text="GoShell" FontSize="12" Opacity="0.55" Margin="16,0,0,0" VerticalAlignment="Center" />
+            </Border>
+            <StackPanel x:Name="TitleTools" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,4,0" />
+        </Grid>
         <Grid x:Name="PageHost" Grid.Row="1" />
     </Grid>
 </Window>

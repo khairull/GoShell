@@ -1747,6 +1747,8 @@ internal sealed partial class AppModel
             case "lock": Lock(); break;
             case "sidebar": SidebarToggleRequested?.Invoke(); break;
             case "dictionary": ToggleDictionary(); break;
+            case "shot": if (ActiveSession is { } a) _ = Screenshots.TakeTerminalAsync(a); break;
+            case "shotWindow": _ = Screenshots.TakeAsync(ShotKind.Window); break;
             default:
                 if (k.StartsWith("tab") && int.TryParse(k[3..], out var n)) FocusTab(n);
                 break;

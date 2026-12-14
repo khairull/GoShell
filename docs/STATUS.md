@@ -1,10 +1,15 @@
 # Status Implementasi — GoShell v0.9.0 (core 1.2.0)
 
-Diperbarui: 2026-12-11. Legenda: ✅ selesai & teruji · 🟡 terkompilasi, **belum diuji end-to-end** · ⬜ belum dikerjakan
+Diperbarui: 2026-12-14. Legenda: ✅ selesai & teruji · 🟡 terkompilasi, **belum diuji end-to-end** · ⬜ belum dikerjakan
 
 Microsoft Store: **GoShell SSH Client** (`9NLMVVDMN0VZ`) — v0.7.7 terbit; v0.8.2 dikirim ke sertifikasi 2026-12-01 (paket Store 0.8.2.0 sudah terpasang dari Store di PC pengembang 2026-12-10, jadi kemungkinan sudah terbit — cek Partner Center); **0.9.0 terbit** (submission 3, dikirim 2026-12-11; tag `v0.9.0` = `f2c621b`).
 
 > **Evaluasi tiga platform (2026-12-10):** saran prioritas & rancangan lintas Windows/Android/Linux (kompatibilitas vault & schema 4, penyatuan core, CI GitLab, rilis bertanda tangan, paritas fitur) ada di [SARAN-PRIORITAS-RANCANGAN.md](SARAN-PRIORITAS-RANCANGAN.md); hasil uji kompatibilitas vault di [UJI-KOMPAT-VAULT.md](UJI-KOMPAT-VAULT.md).
+
+### Belum dirilis — Skrinsut tahap 1 (Windows, 2026-12-14)
+| Item | Status | Catatan |
+|---|---|---|
+| **Tombol kamera + skrinsut terenkripsi** ([RENCANA-SKRINSUT.md](RENCANA-SKRINSUT.md) §11.1) | ✅ C# 100/100, uji demo | Ikon kamera di title bar (semua menu): klik = terminal aktif / tampilan ini, menu panah = tampilan, seluruh jendela, terminal, salin ke clipboard, galeri. `Ctrl+Shift+S` (+Alt = jendela), juga dari dalam terminal dan menu klik kanan terminal. Tanpa Windows.Graphics.Capture → tidak ada kapabilitas baru di build Store. Berkas `.gsshot` (AES-256-GCM, kunci turunan `recording_key`) di `LocalDir\screenshots\yyyy-MM`; skrinsut terminal menyimpan teks layar tersaring `SecretRedact`. Galeri: lihat, catatan, salin gambar/teks, ekspor PNG (peringatan), hapus. Tidak menyentuh core/format vault. Tahap 2 (alat MCP + laporan Agen AI) belum |
 
 ### Belum dirilis — schema vault 4 fase B (2026-12-11)
 | Item | Status | Catatan |

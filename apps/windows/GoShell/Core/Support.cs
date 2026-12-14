@@ -136,6 +136,9 @@ internal static class Settings
     public const string KnownHostsMigrated = "knownhosts.migrated";     // ~/.ssh/known_hosts sudah diimpor ke vault (sekali)
     public const string LogRetentionDays = "logs.retentionDays";         // hapus rekaman lebih tua dari N hari (0 = tidak pernah; default 30)
     public const string LogMaxFileMb = "logs.maxFileMb";                 // rotasi: ukuran maks satu file rekaman (default 10 MB)
+    public const string ShotRetentionDays = "shots.retentionDays";       // hapus skrinsut lebih tua dari N hari (0 = tidak pernah; default 90)
+    public const string ShotMaxTotalMb = "shots.maxTotalMb";             // total maks folder skrinsut, hapus terlama (0 = tanpa batas; default 1024)
+    public const string ShotAutoCopy = "shots.autoCopy";                 // salin skrinsut ke clipboard otomatis (default mati)
     public const string LogMaxTotalMb = "logs.maxTotalMb";               // total maks folder rekaman, hapus terlama (0 = tanpa batas; default 500)
     public const string AuditRetentionMonths = "audit.retentionMonths";  // simpan audit log N bulan (0 = selamanya; default 12)
     public const string TrackCwd = "terminal.trackCwd";                  // lacak folder kerja (OSC 7) agar SFTP ikut terminal

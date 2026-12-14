@@ -188,6 +188,7 @@ internal sealed partial class TerminalSession // AGEN-AI: partial (Agent/Termina
                 break;
             case "agentDone": AgentHub.Done(this, m); break;   // AGEN-AI
             case "agentScreen": AgentHub.Screen(m); break;     // AGEN-AI
+            case "shotText": ShotTextReceived(m); break;       // skrinsut terminal
             case "cwd":
                 var path = m.GetProperty("path").GetString();
                 if (!string.IsNullOrEmpty(path) && path != Cwd) { Cwd = path; _model.TerminalCwdChanged(this); }
@@ -267,7 +268,9 @@ internal sealed partial class TerminalSession // AGEN-AI: partial (Agent/Termina
         rec.Click += (_, _) => { if (Recording) StopRecording(); else StartRecording(); };
         var folder = new MenuFlyoutItem { Text = "Buka folder log" };
         folder.Click += (_, _) => { System.IO.Directory.CreateDirectory(SessionRecorder.Dir); Ui.OpenFolder(SessionRecorder.Dir); };
-        f.Items.Add(new MenuFlyoutSeparator()); f.Items.Add(rec); f.Items.Add(folder);
+        var shot = new MenuFlyoutItem { Text = "Skrinsut terminal  (Ctrl+Shift+S)", Icon = new FontIcon { Glyph = G.Camera } };
+        shot.Click += (_, _) => _ = Screenshots.TakeTerminalAsync(this);
+        f.Items.Add(new MenuFlyoutSeparator()); f.Items.Add(shot); f.Items.Add(rec); f.Items.Add(folder);
         if (!IsLocal)
         {
             var up = new MenuFlyoutItem { Text = "Upload file ke folder ini…", Icon = new FontIcon { Glyph = G.Upload } };

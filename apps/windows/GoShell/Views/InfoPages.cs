@@ -346,6 +346,14 @@ internal sealed class AccountPage : PageBase
         var auditKeep = Choice(Settings.AuditRetentionMonths, (int)Config.AuditRetentionMonths,
             [(3, "3 bulan"), (6, "6 bulan"), (12, "12 bulan"), (24, "24 bulan"), (60, "5 tahun"), (0, "Selamanya")],
             () => M.ApplyAuditRetention());
+        var shotKeep = Choice(Settings.ShotRetentionDays, 90,
+            [(7, "7 hari"), (30, "30 hari"), (90, "90 hari"), (180, "180 hari"), (365, "1 tahun"), (0, "Tidak pernah")],
+            () => _ = System.Threading.Tasks.Task.Run(LogMaintenance.Run));
+        var shotMax = Choice(Settings.ShotMaxTotalMb, 1024,
+            [(200, "200 MB"), (500, "500 MB"), (1024, "1 GB"), (5120, "5 GB"), (0, "Tanpa batas")],
+            () => _ = System.Threading.Tasks.Task.Run(LogMaintenance.Run));
+        var shotCopy = new ToggleSwitch { IsOn = Settings.Bool(Settings.ShotAutoCopy, false), OnContent = "", OffContent = "", MinWidth = 0 };
+        shotCopy.Toggled += (_, _) => { Settings.Set(Settings.ShotAutoCopy, shotCopy.IsOn); M.Audit("settings.logs", Settings.ShotAutoCopy, shotCopy.IsOn ? "aktif" : "mati"); };
         var legacy = LogMaintenance.LegacyCount();
         var logCard = Ui.Col(12, Ui.Text("Penyimpanan log", 15, FontWeights.SemiBold),
             Row(G.Delete, "Hapus rekaman sesi otomatis", "Rekaman lebih tua dari ini dihapus. Diperiksa saat vault dibuka, setiap jam, dan setiap rekaman selesai.", retention),
@@ -355,8 +363,15 @@ internal sealed class AccountPage : PageBase
             Row(G.Folder, "Batas total folder rekaman", "Bila terlampaui, rekaman terlama dihapus lebih dulu.", maxTotal),
             Ui.Divider(),
             Row(G.Lock, "Simpan audit log", "Audit log terenkripsi per bulan; bulan yang lebih tua dihapus.", auditKeep),
+            Ui.Divider(),
+            Row(G.Camera, "Hapus skrinsut otomatis", "Skrinsut (ikon kamera / Ctrl+Shift+S) disimpan terenkripsi; yang lebih tua dari ini dihapus.", shotKeep),
+            Ui.Divider(),
+            Row(G.Folder, "Batas total folder skrinsut", "Bila terlampaui, skrinsut terlama dihapus lebih dulu.", shotMax),
+            Ui.Divider(),
+            Row(G.Copy, "Salin skrinsut ke clipboard otomatis", "Setiap skrinsut juga disalin sebagai gambar (tidak masuk riwayat / clipboard awan).", shotCopy),
             Ui.Row(10,
                 Ui.Secondary("Lihat rekaman…", G.Save, () => _ = RecordingsDialog.Show()),
+                Ui.Secondary("Lihat skrinsut…", G.Camera, () => _ = ScreenshotsDialog.Show()),
                 Ui.Secondary("Bersihkan sekarang", null, () => _ = System.Threading.Tasks.Task.Run(() => { LogMaintenance.Run(); App.Window?.DispatcherQueue.TryEnqueue(() => { M.Flash("Pemeliharaan log selesai"); Render(); }); }))));
         if (legacy > 0)
             logCard.Children.Insert(1, Ui.Text($"⚠ {legacy} rekaman lama masih berupa teks biasa — akan dienkripsi otomatis (klik \"Bersihkan sekarang\" untuk segera).", 11.5, fg: Theme.Brush(Theme.Orange), wrap: true));

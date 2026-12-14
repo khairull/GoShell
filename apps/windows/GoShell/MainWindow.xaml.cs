@@ -69,6 +69,7 @@ public sealed partial class MainWindow : Window
             else if (what == "theme") ApplyTheme(true);
         };
         AddAccelerators();
+        BuildTitleTools();
         ApplyTheme(false);
 #if DEBUG
         if (Environment.GetEnvironmentVariable("GOSHELL_DEMO") == "1")
@@ -92,6 +93,7 @@ public sealed partial class MainWindow : Window
         tb.ButtonInactiveBackgroundColor = Colors.Transparent;
         tb.ButtonHoverBackgroundColor = dark ? Windows.UI.Color.FromArgb(30, 255, 255, 255) : Windows.UI.Color.FromArgb(20, 0, 0, 0);
         tb.ButtonInactiveForegroundColor = dark ? Windows.UI.Color.FromArgb(120, 255, 255, 255) : Windows.UI.Color.FromArgb(120, 0, 0, 0);
+        if (_camera != null) _camera.Content = Ui.Icon(G.Camera, 14, Theme.Text2);
         // Shell menggambar ulang sendiri (view terminal tidak boleh dibuat ulang); onboarding dibuat ulang
         if (rebuild && _current is OnboardingPage) { _shownPhase = null; Route(); }
     }
@@ -109,6 +111,110 @@ public sealed partial class MainWindow : Window
         PageHost.Children.Add(next);
         _current = next;
         TitleText.Visibility = phase == Phase.Main ? Visibility.Collapsed : Visibility.Visible;
+        if (_camera != null) _camera.Visibility = phase == Phase.Main ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    // MARK: Skrinsut (docs/RENCANA-SKRINSUT.md)
+
+    private SplitButton? _camera;
+
+    /// <summary>Area "tampilan ini": konten shell tanpa sidebar; di luar shell = seluruh jendela.</summary>
+    public FrameworkElement ShotContentArea => (_current as ShellPage)?.ContentArea ?? Root;
+
+    private void BuildTitleTools()
+    {
+        _camera = new SplitButton
+        {
+            Padding = new Thickness(8, 2, 6, 2), Height = 28, MinWidth = 0, VerticalAlignment = VerticalAlignment.Center,
+            Background = new SolidColorBrush(Colors.Transparent), BorderThickness = new Thickness(0),
+            Content = Ui.Icon(G.Camera, 14, Theme.Text2),
+        };
+        ToolTipService.SetToolTip(_camera, "Skrinsut (Ctrl+Shift+S) — terminal aktif atau tampilan ini; panah untuk pilihan lain");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_camera, "Skrinsut");
+        _camera.Click += (_, _) => _ = Screenshots.QuickAsync();
+        var menu = new MenuFlyout { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedRight };
+        MenuFlyoutItem Item(string text, string? glyph, string? keys, Action a)
+        {
+            var i = new MenuFlyoutItem { Text = text, KeyboardAcceleratorTextOverride = keys ?? "" };
+            if (glyph != null) i.Icon = new FontIcon { Glyph = glyph };
+            i.Click += (_, _) => a();
+            menu.Items.Add(i);
+            return i;
+        }
+        Item("Skrinsut tampilan ini", G.Camera, "Ctrl+Shift+S", () => _ = Screenshots.TakeAsync(ShotKind.View));
+        Item("Skrinsut seluruh jendela", G.Apps, "Ctrl+Shift+Alt+S", () => _ = Screenshots.TakeAsync(ShotKind.Window));
+        var term = Item("Skrinsut terminal aktif", G.Terminal, null, () => { if (App.Model.ActiveSession is { } s) _ = Screenshots.TakeTerminalAsync(s); });
+        Item("Salin ke clipboard", G.Copy, null, () => _ = Screenshots.QuickAsync(copy: true));
+        menu.Items.Add(new MenuFlyoutSeparator());
+        Item("Galeri skrinsut…", G.Folder, null, () => _ = ScreenshotsDialog.Show());
+        menu.Opening += (_, _) => term.IsEnabled = App.Model.ActiveSession != null;
+        _camera.Flyout = menu;
+        _camera.Visibility = Visibility.Collapsed;
+        TitleTools.Children.Add(_camera);
+
+        // Ruang tombol jendela (min/max/close) dihitung dari RightInset (piksel fisik) agar kamera tidak tertutup
+        void Inset()
+        {
+            var scale = Root.XamlRoot?.RasterizationScale ?? 1;
+            if (scale > 0 && AppWindow.TitleBar.RightInset > 0) CaptionSpace.Width = new GridLength(AppWindow.TitleBar.RightInset / scale);
+        }
+        Root.Loaded += (_, _) => { Inset(); Root.XamlRoot.Changed += (_, _) => Inset(); };
+        Root.SizeChanged += (_, _) => Inset();
+    }
+
+    /// <summary>Sesudah skrinsut tersimpan: kilatan singkat + flyout (gambar mini, catatan, galeri).</summary>
+    internal async void ShotTaken(string path, ShotMeta meta, byte[] png, bool copied)
+    {
+        try
+        {
+            var flash = new Border { Background = new SolidColorBrush(Colors.White), Opacity = 0.35, IsHitTestVisible = false };
+            Grid.SetRowSpan(flash, 2);
+            Root.Children.Add(flash);
+            _ = System.Threading.Tasks.Task.Delay(140).ContinueWith(_ => DispatcherQueue.TryEnqueue(() => Root.Children.Remove(flash)));
+            if (_camera is not { Visibility: Visibility.Visible }) { App.Model.Flash("Skrinsut tersimpan"); return; }
+
+            var img = new Image { MaxWidth = 300, MaxHeight = 180, Stretch = Stretch.Uniform, HorizontalAlignment = HorizontalAlignment.Left };
+            img.Source = await Screenshots.ToImage(png, 600);
+            var note = new TextBox { PlaceholderText = "Catatan (opsional), lalu Enter", Width = 300 };
+            var fly = new Flyout { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedRight };
+            async void SaveNote()
+            {
+                var text = note.Text.Trim();
+                fly.Hide();
+                if (text.Length == 0) return;
+                var key = App.Model.RecordingKey;
+                if (key == null) return;
+                try
+                {
+                    await System.Threading.Tasks.Task.Run(() => ShotFile.Rewrite(path, key, m => { m.Note = text; return m; }));
+                    App.Model.Flash("Catatan skrinsut disimpan");
+                }
+                catch (Exception e) { App.Model.Flash("Catatan gagal disimpan: " + e.Message); }
+                finally { System.Security.Cryptography.CryptographicOperations.ZeroMemory(key); }
+            }
+            // KeyUp, bukan KeyDown: bila flyout ditutup saat KeyDown, fokus kembali ke tombol kamera dan Enter yang sama
+            // memicu skrinsut baru.
+            note.KeyDown += (_, e) => { if (e.Key == VirtualKey.Enter) e.Handled = true; };
+            note.KeyUp += (_, e) => { if (e.Key == VirtualKey.Enter) { e.Handled = true; SaveNote(); } };
+            var info = $"Skrinsut tersimpan · {meta.Menu}" + (meta.Server is { } sv ? $" · {sv}" : "") + (copied ? " · disalin ke clipboard" : "");
+            fly.Content = Ui.Col(8,
+                Ui.Text(info, 12.5, Microsoft.UI.Text.FontWeights.SemiBold, wrap: true).With(t => t.MaxWidth = 300),
+                img, note,
+                Ui.Row(8,
+                    Ui.Secondary("Simpan catatan", G.Save, SaveNote),
+                    Ui.Secondary("Galeri…", G.Folder, () => { fly.Hide(); _ = ScreenshotsDialog.Show(); })));
+            fly.ShowAt(_camera);
+            // Tutup sendiri bila tidak dipakai; tetap terbuka selama catatan sedang diketik
+            var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(6) };
+            timer.Tick += (_, _) =>
+            {
+                timer.Stop();
+                if (note.FocusState == FocusState.Unfocused && note.Text.Length == 0) fly.Hide();
+            };
+            fly.Closed += (_, _) => timer.Stop();
+            timer.Start();
+        }
+        catch (Exception e) { App.Model.Flash("Skrinsut tersimpan"); System.IO.File.AppendAllText(System.IO.Path.Combine(Config.LocalDir, "error.log"), $"skrinsut-flyout: {e}\n"); }
     }
 
     private void AddAccelerators()
@@ -131,6 +237,8 @@ public sealed partial class MainWindow : Window
             if (m.ActiveSessionId != null) m.ToggleDictionary();
             else m.Navigate(Section.Dictionary);
         });
+        Add(VirtualKey.S, VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift, () => _ = Screenshots.TakeAsync(ShotKind.View));
+        Add(VirtualKey.S, VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift | VirtualKeyModifiers.Menu, () => _ = Screenshots.TakeAsync(ShotKind.Window));
         Add(VirtualKey.Tab, VirtualKeyModifiers.Control, () => m.CycleTab(1));
         Add(VirtualKey.Tab, VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift, () => m.CycleTab(-1));
         for (int i = 0; i <= 9; i++)

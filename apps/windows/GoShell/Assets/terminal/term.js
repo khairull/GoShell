@@ -277,6 +277,8 @@
     // Pintasan app (diteruskan ke C#)
     if (e.ctrlKey && e.key === 'Tab') { e.preventDefault(); post({ t: 'key', k: e.shiftKey ? 'prevTab' : 'nextTab' }); return false; }
     if (e.ctrlKey && e.shiftKey && /^Digit[0-9]$/.test(e.code)) { e.preventDefault(); post({ t: 'key', k: 'tab' + e.code.slice(5) }); return false; }
+    // Skrinsut (Ctrl+Shift+S terminal, +Alt seluruh jendela). Tanpa ini xterm mengirim Ctrl+S (XOFF) ke shell.
+    if (e.ctrlKey && e.shiftKey && e.code === 'KeyS') { e.preventDefault(); post({ t: 'key', k: e.altKey ? 'shotWindow' : 'shot' }); return false; }
     if (e.ctrlKey && e.shiftKey && (e.key === 'W' || e.key === 'w')) { e.preventDefault(); post({ t: 'key', k: 'close' }); return false; }
     if (e.ctrlKey && e.shiftKey && (e.key === 'L' || e.key === 'l')) { e.preventDefault(); post({ t: 'key', k: 'lock' }); return false; }
     if (e.ctrlKey && e.shiftKey && (e.key === 'B' || e.key === 'b')) { e.preventDefault(); post({ t: 'key', k: 'sidebar' }); return false; }
@@ -498,6 +500,11 @@
         if (agent.nonce && (m.show || m.note))
           agent.hide = { buf: '', show: m.show || '', note: m.note || '', timer: setTimeout(agentHideFlush, 5000) };
         break;
+      case 'shotText': { // skrinsut terminal: baris yang terlihat di viewport
+        const vb = term.buffer.active;
+        post({ t: 'shotText', id: m.id, text: agentLines(vb.viewportY, vb.viewportY + term.rows - 1) });
+        break;
+      }
       case 'agentRead': {
         const bb = term.buffer.active;
         const end = bb.baseY + bb.cursorY;

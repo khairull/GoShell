@@ -356,6 +356,7 @@ internal static class LogMaintenance
         if (!Busy.Wait(0)) return;
         try
         {
+            Screenshots.Cleanup();
             var dir = SessionRecorder.Dir;
             if (!Directory.Exists(dir)) return;
             var deleted = 0;

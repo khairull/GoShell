@@ -89,5 +89,5 @@ internal static class G
         Text = "", Clock = "", Filter = "", Export = "", Structure = "", First = "",
         Prev = "", NextPage = "", Last = "", ChevronDown = "", ChevronRight = "",
         Shield = "", Rename = "", Permissions = "", Stop = "", Link2 = "", Team = "",
-        Robot = "";
+        Robot = "", Camera = "\uE722";
 }

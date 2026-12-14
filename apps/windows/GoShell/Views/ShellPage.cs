@@ -85,6 +85,7 @@ internal sealed class ShellPage : Grid
         SetColumn(_serverPanel, 1);
         SetColumn(_dictPanel, 2);
         var main = Ui.Rows("Auto,Auto,*", 0, _tabStrip, _updateBanner, body);
+        ContentArea = main;
         SetColumn(main, 1);
         SetColumn(_inspector, 2);
         Children.Add(_sidebar);
@@ -105,6 +106,9 @@ internal sealed class ShellPage : Grid
         SyncTerminals();
         StoreUpdate.Start(); // versi Store: cek pembaruan beberapa detik setelah shell tampil, lalu tiap 6 jam
     }
+
+    /// <summary>Area konten (bilah tab + halaman/terminal, tanpa sidebar & inspector) untuk skrinsut "tampilan ini".</summary>
+    public FrameworkElement ContentArea { get; private set; } = null!;
 
     public void Detach()
     {
