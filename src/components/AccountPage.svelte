@@ -226,7 +226,4 @@
   </div>
 </div>
 
-<!-- macOS: sinkron hanya lewat GoCloud/Nextcloud untuk sementara (docs/RENCANA-MACOS.md) -->
-{#if !isMac}
-  <GoogleDrivePanel {onerror} {onchange} {confirm} />
-{/if}
+<GoogleDrivePanel {onerror} {onchange} {confirm} />

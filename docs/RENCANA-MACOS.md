@@ -7,7 +7,7 @@ Keputusan:
 - Semua fitur dibangun dulu secara bertahap; **`.dmg` dibuat di akhir** (final).
 - Uji di Mac pinjaman. Selama pengembangan tidak ada Mac, jadi kode macOS diperiksa dengan kompilasi silang
   (`scripts/wsl-check-macos.sh mac` di WSL) dan tes Linux harus tetap lolos.
-- Sinkron cloud **hanya GoCloud/Nextcloud** untuk sementara (Google Drive dimatikan di build macOS).
+- Sinkron cloud GoCloud/Nextcloud dan Google Drive (Google Drive diaktifkan 2026-12-15; OAuth bawaan disuntik `mac-build.sh`).
 - macOS minimum **12 (Monterey)**. **Tanpa akun Apple Developer**: tanda tangan ad-hoc, tanpa notarisasi.
 
 ## Status pengerjaan (2026-12-13)
@@ -23,12 +23,13 @@ Sudah di branch `macos`:
 | Keychain & Touch ID | `keystore.rs` (baru), `cloud.rs`, `hello.rs` | Linux tetap `secret-tool`/`pkcheck` dengan atribut yang sama |
 | Pembaruan | `updater.rs` | Payload `macos-universal` `.app.tar.gz`, tukar bundle atomik, fallback manual |
 | Rilis | `scripts/mac-build.sh`, `scripts/rilis-macos.mjs`, `scripts/landing-macos.html`, `tests/rilis-macos.test.mjs` | Build di Mac, tanda tangan di mesin pemegang kunci |
-| UI | `src/lib/platform.ts` (baru), `App.svelte`, `TerminalPane.svelte`, komponen lain | Pintasan ⌘, Google Drive disembunyikan di macOS, Option = Meta di terminal, ⌘0 di terminal = reset zoom |
+| UI | `src/lib/platform.ts` (baru), `App.svelte`, `TerminalPane.svelte`, komponen lain | Pintasan ⌘, Option = Meta di terminal, ⌘0 di terminal = reset zoom |
 | Agen AI | `agent/proctree.rs`, `agent/launcher.rs`, `agent/bridge.rs`, `agent/glue.rs`, `main.rs`, `sessions.rs`, `state.rs`, `scripts/mac-build.sh` | Gerbang modul `cfg(unix)`; induk proses dari `proc_pidinfo`, nama dari `proc_name`, identitas klien `getpeereid` + `LOCAL_PEEREPID` (lewat tokio); PATH login shell; `LANG` UTF-8 untuk PTY; `goshell-bridge` universal di `Contents/MacOS/` |
 | Teks platform | `HelpModal.svelte`, `HelloControl.svelte`, `ConnectionsPage.svelte`, `SftpPage.svelte`, `ApiClientPage.svelte` | Panduan, Keychain/Touch ID, serial `/dev/cu.*` (termasuk pola validasi form), font cadangan Menlo |
 | Kamus CLI | `cli_dict.rs`, `CliDictionary.svelte` | Kategori "macOS & Homebrew" (24 entri) hanya di build macOS |
 | Menu bar | `macmenu.rs` (baru), `main.rs`, `App.svelte`, `UpdaterPanel.svelte` | Menu Indonesia: GoShell (Tentang, Pengaturan… ⌘,, Periksa Pembaruan…, Sembunyikan, Keluar), Berkas (Shell Lokal Baru, Kunci Vault), Edit, Tampilan (Layar Penuh), Jendela, Bantuan (Panduan). Tanpa "Tutup Jendela" ⌘W agar sesi tidak tertutup |
 | Jendela & Dock | `main.rs`, `macmenu.rs`, `HelpModal.svelte` | Tombol tutup menyembunyikan jendela (sesi tetap jalan), klik Dock/instans kedua/item menu memunculkan lagi, ⌘Q menutup semua sesi lewat `RunEvent::Exit` |
+| Google Drive | `AccountPage.svelte`, `HelpModal.svelte`, `google.rs`, `scripts/mac-build.sh` | Panel Google Drive tampil di macOS; halaman callback OAuth bertanda MACOS; OAuth Desktop bawaan disuntik saat build dari `goshell-google-oauth.env` (di luar repo) |
 | Skrinsut (tahap 4) | dari branch linux (`64a3c25` core `.gsshot`, `fb0c754` UI/galeri/laporan/MCP) + `macsnap.rs` (baru), `screenshots/snap.rs`, `Cargo.toml` | Potret lewat `WKWebView takeSnapshotWithConfiguration` (tanpa izin Screen Recording), salin gambar lewat `NSPasteboard` (`public.png`), pintasan ⌘⇧S / ⌘⇧⌥S (Snippets pindah ke ⌘⇧P), laporan dibuka dengan `open` |
 | Kunci saat layar dikunci | `macscreen.rs` (baru), `main.rs`, `Cargo.toml` (fitur objc2-foundation), `App.svelte`, `types.ts`, `HelpModal.svelte` | Notifikasi `com.apple.screenIsLocked` → event `os-screen-locked` → vault dikunci bila preferensi "Kunci saat layar Mac dikunci" aktif (bawaan: aktif) |
 | X11 forwarding | `goshell-core/forwarding_client.rs`, `config.rs`, `X11Settings.svelte` | X server lokal lewat socket Unix `/tmp/.X11-unix/X<n>` lalu TCP (Linux ikut diuntungkan: Xorg/Xwayland bawaan tidak membuka TCP); XQuartz: socket launchd dari `$DISPLAY` (`/private/tmp/com.apple.launchd.…/org.xquartz:0`, menyalakan XQuartz otomatis) dicoba lebih dulu, `/opt/X11/bin/xauth`, display dari socket bila `$DISPLAY` tidak diwarisi |
@@ -69,9 +70,9 @@ Saran: **A untuk build dan uji otomatis**, lalu **B sesekali** (sewa 1 hari) unt
 
 Rahasia build di CI:
 - `GOSHELL_UPDATE_URL` bukan rahasia, cukup disimpan sebagai variabel workflow.
-- `GOSHELL_GOOGLE_CLIENT_ID/SECRET` (`option_env!` di `google.rs`) **perlu diputuskan**:
-  (a) disimpan di GitHub Secrets, atau
-  (b) build macOS tanpa Google Drive, sehingga sinkronisasi hanya lewat GoCloud/Nextcloud.
+- `GOSHELL_GOOGLE_CLIENT_ID/SECRET` (`option_env!` di `google.rs`): diputuskan 2026-12-15 Google Drive aktif di macOS.
+  `scripts/mac-build.sh` membacanya dari `goshell-google-oauth.env` di folder induk repo (atau `GOSHELL_OAUTH_ENV`),
+  berkas di luar repo yang dibawa sendiri ke Mac; bila build lewat CI, simpan sebagai variabel tersamar.
 - Kunci rilis Ed25519 **tidak** diunggah. Artefak CI diunduh, diperiksa SHA-256-nya, lalu manifest ditandatangani lokal.
 
 ## 3. Pemetaan kode khusus Linux → macOS
@@ -191,6 +192,9 @@ Batasan: Touch ID tidak bisa diuji di runner (tidak ada sensor), sehingga hanya 
     dialog izin Screen Recording; galeri Logs → Skrinsut: buka, samarkan/potong, salin (tempel di Pratinjau/Notes),
     ekspor PNG, laporan sederhana → macOS meminta izin folder Dokumen sekali (teks dari `NSDocumentsFolderUsageDescription`), lalu
     Finder membuka ~/Documents/GoShell/Laporan/…; gambar tajam di layar Retina.
+12. Google Drive: build dengan `goshell-google-oauth.env` di folder induk repo (log build: "OAuth Desktop Google bawaan …
+    aktif"); Akun → Google Drive → Hubungkan → Safari/Chrome terbuka, login, halaman "Login Google Berhasil" (tag MACOS)
+    → sinkron; vault yang sama terbaca dari GoShell Windows/Linux/Android lewat Google Drive.
 
 ## 6. Konsekuensi tanpa akun Apple Developer
 

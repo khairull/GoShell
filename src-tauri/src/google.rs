@@ -281,6 +281,7 @@ fn callback(target: &str, expected: &str) -> ApiResult<String> {
     Ok(codes[0].1.to_string())
 }
 fn callback_html(kind: &str) -> String {
+    let platform = if cfg!(target_os = "macos") { "MACOS" } else { "LINUX" };
     let (badge_bg, badge_fg, badge_text, icon_svg, title, desc) = match kind {
         "success" => (
             "rgba(63,208,180,0.14)",
@@ -373,7 +374,7 @@ p strong{{color:#E6EDF3;font-weight:600}}
         <path d="M12.5 5 9.5 27M22.5 5l-3 22M5 12h22M5 20h22" stroke="url(#g)" stroke-width="3.2" stroke-linecap="round"/>
       </svg>
       <span>GoShell</span>
-      <span class="brand-tag">LINUX</span>
+      <span class="brand-tag">{platform}</span>
     </div>
     <div class="status-ring">{icon_svg}</div>
     <div class="pill">{badge_text}</div>

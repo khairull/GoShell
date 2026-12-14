@@ -45,9 +45,28 @@ if [ "$run_tests" = 1 ]; then
   npm test
 fi
 
-# Sumber pembaruan bawaan; Google Drive sengaja tidak dibangun (macOS memakai GoCloud/Nextcloud saja)
+# Sumber pembaruan bawaan
 export GOSHELL_UPDATE_URL="${GOSHELL_UPDATE_URL:-https://goshell.elkhair.my.id/mac/latest-macos.json}"
-unset GOSHELL_GOOGLE_CLIENT_ID GOSHELL_GOOGLE_CLIENT_SECRET
+
+# OAuth Desktop Google bawaan (Google Drive), sama dengan build Linux/Windows. Berkas .env di LUAR repo — tidak pernah
+# di-commit: GOSHELL_OAUTH_ENV, atau goshell-google-oauth.env di folder induk repo. Tanpa berkas itu Google Drive tetap
+# bisa dipakai dengan Client ID/Secret milik pengguna (diisi di Akun → Google Drive).
+OAUTH_ENV="${GOSHELL_OAUTH_ENV:-$(cd .. && pwd)/goshell-google-oauth.env}"
+if [ -z "${GOSHELL_GOOGLE_CLIENT_ID:-}" ] && [ -f "$OAUTH_ENV" ]; then
+  while IFS='=' read -r k v || [ -n "${k:-}" ]; do
+    k="$(printf '%s' "$k" | tr -d '\r' | sed -e 's/^export[[:space:]]*//' | xargs)"
+    v="$(printf '%s' "${v:-}" | tr -d '\r' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e 's/^"//' -e 's/"$//' -e "s/^'//" -e "s/'$//")"
+    case "$k" in
+      GOSHELL_GOOGLE_CLIENT_ID) export GOSHELL_GOOGLE_CLIENT_ID="$v" ;;
+      GOSHELL_GOOGLE_CLIENT_SECRET) export GOSHELL_GOOGLE_CLIENT_SECRET="$v" ;;
+    esac
+  done < "$OAUTH_ENV"
+fi
+if [ -n "${GOSHELL_GOOGLE_CLIENT_ID:-}" ] && [ -n "${GOSHELL_GOOGLE_CLIENT_SECRET:-}" ]; then
+  echo "=== OAuth Desktop Google bawaan (ID + Secret) aktif pada build ini ==="
+else
+  echo "PERINGATAN: OAuth Google bawaan tidak ada ($OAUTH_ENV); Google Drive memakai Client ID milik pengguna"
+fi
 
 echo "=== Build universal (.app + .dmg) ==="
 npx tauri build --target universal-apple-darwin --bundles app,dmg \
