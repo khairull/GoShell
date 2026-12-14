@@ -27,6 +27,12 @@ internal sealed class ShotMeta
     [JsonPropertyName("tinggi")] public int Height { get; set; }
     /// <summary>Teks layar terminal yang terlihat (sudah disaring SecretRedact), hanya untuk sumber "terminal".</summary>
     [JsonPropertyName("teks")] public string? Text { get; set; }
+    /// <summary>Id skrinsut asal bila ini salinan hasil suntingan (samarkan/potong) di galeri.</summary>
+    [JsonPropertyName("asal")] public string? Origin { get; set; }
+    /// <summary>Ada area yang sudah disamarkan (ditutup warna padat).</summary>
+    [JsonPropertyName("disamarkan")] public bool Redacted { get; set; }
+    /// <summary>Label agen bila skrinsut diambil oleh Agen AI (alat skrinsut_terminal, dengan persetujuan).</summary>
+    [JsonPropertyName("agen")] public string? Agent { get; set; }
 }
 
 /// <summary>

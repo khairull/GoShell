@@ -305,6 +305,7 @@ internal static partial class AgentHub // skrinsut: Agent/AgentHub.Shots.cs
                 "status_tab" => (await TabStatus(ctx, args), false),
                 "daftar_skrinsut" => await ListShots(ctx, args),
                 "ambil_skrinsut" => await GetShots(ctx, args),
+                "skrinsut_terminal" => await TerminalShot(ctx, args),
                 _ => ($"Alat tidak dikenal: {name}", true),
             };
         }

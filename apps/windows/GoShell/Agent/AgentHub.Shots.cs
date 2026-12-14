@@ -32,6 +32,13 @@ internal static partial class AgentHub
                 ["id"] = new JsonObject { ["type"] = "array", ["items"] = new JsonObject { ["type"] = "string" }, ["description"] = "Id dari daftar_skrinsut" },
                 ["alasan"] = Prop("string", "Untuk apa gambar ini (ditampilkan ke pengguna), mis. 'laporan insiden web-01'"),
             }, "id", "alasan"),
+        Tool("skrinsut_terminal", "Potret layar tab server yang sedang kamu pakai (hanya tab milikmu, setelah pengguna menyetujui). Skrinsut tersimpan di galeri GoShell pengguna; kamu mendapat path PNG dan teks layar tersaring. Pakai untuk bukti di laporan, bukan untuk membaca output (pakai baca_layar).",
+            new JsonObject
+            {
+                ["tab_id"] = Prop("string", "Tab server yang kamu pakai"),
+                ["alasan"] = Prop("string", "Kenapa layar ini perlu dipotret (ditampilkan ke pengguna)"),
+                ["catatan"] = Prop("string", "Keterangan gambar untuk galeri/laporan (opsional)"),
+            }, "tab_id", "alasan"),
     ];
 
     private sealed record ShotRow(string Id, string Path, ShotMeta Meta);
@@ -95,6 +102,34 @@ internal static partial class AgentHub
             if (Directory.Exists(dir)) Directory.Delete(dir, true);
         }
         catch (Exception e) { LogError("hapus skrinsut agen", e); }
+    }
+
+    private static async Task<(string, bool)> TerminalShot(Ctx ctx, JsonObject args)
+    {
+        var tid = Str(args, "tab_id") ?? "";
+        if (FindTab(ctx, tid) is not { } tab) return ($"Tab {tid} tidak dikenal atau bukan milik agen ini — hanya tab server yang kamu pakai yang bisa dipotret.", true);
+        if (tab.Agent is { TakenOver: true }) return ("Tab sedang diambil alih pengguna — tunggu sampai dikembalikan.", true);
+        var reason = Str(args, "alasan") ?? "";
+        var note = Str(args, "catatan");
+        var label = $"Tab {tab.Title} (tab_id {AgentText.TabId(tab.Id)})" + (note != null ? $" · catatan: {AgentText.Clip(AgentText.Visible(note), 200)}" : "");
+        if (!await AgentApproval.AskShots(ctx.Label, reason, [label], $"🤖 {ctx.Label} meminta memotret layar {tab.Title}",
+                "⚠ Layar tab ini akan dipotret dan disimpan di galeri skrinsut, lalu gambar + teks layar tersaring disalin tanpa enkripsi " +
+                "ke folder kerja agen dan dikirim ke layanan AI agen (Anthropic / OpenAI / Google). Pastikan tidak ada rahasia yang terlihat."))
+        {
+            Audit("ai.screenshot.take", ctx.Label, $"ditolak: {tab.Title}", ok: false);
+            return ("Pengguna menolak memotret layar. Jangan meminta ulang tanpa bertanya dulu.", true);
+        }
+        if (await Screenshots.TakeForAgentAsync(tab, ctx.Label, note) is not { } r) return ("Layar tidak bisa dipotret (tab belum siap atau skrinsut lain sedang berjalan).", true);
+        var dir = ShotFolder(ctx);
+        Directory.CreateDirectory(dir);
+        var id = ShotFile.Id(r.Path);
+        var png = Path.Combine(dir, id + ".png");
+        await File.WriteAllBytesAsync(png, r.Png);
+        Audit("ai.screenshot.take", ctx.Label, $"{id} · {tab.Title}");
+        var sb = new StringBuilder($"Skrinsut {id} tersimpan di galeri pengguna.\npath: {png}\nukuran: {r.Meta.Width}×{r.Meta.Height}\n");
+        if (r.Meta.Text is { Length: > 0 } t)
+            sb.Append("teks layar terminal (tersaring):\n```\n").Append(AgentText.ForAgent(t, 300).Text).Append("\n```");
+        return (sb.ToString().TrimEnd(), false);
     }
 
     private static async Task<(string, bool)> GetShots(Ctx ctx, JsonObject args)

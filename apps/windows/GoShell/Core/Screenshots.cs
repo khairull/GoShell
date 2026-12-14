@@ -72,21 +72,52 @@ internal static class Screenshots
         _busy = true;
         try
         {
-            if (s.View.Visibility != Visibility.Visible) { M.Activate(s); await Task.Delay(250); }
-            if (s.View.CoreWebView2 == null || s.View.ActualWidth < 1) { M.Flash("Terminal belum siap"); return; }
-            using var ms = new InMemoryRandomAccessStream();
-            await Preview(s.View, ms);
-            var png = await ReadAll(ms);
-            ms.Seek(0);
-            var dec = await BitmapDecoder.CreateAsync(ms);
-            var meta = new ShotMeta
-            {
-                Time = DateTimeOffset.Now, Menu = "Terminal", Source = "terminal", Server = ServerLabel(s), Tab = s.Title,
-                Width = (int)dec.PixelWidth, Height = (int)dec.PixelHeight, Text = await TerminalText(s),
-            };
-            await SaveAsync(meta, png, copy);
+            if (await CaptureTerminal(s) is not { } r) { M.Flash("Terminal belum siap"); return; }
+            await SaveAsync(r.Meta, r.Png, copy);
         }
         catch (Exception e) { Fail(e); }
+        finally { _busy = false; }
+    }
+
+    private static async Task<(ShotMeta Meta, byte[] Png)?> CaptureTerminal(TerminalSession s)
+    {
+        if (s.View.Visibility != Visibility.Visible) { M.Activate(s); await Task.Delay(250); }
+        if (s.View.CoreWebView2 == null || s.View.ActualWidth < 1) return null;
+        using var ms = new InMemoryRandomAccessStream();
+        await Preview(s.View, ms);
+        var png = await ReadAll(ms);
+        ms.Seek(0);
+        var dec = await BitmapDecoder.CreateAsync(ms);
+        var meta = new ShotMeta
+        {
+            Time = DateTimeOffset.Now, Menu = "Terminal", Source = "terminal", Server = ServerLabel(s), Tab = s.Title,
+            Width = (int)dec.PixelWidth, Height = (int)dec.PixelHeight, Text = await TerminalText(s),
+        };
+        return (meta, png);
+    }
+
+    /// <summary>
+    /// AGEN-AI: skrinsut tab server milik agen (alat skrinsut_terminal, sesudah persetujuan). Disimpan ke galeri seperti
+    /// skrinsut biasa (ditandai nama agen) tanpa flyout. Null bila tab belum siap.
+    /// </summary>
+    internal static async Task<(string Path, ShotMeta Meta, byte[] Png)?> TakeForAgentAsync(TerminalSession s, string agent, string? note)
+    {
+        if (_busy || M.Phase != Phase.Main) return null;
+        _busy = true;
+        try
+        {
+            if (await CaptureTerminal(s) is not { } r) return null;
+            r.Meta.Agent = agent;
+            if (!string.IsNullOrWhiteSpace(note)) r.Meta.Note = AgentText.Clip(AgentText.Visible(note).Trim(), 300);
+            var key = M.RecordingKey;
+            if (key == null) return null;
+            string path;
+            try { path = await Task.Run(() => ShotFile.Save(Dir, key, r.Meta, r.Png)); }
+            finally { CryptographicOperations.ZeroMemory(key); }
+            M.Audit("screenshot.take", ShotFile.Id(path), $"Terminal · terminal · {r.Meta.Server} · oleh agen {agent}");
+            M.Flash($"🤖 {agent} mengambil skrinsut {r.Meta.Server} (tersimpan di galeri)");
+            return (path, r.Meta, r.Png);
+        }
         finally { _busy = false; }
     }
 
@@ -236,6 +267,22 @@ internal static class Screenshots
             px[i + 3] = 255;
         }
     }
+
+    /// <summary>PNG → piksel BGRA opak (untuk penyunting galeri).</summary>
+    public static async Task<(byte[] Px, int W, int H)> DecodePixels(byte[] png)
+    {
+        using var ms = new InMemoryRandomAccessStream();
+        await ms.WriteAsync(png.AsBuffer());
+        ms.Seek(0);
+        var dec = await BitmapDecoder.CreateAsync(ms);
+        var pd = await dec.GetPixelDataAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied, new BitmapTransform(),
+            ExifOrientationMode.IgnoreExifOrientation, ColorManagementMode.DoNotColorManage);
+        var px = pd.DetachPixelData();
+        FlattenOnto(px, Theme.Bg.Color);
+        return (px, (int)dec.PixelWidth, (int)dec.PixelHeight);
+    }
+
+    public static Task<byte[]> EncodePng(byte[] px, int w, int h) => EncodePng(px, w, h, 1);
 
     private static async Task<byte[]> EncodePng(byte[] px, int w, int h, double scale)
     {

@@ -6,11 +6,12 @@ Microsoft Store: **GoShell SSH Client** (`9NLMVVDMN0VZ`) — v0.7.7 terbit; v0.8
 
 > **Evaluasi tiga platform (2026-12-10):** saran prioritas & rancangan lintas Windows/Android/Linux (kompatibilitas vault & schema 4, penyatuan core, CI GitLab, rilis bertanda tangan, paritas fitur) ada di [SARAN-PRIORITAS-RANCANGAN.md](SARAN-PRIORITAS-RANCANGAN.md); hasil uji kompatibilitas vault di [UJI-KOMPAT-VAULT.md](UJI-KOMPAT-VAULT.md).
 
-### Belum dirilis — Skrinsut tahap 1–2 (Windows, 2026-12-14)
+### Belum dirilis — Skrinsut tahap 1–3 (Windows, 2026-12-14)
 | Item | Status | Catatan |
 |---|---|---|
 | **Tombol kamera + skrinsut terenkripsi** ([RENCANA-SKRINSUT.md](RENCANA-SKRINSUT.md) §11.1) | ✅ C# 100/100, uji demo | Ikon kamera di title bar (semua menu): klik = terminal aktif / tampilan ini, menu panah = tampilan, seluruh jendela, terminal, salin ke clipboard, galeri. `Ctrl+Shift+S` (+Alt = jendela), juga dari dalam terminal dan menu klik kanan terminal. Tanpa Windows.Graphics.Capture → tidak ada kapabilitas baru di build Store. Berkas `.gsshot` (AES-256-GCM, kunci turunan `recording_key`) di `LocalDir\screenshots\yyyy-MM`; skrinsut terminal menyimpan teks layar tersaring `SecretRedact`. Galeri: lihat, catatan, salin gambar/teks, ekspor PNG (peringatan), hapus. Tidak menyentuh core/format vault |
 | **Laporan dari skrinsut + alat MCP** ([RENCANA-SKRINSUT.md](RENCANA-SKRINSUT.md) §11.2) | ✅ C# 103/103, uji demo · 🟡 agen sungguhan | Galeri mode pilih / menu kamera → formulir (jenis Pekerjaan/Insiden/Perubahan/Bebas, judul, catatan, pembuat). "Laporan sederhana" membuat `Dokumen\GoShell\Laporan\<tanggal>-<judul>\` (`gambar\`, `bahan.md`, `laporan.md`, `laporan.html`) tanpa AI. Pilihan Claude Code/Codex/Antigravity membuka tab agen dengan prompt awal + `--add-dir` folder laporan (belum diuji dengan agen sungguhan). Alat MCP `daftar_skrinsut` (metadata) dan `ambil_skrinsut` (PNG + teks, dengan persetujuan, dihapus saat tab agen ditutup) |
+| **Samarkan / potong + `skrinsut_terminal`** ([RENCANA-SKRINSUT.md](RENCANA-SKRINSUT.md) §11.3) | ✅ C# 106/106, uji demo | Penampil galeri → "Samarkan / potong…": seret kotak (warna padat / area potong), hasil salinan baru terenkripsi, teks terminal tidak ikut kecuali dicentang. Agen bisa memotret tab server miliknya lewat `skrinsut_terminal` setelah disetujui (tersimpan di galeri, ditandai nama agen). Tombol kamera kini tetap bisa diklik saat tab terminal terbuka |
 
 ### Belum dirilis — schema vault 4 fase B (2026-12-11)
 | Item | Status | Catatan |

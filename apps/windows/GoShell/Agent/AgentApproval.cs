@@ -92,7 +92,8 @@ internal static class AgentApproval
     }
 
     /// <summary>Persetujuan alat ambil_skrinsut: daftar gambar + peringatan bahwa gambar dikirim ke layanan AI agen.</summary>
-    public static async Task<bool> AskShots(string agent, string reason, System.Collections.Generic.IReadOnlyList<string> shots)
+    public static async Task<bool> AskShots(string agent, string reason, System.Collections.Generic.IReadOnlyList<string> shots,
+        string? title = null, string? warning = null)
     {
 #if DEBUG
         if (Environment.GetEnvironmentVariable("GOSHELL_DEMO") == "1" && Environment.GetEnvironmentVariable("GOSHELL_DEMO_AGENT_APPROVE") is { } auto && auto is "1" or "0")
@@ -110,11 +111,11 @@ internal static class AgentApproval
             var list = new StackPanel { Spacing = 4 };
             foreach (var s in shots) list.Children.Add(Ui.Text("• " + AgentText.Visible(s), 12, null, null, wrap: true));
             panel.Children.Add(new ScrollViewer { Content = list, MaxHeight = 260 });
-            panel.Children.Add(Ui.Text(
+            panel.Children.Add(Ui.Text(warning ??
                 $"⚠ {shots.Count} gambar (beserta catatan dan teks terminal tersaring) akan disalin tanpa enkripsi ke folder kerja agen " +
                 "dan dikirim ke layanan AI agen (Anthropic / OpenAI / Google). Gambar tidak bisa disaring otomatis — pastikan tidak " +
                 "ada rahasia yang terlihat.", 12.5, FontWeights.SemiBold, Theme.Brush(Theme.Orange), wrap: true));
-            var d = Ui.Dialog($"🤖 {agent} meminta {shots.Count} skrinsut", panel, "Berikan", "Tolak");
+            var d = Ui.Dialog(title ?? $"🤖 {agent} meminta {shots.Count} skrinsut", panel, "Berikan", "Tolak");
             d.DefaultButton = ContentDialogButton.Close;
             App.Model.Flash($"🤖 {agent} meminta skrinsut");
             using var cts = new CancellationTokenSource(Timeout);

@@ -1,6 +1,6 @@
 # Rancangan fitur Skrinsut + Laporan Agen AI
 
-Status: **tahap 1 & 2 selesai di Windows** (2026-12-14, belum dirilis) — lihat §11. Tahap 3–4 belum. Linux & Android di §9.
+Status: **tahap 1–3 selesai di Windows** (2026-12-14, belum dirilis) — lihat §11. Tahap 4 (Linux/Android) belum. Linux & Android di §9.
 
 ## 1. Tujuan
 
@@ -189,6 +189,23 @@ penyatuan core (SARAN §3.2). Windows boleh mulai dengan C# lalu pindah ke core,
 | 2 | Alat MCP `daftar_skrinsut`/`ambil_skrinsut` + alur "Buat laporan dengan Agen AI" + laporan sederhana |
 | 3 | Samarkan & potong di galeri, `skrinsut_terminal` untuk agen (dengan persetujuan) |
 | 4 | Linux & Android (§9), `.gsshot` di core bersama |
+
+### 11.3 Hasil tahap 3 (Windows, 2026-12-14)
+
+Kode: `Core/ImageEdit.cs` (murni, diuji: `PixelRect`, `Redact` = isi warna padat — bukan blur/pikselasi yang bisa
+ditebak, `Crop`, `EditedCopy`), `Views/ShotEditDialog.cs` (tombol "Samarkan / potong…" di penampil: seret kotak, mode
+Samarkan/Potong, Urungkan, Reset; hasil selalu **salinan baru** terenkripsi; teks terminal bawaan tidak ikut ke salinan;
+opsi hapus yang asli), `Screenshots.DecodePixels/EncodePng`, field meta baru `asal`, `disamarkan`, `agen` (opsional,
+pembaca lama mengabaikannya). Alat MCP `skrinsut_terminal` (`tab_id` milik agen, `alasan`, `catatan`): dialog
+persetujuan → `Screenshots.TakeForAgentAsync` menyimpan ke galeri (ditandai nama agen, tanpa flyout) dan menyalin PNG ke
+folder skrinsut agen; tab yang sedang diambil alih pengguna ditolak. Audit `screenshot.redact`, `ai.screenshot.take`.
+Perbaikan tahap 1: tombol kamera di title bar didaftarkan sebagai area klik (`InputNonClientPointerSource` passthrough) —
+sebelumnya tidak bisa diklik setelah tab terminal dibuka.
+
+Teruji: `ImageEditTests` (3 tes; total C# 106/106); app Debug demo: agen `demo-shell` menjalankan perintah di `wsl-lokal`
+lalu `skrinsut_terminal` → PNG + teks tersaring, skrinsut tampil di galeri "diambil agen", `tab_id` asing ditolak;
+penyunting: satu area disamarkan + dipotong → salinan 1016×359 bertanda "ada area disamarkan · salinan dari …".
+**Belum diuji:** dialog persetujuan `skrinsut_terminal` tanpa persetujuan otomatis; DPI > 100 %.
 
 ### 11.2 Hasil tahap 2 (Windows, 2026-12-14)
 

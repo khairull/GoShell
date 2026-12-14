@@ -144,7 +144,8 @@ internal static class ScreenshotsDialog
         b.BorderBrush = Theme.Ink(0.08);
         b.BorderThickness = new Thickness(1);
         b.CornerRadius = new CornerRadius(8);
-        ToolTipService.SetToolTip(b, $"{ShotFile.Id(it.Path)} · {m.Width}×{m.Height} · {it.Size / 1024.0:0} KB" + (m.Text != null ? " · ada teks terminal" : ""));
+        ToolTipService.SetToolTip(b, $"{ShotFile.Id(it.Path)} · {m.Width}×{m.Height} · {it.Size / 1024.0:0} KB" + (m.Text != null ? " · ada teks terminal" : "")
+            + (m.Redacted ? " · ada area disamarkan" : "") + (m.Agent is { } ag ? $" · diambil agen {ag}" : ""));
         return b;
     }
 
@@ -180,6 +181,9 @@ internal static class ScreenshotsDialog
             meta.Time.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss"), meta.Menu,
             meta.Source switch { "terminal" => "terminal", "jendela" => "seluruh jendela", _ => "tampilan" },
             meta.Server, $"{meta.Width}×{meta.Height}",
+            meta.Redacted ? "ada area disamarkan" : null,
+            meta.Origin is { } o ? "salinan dari " + o : null,
+            meta.Agent is { } ag ? "diambil agen " + ag : null,
         }.Where(s => !string.IsNullOrEmpty(s)));
         var col = Ui.Col(10, Ui.Secondary(info, 12), new Border { Child = imgScroll, Background = Theme.Ink(0.05), CornerRadius = new CornerRadius(6) }, note);
         if (meta.Text is { Length: > 0 } text)
@@ -200,13 +204,18 @@ internal static class ScreenshotsDialog
         var buttons = Ui.Row(8,
             Ui.Secondary("Salin gambar", G.Copy, () => { _ = Screenshots.CopyImage(png); M.Flash("Gambar disalin ke clipboard"); }),
             meta.Text is { Length: > 0 } t2 ? Ui.Secondary("Salin teks", G.Text, () => { Ui.CopyText(t2); M.Flash("Teks terminal disalin"); }) : null,
+            Ui.Secondary("Samarkan / potong…", G.Edit, () => { next = () => ShotEditDialog.Show(path, meta, png); d.Hide(); }),
             Ui.Secondary("Ekspor PNG…", G.Export, () => { next = () => Export(path, meta, png); d.Hide(); }),
             Ui.Secondary("Hapus", G.Delete, () => { next = () => Delete(path); d.Hide(); }, Theme.Brush(Theme.Red)));
         col.Children.Insert(1, buttons);
         await d.ShowAsync();
 
         var newNote = note.Text.Trim();
-        if (newNote != (meta.Note ?? "") && File.Exists(path)) await SaveNote(path, newNote);
+        if (newNote != (meta.Note ?? "") && File.Exists(path))
+        {
+            await SaveNote(path, newNote);
+            meta.Note = newNote.Length == 0 ? null : newNote; // salinan suntingan memakai catatan terbaru
+        }
         if (next != null) await next();
         else _ = Show();
     }

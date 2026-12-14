@@ -79,6 +79,7 @@ internal static class AgentLauncher
         - `daftar_skrinsut` / `ambil_skrinsut` — skrinsut yang diambil pengguna di GoShell (metadata, lalu berkas PNG +
           teks terminal setelah pengguna menyetujui). Baca PNG dengan alat baca berkas/gambar milikmu. Jangan menyalin
           rahasia yang mungkin terlihat di gambar ke laporan; tandai gambar yang perlu disamarkan.
+        - `skrinsut_terminal` — potret layar tab server yang sedang kamu pakai (dengan persetujuan) sebagai bukti laporan.
 
         Aturan:
         1. Jangan menjalankan `ssh`, `scp`, `sftp`, atau `rsync` dari shell lokal; kredensial server ada di vault GoShell.

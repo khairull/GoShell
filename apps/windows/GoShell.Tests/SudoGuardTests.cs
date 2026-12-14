@@ -221,6 +221,7 @@ foreach (var t in AgentPolicyTests.All()) tests.Add(t); // AGEN-AI
 foreach (var t in StoreUpdateTests.All()) tests.Add(t);
 foreach (var t in ShotFileTests.All()) tests.Add(t);
 foreach (var t in ReportBuilderTests.All()) tests.Add(t);
+foreach (var t in ImageEditTests.All()) tests.Add(t);
 
 int failed = 0;
 foreach (var (name, run) in tests)

@@ -158,9 +158,27 @@ public sealed partial class MainWindow : Window
         {
             var scale = Root.XamlRoot?.RasterizationScale ?? 1;
             if (scale > 0 && AppWindow.TitleBar.RightInset > 0) CaptionSpace.Width = new GridLength(AppWindow.TitleBar.RightInset / scale);
+            Passthrough();
+        }
+        // Daftarkan alat title bar sebagai area klik (passthrough). Tanpa ini Windows kadang memperlakukan seluruh baris
+        // judul sebagai area seret (mis. setelah tab terminal dibuka) sehingga tombol kamera tidak bisa diklik.
+        void Passthrough()
+        {
+            try
+            {
+                if (Root.XamlRoot is not { } xr || TitleTools.ActualWidth < 1) return;
+                var scale = xr.RasterizationScale;
+                var p = TitleTools.TransformToVisual(null).TransformPoint(new Windows.Foundation.Point(0, 0));
+                var r = new Windows.Graphics.RectInt32((int)(p.X * scale), (int)(p.Y * scale),
+                    (int)Math.Ceiling(TitleTools.ActualWidth * scale), (int)Math.Ceiling(TitleTools.ActualHeight * scale));
+                Microsoft.UI.Input.InputNonClientPointerSource.GetForWindowId(AppWindow.Id)
+                    .SetRegionRects(Microsoft.UI.Input.NonClientRegionKind.Passthrough, [r]);
+            }
+            catch { }
         }
         Root.Loaded += (_, _) => { Inset(); Root.XamlRoot.Changed += (_, _) => Inset(); };
         Root.SizeChanged += (_, _) => Inset();
+        TitleTools.SizeChanged += (_, _) => Passthrough();
     }
 
     /// <summary>Sesudah skrinsut tersimpan: kilatan singkat + flyout (gambar mini, catatan, galeri).</summary>
