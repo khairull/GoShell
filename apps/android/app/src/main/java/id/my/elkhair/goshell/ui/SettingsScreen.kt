@@ -189,8 +189,11 @@ fun SettingsScreen(app: GoShellApp, vault: Vault, onOpen: (String) -> Unit, onBa
                     Logo(40.dp); Spacer(Modifier.width(12.dp))
                     Column {
                         Text("GoShell untuk Android", style = MaterialTheme.typography.titleSmall)
-                        Text("Versi ${activity.packageManager.getPackageInfo(activity.packageName, 0).versionName}",
+                        val pkg = remember { activity.packageManager.getPackageInfo(activity.packageName, 0) }
+                        val core = remember { runCatching { uniffi.goshell_core.coreVersion() }.getOrDefault("?") }
+                        Text("Versi ${pkg.versionName} (${androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(pkg)})",
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("Core $core", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
                 Text("Terminal memakai pustaka Termux (Apache 2.0). Lisensi MIT.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
