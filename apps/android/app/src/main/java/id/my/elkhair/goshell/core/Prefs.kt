@@ -38,6 +38,15 @@ object Prefs {
 
     fun setRevealSeconds(ctx: Context, secs: Int) = sp(ctx).edit().putInt("revealSeconds", secs.coerceIn(15, 900)).apply()
 
+    /** Masa simpan skrinsut (hari; 0 = selamanya, bawaan 90) dan batas total folder (MB; 0 = tanpa batas, bawaan 1024). */
+    fun shotRetentionDays(ctx: Context): Int = sp(ctx).getInt("shotRetentionDays", 90).coerceAtLeast(0)
+
+    fun setShotRetentionDays(ctx: Context, days: Int) = sp(ctx).edit().putInt("shotRetentionDays", days.coerceAtLeast(0)).apply()
+
+    fun shotMaxMb(ctx: Context): Int = sp(ctx).getInt("shotMaxMb", 1024).coerceAtLeast(0)
+
+    fun setShotMaxMb(ctx: Context, mb: Int) = sp(ctx).edit().putInt("shotMaxMb", mb.coerceAtLeast(0)).apply()
+
     private fun debuggable(ctx: Context) = (ctx.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
 
     /** Hanya build debug: server GoCloud bawaan untuk uji (diisi lewat `am start --es goshell.server <url>`). */

@@ -184,6 +184,10 @@ fun TerminalScreen(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (!wide) IconButton(onClick = onBack, modifier = noFocus) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Kembali ke host", tint = Color(0xFFB7ADCF)) }
+            val shots = id.my.elkhair.goshell.shots.LocalShots.current
+            id.my.elkhair.goshell.shots.ShotButton("Terminal", session.label, tint = Color(0xFFB7ADCF), modifier = noFocus) {
+                termView?.let { shots?.takeTerminal(it, termTheme.bg, session.label) }
+            }
             IconButton(onClick = { snippets = true }, modifier = noFocus) { Icon(Icons.Rounded.Bolt, "Snippet", tint = Color(0xFFFBBF24)) }
             IconButton(onClick = { cliDict = true }, modifier = noFocus) { Icon(Icons.Rounded.MenuBook, "Kamus CLI", tint = Color(0xFF34D399)) }
             IconButton(onClick = { themePicker = true }, modifier = noFocus) { Icon(Icons.Rounded.Palette, "Tema terminal", tint = Color(0xFFC4B5FD)) }

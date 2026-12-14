@@ -311,6 +311,7 @@ fun SftpScreen(title: String, target: SshTarget, onTrusted: () -> Unit, onBack: 
                 }
             },
             actions = {
+                id.my.elkhair.goshell.shots.ShotButton("SFTP", title)
                 IconButton(enabled = client != null && !busy, onClick = { app.vaults.launchingExternal(); pickFiles.launch(arrayOf("*/*")) }) { Icon(Icons.Rounded.Upload, "Unggah") }
                 IconButton(enabled = client != null && !busy, onClick = { mkdir = true }) { Icon(Icons.Rounded.CreateNewFolder, "Folder baru") }
             },

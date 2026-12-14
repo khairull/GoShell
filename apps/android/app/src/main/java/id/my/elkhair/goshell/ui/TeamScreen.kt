@@ -275,6 +275,7 @@ fun TeamScreen(app: GoShellApp, vault: Vault, onChanged: () -> Unit, onBack: () 
             navigationIcon = {
                 BackButton { if (!wide && selected != null) selectedId = null else onBack() }
             },
+            actions = { id.my.elkhair.goshell.shots.ShotButton("Team") },
         )
     }) { pad ->
         if (wide) {

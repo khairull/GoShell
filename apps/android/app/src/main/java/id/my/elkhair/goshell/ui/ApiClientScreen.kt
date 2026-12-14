@@ -316,6 +316,7 @@ fun ApiClientScreen(vault: Vault, onChanged: () -> Unit, onBack: () -> Unit) {
             navigationIcon = {
                 BackButton { if (!wide && selectedId != null) selectedId = null else onBack() }
             },
+            actions = { id.my.elkhair.goshell.shots.ShotButton("API Client") },
         )
     }) { pad ->
         if (wide) {

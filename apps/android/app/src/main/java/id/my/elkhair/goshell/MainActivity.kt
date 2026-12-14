@@ -92,6 +92,7 @@ private sealed interface Page {
     data object ApiClient : Page
     data object KnownHosts : Page
     data object Audit : Page
+    data object Shots : Page
     data class EditHost(val host: Host) : Page
     data class Sftp(val host: Host) : Page
     data class Info(val host: Host) : Page
@@ -116,6 +117,14 @@ private fun Root(app: GoShellApp, requestNotifications: () -> Unit) {
     LocalNetworkPrompt()
     val back = { page = Page.Main }
     val trusted = { app.sync.syncNow() }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    // Pemeliharaan skrinsut (masa simpan & batas ukuran) sekali per buka vault
+    LaunchedEffect(v) {
+        val n = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            app.screenshots.cleanup(Prefs.shotRetentionDays(context), Prefs.shotMaxMb(context))
+        }
+        if (n > 0) v.audit("screenshot.cleanup", "", "$n berkas", true)
+    }
 
     fun openHost(a: HostAction) {
         when (a) {
@@ -136,12 +145,14 @@ private fun Root(app: GoShellApp, requestNotifications: () -> Unit) {
         }
     }
 
+    id.my.elkhair.goshell.shots.ShotRoot(app.screenshots, v, openGallery = { page = Page.Shots }) {
     when (val p = page) {
+        Page.Shots -> id.my.elkhair.goshell.ui.ShotsScreen(app, v, onBack = back)
         Page.Terminal -> {
             BackHandler(onBack = back)
             TerminalScreen(app.sessions, v, onBack = back, onTrusted = trusted)
         }
-        Page.Settings -> SettingsScreen(app, v, onOpen = { page = if (it == "audit") Page.Audit else Page.KnownHosts }, onBack = back)
+        Page.Settings -> SettingsScreen(app, v, onOpen = { page = when (it) { "audit" -> Page.Audit; "shots" -> Page.Shots; else -> Page.KnownHosts } }, onBack = back)
         Page.Team -> TeamScreen(app, v, onChanged = trusted, onBack = back)
         Page.ApiClient -> ApiClientScreen(v, onChanged = trusted, onBack = back)
         Page.KnownHosts -> KnownHostsScreen(v, onChanged = trusted, onBack = { page = Page.Settings })
@@ -244,6 +255,7 @@ private fun Root(app: GoShellApp, requestNotifications: () -> Unit) {
                 }
             } else main(Modifier.fillMaxSize())
         }
+    }
     }
 }
 

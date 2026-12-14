@@ -29,7 +29,7 @@ fun KnownHostsScreen(vault: Vault, onChanged: () -> Unit, onBack: () -> Unit) {
     var confirm by remember { mutableStateOf<KnownHost?>(null) }
 
     Scaffold(topBar = {
-        TopAppBar(title = { Text("Known Hosts") }, navigationIcon = { BackButton(onBack) })
+        TopAppBar(title = { Text("Known Hosts") }, navigationIcon = { BackButton(onBack) }, actions = { id.my.elkhair.goshell.shots.ShotButton("Known Hosts") })
     }) { pad ->
         LazyColumn(Modifier.padding(pad).fillMaxSize()) {
             if (conflicts.isNotEmpty()) item {
@@ -88,6 +88,7 @@ fun AuditScreen(vault: Vault, onBack: () -> Unit) {
             title = { Text("Audit log") },
             navigationIcon = { BackButton(onBack) },
             actions = {
+                id.my.elkhair.goshell.shots.ShotButton("Audit")
                 TextButton(onClick = {
                     // File sementara di cache privat, dibagikan lewat FileProvider atas tindakan pengguna
                     val dir = File(context.cacheDir, "export").apply { mkdirs() }

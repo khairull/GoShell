@@ -29,6 +29,7 @@ class GoShellApp : Application() {
         sync = SyncManager(this, vaults, google)
         sync.startAuto()
         forwards = ForwardManager(this, sessions)
+        screenshots = id.my.elkhair.goshell.shots.Screenshots(this)
         sessions.forwardCount = { forwards.count() }
     }
 
@@ -38,5 +39,7 @@ class GoShellApp : Application() {
         private set
 
     lateinit var sync: SyncManager
+        private set
+    lateinit var screenshots: id.my.elkhair.goshell.shots.Screenshots
         private set
 }

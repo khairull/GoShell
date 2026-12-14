@@ -47,7 +47,7 @@ fun SettingsScreen(app: GoShellApp, vault: Vault, onOpen: (String) -> Unit, onBa
     }
 
     Scaffold(topBar = {
-        TopAppBar(title = { Text("Pengaturan") }, navigationIcon = { BackButton(onBack) })
+        TopAppBar(title = { Text("Pengaturan") }, navigationIcon = { BackButton(onBack) }, actions = { id.my.elkhair.goshell.shots.ShotButton("Pengaturan") })
     }) { pad ->
         Column(Modifier.padding(pad).padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             SectionCard("Sinkronisasi", Icons.Rounded.CloudSync, Brand.VioletLight) {
@@ -165,6 +165,23 @@ fun SettingsScreen(app: GoShellApp, vault: Vault, onOpen: (String) -> Unit, onBa
                     }
                     Switch(checked = autoSudo, onCheckedChange = { autoSudo = it; Prefs.setAutoSudo(activity, it) })
                 }
+            }
+
+            SectionCard("Skrinsut", Icons.Rounded.PhotoCamera, Brand.VioletLight) {
+                var days by remember { mutableIntStateOf(id.my.elkhair.goshell.core.Prefs.shotRetentionDays(activity)) }
+                var maxMb by remember { mutableIntStateOf(id.my.elkhair.goshell.core.Prefs.shotMaxMb(activity)) }
+                Text(
+                    "Ikon kamera di bilah atas memotret tampilan GoShell (di Terminal: terminal aktif + teks layarnya, rahasia yang dikenali disamarkan). " +
+                        "Skrinsut disimpan terenkripsi dengan vault ini di perangkat; perlindungan layar sistem tetap aktif.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Picker("Masa simpan", listOf(30, 90, 180, 365, 0), days, { if (it == 0) "Selamanya" else "$it hari" }) {
+                    days = it; id.my.elkhair.goshell.core.Prefs.setShotRetentionDays(activity, it)
+                }
+                Picker("Batas total", listOf(256, 512, 1024, 2048, 0), maxMb, { if (it == 0) "Tanpa batas" else if (it >= 1024) "${it / 1024} GB" else "$it MB" }) {
+                    maxMb = it; id.my.elkhair.goshell.core.Prefs.setShotMaxMb(activity, it)
+                }
+                OutlinedButton(onClick = { onOpen("shots") }) { Icon(Icons.Rounded.Collections, null); Spacer(Modifier.width(8.dp)); Text("Galeri skrinsut") }
             }
 
             SectionCard("Tentang", Icons.Rounded.Info, Brand.Magenta) {

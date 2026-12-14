@@ -78,7 +78,7 @@ fun ServerInfoScreen(title: String, target: SshTarget, onTrusted: () -> Unit, on
     }
 
     Scaffold(topBar = {
-        TopAppBar(title = { Text("Info server · $title") }, navigationIcon = { BackButton(onBack) })
+        TopAppBar(title = { Text("Info server · $title") }, navigationIcon = { BackButton(onBack) }, actions = { id.my.elkhair.goshell.shots.ShotButton("Info server", title) })
     }) { pad ->
         Column(Modifier.padding(pad).padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             error?.let { Text(it, color = MaterialTheme.colorScheme.error) }

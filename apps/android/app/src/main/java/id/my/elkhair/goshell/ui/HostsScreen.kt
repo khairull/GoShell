@@ -86,6 +86,7 @@ fun MainScreen(
             TopAppBar(
                 title = { BrandTitle() },
                 actions = {
+                    id.my.elkhair.goshell.shots.ShotButton(tab.label)
                     if (open.isNotEmpty() && onOpenTerminal != null) {
                         BadgedBox(badge = { Badge(containerColor = Brand.Orange) { Text("${open.size}") } }, modifier = Modifier.padding(end = 8.dp)) {
                             IconButton(onClick = onOpenTerminal) { Icon(Icons.Rounded.Terminal, "Terminal terbuka") }

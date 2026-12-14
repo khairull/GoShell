@@ -248,7 +248,7 @@ fun DbClientScreen(vault: Vault, conn: DbConnection, onTrusted: () -> Unit, onBa
     }
 
     Scaffold(topBar = {
-        TopAppBar(title = { Text(conn.label.ifBlank { conn.host }) }, navigationIcon = { BackButton(onBack) })
+        TopAppBar(title = { Text(conn.label.ifBlank { conn.host }) }, navigationIcon = { BackButton(onBack) }, actions = { id.my.elkhair.goshell.shots.ShotButton("Database", conn.label.ifBlank { conn.host }) })
     }) { pad ->
         if (wide) {
             Row(Modifier.padding(pad).fillMaxSize()) {
