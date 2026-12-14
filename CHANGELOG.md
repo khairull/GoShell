@@ -6,6 +6,34 @@ Seluruh perubahan penting untuk **GoShell Linux** (`id.my.elkhair.goshell`) dica
 
 ## [Belum dirilis]
 
+### Ditambahkan — Skrinsut terenkripsi + laporan (`src-tauri/src/screenshots/`, `ScreenshotsPage.svelte`)
+- Port Skrinsut tahap 4 dari branch windows (`docs/RENCANA-SKRINSUT.md`). Ikon kamera di bilah atas memotret sesuai
+  konteks: terminal aktif di halaman Terminal, selain itu tampilan halaman. Panah di sebelahnya: tampilan, seluruh jendela,
+  terminal aktif, salin ke clipboard, galeri, buat laporan. Menu klik kanan terminal: "Skrinsut terminal".
+- Pintasan sama dengan Windows: `Ctrl+Shift+S` = terminal (bila fokus di terminal) atau tampilan ini; `Ctrl+Shift+Alt+S` =
+  seluruh jendela. Akibatnya **panel Snippets pindah ke `Ctrl+Shift+P`** (sebelumnya `Ctrl+Shift+S`).
+- Gambar diambil dari webview GoShell sendiri (`webkit_web_view_get_snapshot`, lalu dipotong ke area yang diminta), tanpa
+  portal/izin tangkap layar sistem. Skrinsut terminal juga menyimpan teks layar yang terlihat, disaring `redact_secrets`.
+- Berkas `.gsshot` (AES-256-GCM, kunci turunan kunci rekaman vault) di `<data>/screenshots/yyyy-MM/yyyyMMdd-HHmmss.gsshot`,
+  format sama dengan Windows/Android (`crates/goshell-core/src/shot.rs`). Masa simpan bawaan 90 hari / 1024 MB; dibersihkan
+  setiap kali mengambil skrinsut dan menyimpan pengaturan.
+- Galeri (Logs → Skrinsut): kisi gambar mini per hari, saring, lihat, catatan, salin gambar ke clipboard (GTK), ekspor PNG
+  (dengan peringatan; tidak boleh ke folder data aplikasi), hapus, pengaturan (masa simpan, batas, salin otomatis, folder
+  laporan). **Samarkan** (kotak hitam padat) dan **potong** selalu menghasilkan salinan terenkripsi baru; teks terminal asal
+  hanya ikut bila dicentang.
+- Laporan dari skrinsut terpilih (Pekerjaan / Insiden / Perubahan / Bebas): folder `~/Documents/GoShell/Laporan/<tanggal>-<judul>/`
+  (folder Dokumen XDG) berisi `gambar/NN-<id>.png` dan `bahan.md`. Laporan sederhana menulis `laporan.md` + `laporan.html`.
+  Laporan dengan Agen AI menulis `TUGAS-LAPORAN.md` di folder kerja agen lalu membuka tab agen dengan prompt awal dan
+  `--add-dir <folder laporan>`. Isi teks sama dengan `ReportBuilder.cs` Windows.
+- Alat MCP agen: `daftar_skrinsut` (metadata saja), `ambil_skrinsut` (maks 20, dengan persetujuan; PNG ditulis ke
+  `<data>/agent/<agen>/skrinsut/<token8>/`, dihapus saat agen berhenti), `skrinsut_terminal` (hanya tab server milik agen,
+  dengan persetujuan, ditolak saat diambil alih). Kartu persetujuan menampilkan daftar gambar dan peringatan.
+- Audit: `screenshot.take/redact/delete/export/cleanup`, `report.create`, `ai.screenshot.list/read/take`.
+- Tes: `screenshots::{report,snap}::tests`, `screenshots::tests`, `agent::hub_shots::tests`,
+  `agent::hub::tests::skrinsut_daftar_ambil_dan_potret_tab_milik_agen`, `launcher::tests::prompt_awal_laporan_per_agen`
+  (`cargo test -p goshell`: 79 lulus). Diuji di aplikasi (WSLg): potret tampilan/jendela/terminal, galeri, samarkan,
+  catatan, salin ke clipboard, laporan sederhana, audit. Alat MCP baru diuji dengan tes hub (belum dengan CLI agen sungguhan).
+
 ### Diperbaiki — auto-isi password sudo di Ubuntu 25.10+/26.04 (sudo-rs) (`src-tauri/src/sudo_guard.rs`)
 - Ubuntu 25.10+ memakai sudo-rs. Prompt-nya `[sudo: authenticate] Password:` (tanpa nama user), sehingga sebelumnya tidak dikenali
   dan password tidak diisi otomatis.

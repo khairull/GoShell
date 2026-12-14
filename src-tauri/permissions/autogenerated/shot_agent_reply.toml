@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-shot-agent-reply"
+description = "Enables the shot_agent_reply command without any pre-configured scope."
+commands.allow = ["shot_agent_reply"]
+
+[[permission]]
+identifier = "deny-shot-agent-reply"
+description = "Denies the shot_agent_reply command without any pre-configured scope."
+commands.deny = ["shot_agent_reply"]

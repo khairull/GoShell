@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-shot-export"
+description = "Enables the shot_export command without any pre-configured scope."
+commands.allow = ["shot_export"]
+
+[[permission]]
+identifier = "deny-shot-export"
+description = "Denies the shot_export command without any pre-configured scope."
+commands.deny = ["shot_export"]

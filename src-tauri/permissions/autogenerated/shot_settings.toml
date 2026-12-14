@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-shot-settings"
+description = "Enables the shot_settings command without any pre-configured scope."
+commands.allow = ["shot_settings"]
+
+[[permission]]
+identifier = "deny-shot-settings"
+description = "Denies the shot_settings command without any pre-configured scope."
+commands.deny = ["shot_settings"]

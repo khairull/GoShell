@@ -39,6 +39,13 @@ regex = "1"
 rfd = { version = "0.17", default-features = false, features = ["gtk3"] }
 libc = "0.2"
 serialport = { version = "4.10", default-features = false }
+# Skrinsut: potret webview WebKitGTK sendiri + clipboard gambar (versi sama dengan yang dipakai wry/tao)
+webkit2gtk = "=2.0.2"
+gtk = "=0.18.2"
+gdk = "=0.18.2"
+gdk-pixbuf = "=0.18.5"
+cairo-rs = "=0.18.5"
+gio = "=0.18.4"
 
 [target.'cfg(windows)'.dependencies]
 rfd = { version = "0.17", default-features = false, features = ["common-controls-v6"] }

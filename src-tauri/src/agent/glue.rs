@@ -15,6 +15,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::sync::oneshot;
 
 use super::bridge::Bridge;
+use super::hub_shots::{AgentShot, ShotRow};
 use super::hub::{AgentView, ApprovalRequest, Approver, BoxFut, HostInfo, Hub, Terminals, Timing};
 use crate::state::{ApiError, ApiResult, Runtime, Workspace};
 
@@ -185,7 +186,38 @@ impl Terminals for AppTerminals {
             w.vault.audit(kind.into(), target.into(), detail.into(), ok);
         }
     }
+
+    fn shots(&self) -> Result<Vec<ShotRow>, String> {
+        let w = self.work().ok_or(VAULT_LOCKED)?;
+        let state = self.app.state::<Runtime>();
+        Ok(crate::screenshots::list_all(&w, &state)
+            .into_iter()
+            .map(|(id, meta, _)| ShotRow { id, meta })
+            .collect())
+    }
+
+    fn shot_read(&self, id: &str) -> Result<(goshell_core::ShotMeta, Vec<u8>), String> {
+        let w = self.work().ok_or(VAULT_LOCKED)?;
+        let state = self.app.state::<Runtime>();
+        crate::screenshots::read(&w, &state, id)
+            .map(|d| (d.meta, d.png))
+            .map_err(|e| e.message)
+    }
+
+    fn shot_take(&self, sid: &str, agent_label: &str, note: Option<String>) -> BoxFut<Result<AgentShot, String>> {
+        let (app, sid, label) = (self.app.clone(), sid.to_string(), agent_label.to_string());
+        Box::pin(async move {
+            let t = crate::screenshots::agent_capture(&app, &sid, &label, note).await?;
+            Ok(AgentShot { id: t.id, meta: t.meta, png: t.png })
+        })
+    }
+
+    fn agent_shot_dir(&self, agent: &str, token: &str) -> std::path::PathBuf {
+        crate::screenshots::agent_shot_dir(&self.app.state::<Runtime>().data_dir, agent, token)
+    }
 }
+
+const VAULT_LOCKED: &str = "Vault GoShell terkunci — skrinsut tidak bisa dibaca.";
 
 struct Approvals {
     app: AppHandle,
@@ -318,14 +350,23 @@ pub struct Launch {
     rt: Arc<AgentRuntime>,
     ctx: Arc<super::bridge::AgentCtx>,
     cleanup: Option<super::launcher::Cleanup>,
+    shot_dir: Option<std::path::PathBuf>,
 }
 
 impl Launch {
     /// Tautkan tab agen `sid`: menutup tab ini = kill switch agen.
     pub fn attach(mut self, sid: &str, work: &Workspace) {
         let cleanup = self.cleanup.take();
-        let on_stop: Option<Box<dyn FnOnce() + Send>> =
-            cleanup.map(|c| Box::new(move || c.run()) as Box<dyn FnOnce() + Send>);
+        // PNG hasil ambil_skrinsut/skrinsut_terminal tidak terenkripsi: dihapus saat agen berhenti / tab ditutup
+        let shots = self.shot_dir.take();
+        let on_stop: Option<Box<dyn FnOnce() + Send>> = Some(Box::new(move || {
+            if let Some(c) = cleanup {
+                c.run();
+            }
+            if let Some(d) = shots {
+                let _ = std::fs::remove_dir_all(d);
+            }
+        }));
         self.rt
             .hub
             .add_agent(self.ctx.clone(), Some(sid.to_string()), on_stop);
@@ -375,11 +416,21 @@ pub fn launch_agent(
             return Err(ApiError::new("agent", e));
         }
     };
+    let mut plan = plan;
+    // Laporan dari skrinsut: prompt awal + folder laporan (disiapkan `report_create`, sekali pakai)
+    if let Some(start) = crate::screenshots::take_start(agent) {
+        super::launcher::apply_start(agent, &mut plan.args, &start.prompt, &start.add_dirs);
+    }
+    // Sisa folder skrinsut agen dari sesi lama (aplikasi ditutup paksa)
+    if !rt.hub.snapshot().iter().any(|a| a.agent == agent) {
+        let _ = std::fs::remove_dir_all(state.data_dir.join("agent").join(agent).join("skrinsut"));
+    }
     let env: Vec<(String, String)> = plan.env.clone().into_iter().collect();
     let launch = Launch {
         rt,
         ctx: ctx.clone(),
         cleanup: Some(plan.cleanup.clone()),
+        shot_dir: Some(crate::screenshots::agent_shot_dir(&state.data_dir, agent, &ctx.token)),
     };
     let (term, events) = crate::local::LocalTerminal::open_command(
         &plan.exe.to_string_lossy(),

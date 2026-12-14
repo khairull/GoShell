@@ -25,7 +25,7 @@
     {
       id: 'snippets',
       title: '4. Snippets Dinamis, Riwayat & Kamus CLI',
-      body: `• Pada bilah atas terminal tersedia 3 panel samping cepat: Snippets (Ctrl+Shift+S), Riwayat Sesi (Ctrl+Shift+H), dan Kamus CLI (Ctrl+Shift+K).\n• Snippets mendukung parameter dinamis berformat {{nama}} atau {{nama=nilai_bawaan}} — saat dijalankan, GoShell akan menampilkan dialog pengisian nilai sebelum dikirim ke terminal.\n• Kamus CLI memuat 90+ referensi terkurasi (Nano, Vim, Bash, Debian/Ubuntu, Docker, DB, CSIRT) dan dapat mengirim kombinasi tombol mentah (mis. Ctrl+O atau Esc :wq Enter) langsung ke editor aktif.`,
+      body: `• Pada bilah atas terminal tersedia 3 panel samping cepat: Snippets (Ctrl+Shift+P), Riwayat Sesi (Ctrl+Shift+H), dan Kamus CLI (Ctrl+Shift+K).\n• Snippets mendukung parameter dinamis berformat {{nama}} atau {{nama=nilai_bawaan}} — saat dijalankan, GoShell akan menampilkan dialog pengisian nilai sebelum dikirim ke terminal.\n• Kamus CLI memuat 90+ referensi terkurasi (Nano, Vim, Bash, Debian/Ubuntu, Docker, DB, CSIRT) dan dapat mengirim kombinasi tombol mentah (mis. Ctrl+O atau Esc :wq Enter) langsung ke editor aktif.`,
     },
     {
       id: 'sftp',
@@ -45,7 +45,7 @@
     {
       id: 'cloud',
       title: '8. Cloud Sync, Team E2E & Pintasan Keyboard',
-      body: `• Sinkronkan vault terenkripsi lewat GoCloud / Nextcloud (Login Flow v2) dan Google Drive (OAuth PKCE).\n• Manajemen Team E2E: peran Master/Admin/Member, kode undangan, usulan aset, opsi strip secrets, rotasi epoch kunci, serta penonaktifan otomatis agent/X11 forwarding pada host Team.\n\nPintasan Utama:\n• Ctrl+K : Pencarian cepat host & shell lokal\n• Ctrl+T : Buka shell lokal Linux baru\n• Ctrl+Shift+S : Panel Snippets di Terminal\n• Ctrl+Shift+H : Panel Riwayat Perintah Sesi\n• Ctrl+Shift+K : Panel Kamus CLI & Shortcut\n• Ctrl+Shift+F : Cari di scrollback terminal\n• Ctrl+Shift+Enter : Mode fokus terminal\n• Ctrl+Shift+L : Kunci vault segera`,
+      body: `• Sinkronkan vault terenkripsi lewat GoCloud / Nextcloud (Login Flow v2) dan Google Drive (OAuth PKCE).\n• Manajemen Team E2E: peran Master/Admin/Member, kode undangan, usulan aset, opsi strip secrets, rotasi epoch kunci, serta penonaktifan otomatis agent/X11 forwarding pada host Team.\n\nPintasan Utama:\n• Ctrl+K : Pencarian cepat host & shell lokal\n• Ctrl+T : Buka shell lokal Linux baru\n• Ctrl+Shift+S : Skrinsut terminal aktif / tampilan ini (+Alt: seluruh jendela)\n• Ctrl+Shift+P : Panel Snippets di Terminal\n• Ctrl+Shift+H : Panel Riwayat Perintah Sesi\n• Ctrl+Shift+K : Panel Kamus CLI & Shortcut\n• Ctrl+Shift+F : Cari di scrollback terminal\n• Ctrl+Shift+Enter : Mode fokus terminal\n• Ctrl+Shift+L : Kunci vault segera`,
     },
   ];
 

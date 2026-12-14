@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, onDestroy } from 'svelte';
+  import { onMount, onDestroy, untrack } from 'svelte';
   import { Channel, invoke } from '@tauri-apps/api/core';
   import { Terminal } from '@xterm/xterm';
   import { FitAddon } from '@xterm/addon-fit';
@@ -10,6 +10,7 @@
   import type { ApiError, GoShellHighlighter, Preferences, Tab, TerminalEvent } from '../lib/types';
   import { errorText } from '../lib/types';
   import { needsPasteConfirmation, safeLink, autoReply } from '../lib/terminal';
+  import { registerScreen } from '../lib/shots';
 
   let {
     tab,
@@ -26,6 +27,7 @@
     requestTrust,
     confirmPaste,
     onerror,
+    onscreenshot,
   }: {
     tab: Tab;
     preferences: Preferences;
@@ -41,9 +43,27 @@
     requestTrust: (error: ApiError) => Promise<boolean>;
     confirmPaste: (text: string) => Promise<boolean>;
     onerror: (text: string) => void;
+    /** Skrinsut tab ini (menu klik kanan). */
+    onscreenshot?: () => void;
   } = $props();
 
   let element: HTMLDivElement;
+  let paneElement = $state<HTMLElement>();
+  /** Teks layar yang terlihat (bukan scrollback) untuk skrinsut terminal. */
+  function visibleText(): string {
+    if (!term) return '';
+    const buf = term.buffer.active;
+    const lines: string[] = [];
+    for (let i = 0; i < term.rows; i++) lines.push(buf.getLine(buf.viewportY + i)?.translateToString(true) ?? '');
+    while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
+    return lines.join('\n');
+  }
+  const unregisterScreen = registerScreen({
+    tabId: untrack(() => tab.id),
+    sessionId: () => sessionId,
+    element: () => paneElement,
+    visibleText,
+  });
   let term: Terminal | undefined;
   let fit: FitAddon | undefined;
   let highlighter: GoShellHighlighter | undefined;
@@ -536,7 +556,8 @@
         return false;
       }
       if (event.ctrlKey && event.shiftKey && event.key === 'Enter') return false;
-      if (event.ctrlKey && event.shiftKey && ['k', 's', 'h'].includes(event.key.toLowerCase())) return false;
+      // Ctrl+Shift+S (+Alt) = skrinsut (ditangani App); tanpa ini xterm mengirim Ctrl+S (XOFF) ke shell
+      if (event.ctrlKey && event.shiftKey && ['k', 's', 'h', 'p'].includes(event.key.toLowerCase())) return false;
       if (event.ctrlKey && event.shiftKey && event.key.toLowerCase() === 'f') {
         event.preventDefault();
         searchOpen = !searchOpen;
@@ -614,6 +635,7 @@
   });
 
   onDestroy(() => {
+    unregisterScreen();
     destroyed = true;
     stopAutoReconnect();
     clearTimeout(copyTimer);
@@ -625,6 +647,7 @@
 </script>
 
 <section
+  bind:this={paneElement}
   class="terminal-pane"
   class:focused={active}
   class:hidden={!visible}
@@ -771,6 +794,17 @@
       >
         Bersihkan tampilan
       </button>
+      {#if onscreenshot}
+        <button
+          role="menuitem"
+          onclick={() => {
+            context = null;
+            onscreenshot?.();
+          }}
+        >
+          Skrinsut terminal <kbd>Ctrl⇧S</kbd>
+        </button>
+      {/if}
       <button role="menuitem" onclick={() => (context = null)}>Tutup menu</button>
     </div>
   {/if}

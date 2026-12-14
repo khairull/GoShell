@@ -50,6 +50,22 @@ pub trait Terminals: Send + Sync + 'static {
     fn flash(&self, message: &str);
     fn changed(&self);
     fn audit(&self, kind: &str, target: &str, detail: &str, ok: bool);
+    /// Skrinsut di galeri pengguna (metadata + teks). Bawaan: tidak tersedia (tes).
+    fn shots(&self) -> Result<Vec<super::hub_shots::ShotRow>, String> {
+        Err("Skrinsut tidak tersedia.".into())
+    }
+    /// Metadata + PNG satu skrinsut.
+    fn shot_read(&self, _id: &str) -> Result<(goshell_core::ShotMeta, Vec<u8>), String> {
+        Err("Skrinsut tidak tersedia.".into())
+    }
+    /// Tampilkan tab `sid`, potret, simpan di galeri (ditandai nama agen).
+    fn shot_take(&self, _sid: &str, _agent_label: &str, _note: Option<String>) -> BoxFut<Result<super::hub_shots::AgentShot, String>> {
+        Box::pin(async { Err("Skrinsut tidak tersedia.".into()) })
+    }
+    /// Folder PNG skrinsut milik satu agen (dihapus saat agen berhenti).
+    fn agent_shot_dir(&self, agent: &str, token: &str) -> std::path::PathBuf {
+        std::env::temp_dir().join("goshell-agent").join(agent).join("skrinsut").join(&token[..8.min(token.len())])
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -65,6 +81,11 @@ pub struct ApprovalRequest {
     pub class_label: String,
     /// Peringatan kebijakan untuk kelas berbahaya/sensitif/tidak pasti.
     pub warning: Option<String>,
+    /// Permintaan skrinsut (bukan perintah): daftar gambar yang diminta; jawaban apa pun selain tolak = berikan.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shots: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
 }
 
 /// Dialog persetujuan. Hasil: perintah yang disetujui (mungkin diedit), atau None bila ditolak/kedaluwarsa.
@@ -177,8 +198,8 @@ struct AgentEntry {
 
 pub struct Hub {
     me: Weak<Hub>,
-    term: Arc<dyn Terminals>,
-    approver: Arc<dyn Approver>,
+    pub(super) term: Arc<dyn Terminals>,
+    pub(super) approver: Arc<dyn Approver>,
     bridge: OnceLock<Weak<Bridge>>,
     tabs: Mutex<HashMap<String, TabState>>,
     agents: Mutex<HashMap<String, AgentEntry>>,
@@ -197,14 +218,14 @@ pub fn tab_id(sid: &str) -> String {
     format!("t{}", hex.to_lowercase())
 }
 
-fn str_arg(a: &Value, k: &str) -> Option<String> {
+pub(super) fn str_arg(a: &Value, k: &str) -> Option<String> {
     a.get(k)
         .and_then(Value::as_str)
         .filter(|s| !s.trim().is_empty())
         .map(str::to_string)
 }
 
-fn int_arg(a: &Value, k: &str) -> Option<i64> {
+pub(super) fn int_arg(a: &Value, k: &str) -> Option<i64> {
     match a.get(k)? {
         Value::Number(n) => n.as_i64().or_else(|| n.as_f64().map(|f| f as i64)),
         Value::String(s) => s.trim().parse().ok(),
@@ -604,6 +625,9 @@ impl Hub {
             "jalankan" => self.run(&ctx, &args).await,
             "baca_layar" => self.read_screen(&ctx, &args),
             "status_tab" => (self.tab_status(&ctx, &args), false),
+            "daftar_skrinsut" => self.list_shots(&ctx, &args).await,
+            "ambil_skrinsut" => self.get_shots(&ctx, &args).await,
+            "skrinsut_terminal" => self.terminal_shot(&ctx, &args).await,
             _ => (format!("Alat tidak dikenal: {name}"), true),
         }
     }
@@ -663,7 +687,22 @@ impl Hub {
         out.trim_end().to_string()
     }
 
-    fn find_tab(&self, ctx: &Arc<AgentCtx>, tid: &str) -> Option<String> {
+    pub(super) fn is_taken_over(&self, sid: &str) -> bool {
+        self.tabs.lock().unwrap().get(sid).is_some_and(|t| t.taken_over)
+    }
+
+    /// Nama tab server untuk teks persetujuan/audit (label host).
+    pub(super) fn tab_title(&self, sid: &str) -> String {
+        let host = self.tabs.lock().unwrap().get(sid).map(|t| t.host_id.clone()).unwrap_or_default();
+        self.term
+            .hosts()
+            .iter()
+            .find(|h| h.id == host)
+            .map(Self::name_of)
+            .unwrap_or_else(|| tab_id(sid))
+    }
+
+    pub(super) fn find_tab(&self, ctx: &Arc<AgentCtx>, tid: &str) -> Option<String> {
         let tid = tid.trim().to_lowercase();
         self.tabs
             .lock()
@@ -838,6 +877,8 @@ impl Hub {
             class: verdict.class,
             class_label: verdict.class.label().into(),
             warning,
+            shots: None,
+            title: None,
         };
         self.term.flash(&format!(
             "🤖 {} meminta izin menjalankan perintah di {server}",

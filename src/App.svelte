@@ -6,6 +6,8 @@
     Plug,
     Cloud,
     Video,
+    Camera,
+    ChevronDown,
     Radio,
     Activity,
     ArrowDownToLine,
@@ -61,6 +63,8 @@
   import HelloControl from './components/HelloControl.svelte';
   import HostEditor from './components/HostEditor.svelte';
   import RecordingsPage from './components/RecordingsPage.svelte';
+  import ScreenshotsPage from './components/ScreenshotsPage.svelte';
+  import { findScreen, localIso, localStamp, rectOf, settle, type ShotSource } from './lib/shots';
   import ServerInfoPanel from './components/ServerInfoPanel.svelte';
   import HostsPage from './components/HostsPage.svelte';
   import TeamPage from './components/TeamPage.svelte';
@@ -636,6 +640,110 @@
     }
   }
 
+  // ---------------------------------------------------------------- skrinsut (docs/RENCANA-SKRINSUT.md, branch windows)
+  let shotBusy = $state(false);
+  let shotMenu = $state(false);
+  let shotsKey = $state(0);
+  let shotsReportMode = $state(false);
+
+  $effect(() => {
+    if (!shotMenu) return;
+    const close = (e: PointerEvent) => {
+      if (!(e.target as HTMLElement | null)?.closest('.shot-button')) shotMenu = false;
+    };
+    window.addEventListener('pointerdown', close, true);
+    return () => window.removeEventListener('pointerdown', close, true);
+  });
+
+  function openShots(report: boolean) {
+    shotMenu = false;
+    shotsReportMode = report;
+    shotsKey++;
+    navigate('screenshots');
+  }
+
+  /** Nama menu untuk metadata skrinsut. */
+  function menuLabel(): string {
+    if (page === 'terminal') return 'Terminal';
+    if (page === 'recordings') return 'Rekaman';
+    if (page === 'screenshots') return 'Skrinsut';
+    if (page === 'account') return 'Akun';
+    return nav.find(n => n.id === page)?.label ?? 'GoShell';
+  }
+
+  /** Data potret untuk tab terminal `tabId` (gambar pane + teks yang terlihat). */
+  function terminalCapture(tabId: string) {
+    const tab = tabs.find(t => t.id === tabId);
+    const screen = findScreen(tabId);
+    const el = screen?.element();
+    if (!tab || !screen || !el || el.classList.contains('hidden')) return null;
+    return {
+      rect: rectOf(el),
+      text: screen.visibleText(),
+      server: tab.hostId ? tab.title : null,
+      tab: tab.title,
+    };
+  }
+
+  async function takeShot(source: ShotSource, tabId?: string, copy = false) {
+    if (shotBusy || !unlocked) return;
+    shotMenu = false;
+    shotBusy = true;
+    // Toast lama tidak ikut terpotret
+    toast = null;
+    try {
+      const now = new Date();
+      let req: Record<string, unknown> = { source, menu: menuLabel(), time: localIso(now), stamp: localStamp(now) };
+      if (source === 'terminal') {
+        const id = tabId ?? activeTab;
+        if (page !== 'terminal') page = 'terminal';
+        await settle();
+        const t = id ? terminalCapture(id) : null;
+        if (!t) {
+          notify('Tidak ada terminal aktif untuk dipotret.');
+          return;
+        }
+        req = { ...req, menu: 'Terminal', ...t };
+      } else if (source === 'tampilan') {
+        await settle();
+        const el = document.querySelector('.workspace-content');
+        req = {
+          ...req,
+          rect: el ? rectOf(el) : null,
+          server: page === 'terminal' && activeConnectedTab?.hostId ? activeConnectedTab.title : null,
+        };
+      } else {
+        await settle();
+        req = { ...req, rect: null };
+      }
+      const r = await invoke<{ id: string; copied: boolean }>('shot_capture', { req });
+      if (copy && !r.copied) await invoke('shot_copy', { id: r.id });
+      notify(`Skrinsut ${r.id} tersimpan${copy || r.copied ? ' dan disalin' : ''} · Logs → Skrinsut`, 'success');
+    } catch (e) {
+      notify(errorText(e));
+    } finally {
+      shotBusy = false;
+    }
+  }
+
+  /** Agen meminta potret tab servernya (`skrinsut_terminal`): tampilkan tab, kirim area + teks layar. */
+  async function agentShotRequest(req: { requestId: string; sessionId: string }) {
+    const reply = (r: Record<string, unknown> | null, error?: string) =>
+      invoke('shot_agent_reply', { requestId: req.requestId, req: r, error: error ?? null }).catch(() => {});
+    const tab = tabs.find(t => t.id === req.sessionId || t.sessionId === req.sessionId) ?? null;
+    const screen = findScreen(req.sessionId);
+    const tabId = tab?.id ?? screen?.tabId;
+    if (!tabId) return reply(null, 'Tab tidak ditemukan di jendela GoShell.');
+    if (document.querySelector('dialog[open]')) return reply(null, 'Ada dialog terbuka di GoShell — coba lagi setelah pengguna menutupnya.');
+    activeTab = tabId;
+    page = 'terminal';
+    await settle();
+    const t = terminalCapture(tabId);
+    if (!t) return reply(null, 'Tab belum siap ditampilkan.');
+    const now = new Date();
+    await reply({ source: 'terminal', menu: 'Terminal', time: localIso(now), stamp: localStamp(now), ...t });
+  }
+
   function openAgent(agent: string, label: string) {
     if (tabs.length >= 24) {
       notify('Batas 24 tab tercapai. Tutup salah satu tab terlebih dahulu.');
@@ -703,6 +811,7 @@
       }),
       listen<string>('agent-flash', e => notify(e.payload, 'success')),
       listen('agent-changed', () => void refreshAgents()),
+      listen<{ requestId: string; sessionId: string }>('shot-agent-request', e => void agentShotRequest(e.payload)),
     ];
     return () => offs.forEach(p => void p.then(off => off()));
   });
@@ -966,7 +1075,15 @@
       toggleSidePanel('cli');
       return;
     }
-    if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 's') {
+    // Skrinsut (sama dengan Windows): Ctrl+Shift+S = terminal (fokus di terminal) / tampilan ini; +Alt = seluruh jendela
+    if (e.ctrlKey && e.shiftKey && e.code === 'KeyS') {
+      e.preventDefault();
+      e.stopPropagation();
+      const inTerminal = (document.activeElement as HTMLElement | null)?.closest('.terminal-pane');
+      void takeShot(e.altKey ? 'jendela' : inTerminal && page === 'terminal' ? 'terminal' : 'tampilan');
+      return;
+    }
+    if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'p') {
       e.preventDefault();
       e.stopPropagation();
       toggleSidePanel('snippets');
@@ -1299,7 +1416,7 @@
             style={`--section-color:${item.color}`}
             class:active={
               page === item.id ||
-              (page === 'recordings' && item.id === 'logs') ||
+              ((page === 'recordings' || page === 'screenshots') && item.id === 'logs') ||
               (page === 'terminal' && item.id === 'hosts')
             }
             onclick={() => navigate(item.id)}
@@ -1374,7 +1491,7 @@
           class="icon-button"
           class:active={sidePanel === 'snippets' && page === 'terminal'}
           aria-label="Panel cepat Snippets"
-          title="Snippets Vault · Ctrl+Shift+S"
+          title="Snippets Vault · Ctrl+Shift+P"
           onclick={() => toggleSidePanel('snippets')}
         >
           <FileCode2 size={17} />
@@ -1469,6 +1586,30 @@
         >
           <PanelsTopLeft size={18} />
         </button>
+        <div class="shot-button">
+          <button
+            class="icon-button"
+            aria-label="Skrinsut"
+            title="Skrinsut (Ctrl+Shift+S) — terminal aktif atau tampilan ini; panah untuk pilihan lain"
+            disabled={shotBusy}
+            onclick={() => void takeShot(page === 'terminal' && activeTab ? 'terminal' : 'tampilan')}
+          >
+            <Camera size={17} />
+          </button>
+          <button class="icon-button shot-more" aria-label="Pilihan skrinsut" onclick={() => (shotMenu = !shotMenu)}>
+            <ChevronDown size={13} />
+          </button>
+          {#if shotMenu}
+            <div class="dropdown-menu shot-menu" role="menu">
+              <button role="menuitem" onclick={() => void takeShot('tampilan')}>Skrinsut tampilan ini <kbd>Ctrl⇧S</kbd></button>
+              <button role="menuitem" onclick={() => void takeShot('jendela')}>Skrinsut seluruh jendela <kbd>Ctrl⇧Alt S</kbd></button>
+              <button role="menuitem" disabled={!activeTab} onclick={() => void takeShot('terminal')}>Skrinsut terminal aktif</button>
+              <button role="menuitem" onclick={() => void takeShot(page === 'terminal' && activeTab ? 'terminal' : 'tampilan', undefined, true)}>Salin ke clipboard</button>
+              <button role="menuitem" onclick={() => openShots(false)}>Galeri skrinsut…</button>
+              <button role="menuitem" onclick={() => openShots(true)}>Buat laporan…</button>
+            </div>
+          {/if}
+        </div>
         <button
           class="icon-button"
           class:active={focusMode && page === 'terminal'}
@@ -1569,6 +1710,10 @@
                     {requestTrust}
                     {confirmPaste}
                     onerror={notify}
+                    onscreenshot={() => {
+                      activeTab = tab.id;
+                      void takeShot('terminal', tab.id);
+                    }}
                   />
                 {/each}
               </div>
@@ -1900,6 +2045,24 @@
           </div>
           <RecordingsPage onerror={notify} confirm={confirmAction} />
         {/if}
+        {#if page === 'screenshots'}
+          <div class="page-heading">
+            <div>
+              <h1>Skrinsut</h1>
+              <p>Gambar layar GoShell terenkripsi di perangkat ini · bahan laporan.</p>
+            </div>
+            <button class="button secondary" onclick={() => navigate('logs')}>Riwayat sesi</button>
+          </div>
+          {#key shotsKey}
+            <ScreenshotsPage
+              onerror={notify}
+              onsuccess={msg => notify(msg, 'success')}
+              confirm={confirmAction}
+              onagent={openAgent}
+              reportMode={shotsReportMode}
+            />
+          {/key}
+        {/if}
         {#if page === 'logs'}
           <div class="page-heading">
             <div>
@@ -1907,6 +2070,7 @@
               <p>Riwayat koneksi SSH. Rekaman output dikelola terpisah.</p>
             </div>
             <button class="button secondary" onclick={() => navigate('recordings')}><Video size={15} />Rekaman</button>
+            <button class="button secondary" onclick={() => navigate('screenshots')}><Camera size={15} />Skrinsut</button>
             <button class="button secondary" onclick={loadLogs}><RefreshCw size={15} />Muat ulang</button>
           </div>
           <div class="panel table-panel">

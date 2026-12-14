@@ -15,6 +15,7 @@ export type Page =
   | 'logs'
   | 'account'
   | 'recordings'
+  | 'screenshots'
   | 'connections'
   | 'agent';
 

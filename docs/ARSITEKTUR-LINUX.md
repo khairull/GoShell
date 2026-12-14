@@ -40,6 +40,7 @@ goshell-linux/
 │       ├── team.rs         # Endpoint IPC Team E2E (5 jenis aset)
 │       ├── cli_dict.rs     # Kamus CLI 90+ entri & parser urutan tombol mentah
 │       ├── agent/          # Agen AI: bridge Unix socket (SO_PEERCRED + rantai /proc), hub, penanda OSC 133
+│       ├── screenshots/    # Skrinsut .gsshot: potret webview (snap.rs), galeri, laporan (report.rs)
 │       └── ...             # forwarding, monitor, recordings, transfers, hello, updater
 ├── src/                    # Frontend Svelte 5 + TypeScript + @xterm/xterm 6
 │   ├── App.svelte          # Shell aplikasi, Split/Broadcast, Auto-Sync, Auto-Lock Idle
@@ -81,6 +82,17 @@ goshell-linux/
    - UI: halaman Agen AI (`AgentPage.svelte`), kartu persetujuan (`AgentApproval.svelte`, tidak bisa ditutup dengan Esc;
      perintah boleh diedit dan dinilai ulang backend). Tab server yang dibuka agen memakai ID sesi dari hub, diletakkan di
      kiri tab agen dalam split, dan tidak merebut fokus keyboard.
+
+6. **Skrinsut terenkripsi (`src-tauri/src/screenshots/`):**
+   - Gambar diambil dari webview sendiri: `webkit_web_view_get_snapshot` (area terlihat) di thread GTK, lalu dipotong ke
+     `SnapRect` (piksel CSS × skala gambar/lebar webview). Tidak memakai portal tangkap layar, jadi tidak ada izin sistem dan
+     aplikasi lain tidak ikut terpotret. macOS memakai antarmuka yang sama (`snap::snapshot_webview`) lewat `crate::macsnap`.
+   - Berkas `.gsshot` ditulis core (`Vault::shot_write`, format sama dengan Windows/Android). Waktu `waktu` dan cap nama
+     berkas berasal dari jam lokal UI (tanpa pustaka zona waktu di Rust) dan divalidasi backend.
+   - Teks layar terminal disaring `redact_secrets` saat disimpan dan sekali lagi saat diberikan ke agen. PNG tanpa enkripsi
+     hanya keluar lewat ekspor (dialog + peringatan), folder laporan, atau folder agen yang dihapus saat agen berhenti.
+   - `skrinsut_terminal` (agen): backend mengirim event `shot-agent-request`; UI menampilkan tab itu, menjawab
+     `shot_agent_reply` dengan area pane + teks layar, lalu backend memotret (batas 15 detik).
 
 ---
 

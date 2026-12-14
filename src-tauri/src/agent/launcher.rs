@@ -75,6 +75,10 @@ lewat alat MCP **goshell**:
 - `jalankan` — satu perintah shell di server, diketik ke tab terminal yang terlihat pengguna. Setiap perintah
   butuh persetujuan pengguna (bisa diedit atau ditolak). Isi `alasan` dengan jelas dan singkat.
 - `status_tab` / `baca_layar` — pantau perintah yang masih berjalan atau menunggu input.
+- `daftar_skrinsut` / `ambil_skrinsut` — skrinsut yang diambil pengguna di GoShell (metadata, lalu berkas PNG +
+  teks terminal setelah pengguna menyetujui). Baca PNG dengan alat baca berkas/gambar milikmu. Jangan menyalin
+  rahasia yang mungkin terlihat di gambar ke laporan; tandai gambar yang perlu disamarkan.
+- `skrinsut_terminal` — potret layar tab server yang sedang kamu pakai (dengan persetujuan) sebagai bukti laporan.
 
 Aturan:
 1. Jangan menjalankan `ssh`, `scp`, `sftp`, atau `rsync` dari shell lokal; kredensial server ada di vault GoShell.
@@ -355,7 +359,38 @@ pub fn find_bridge() -> Option<PathBuf> {
     candidates.into_iter().find(|p| is_executable(p))
 }
 
-fn write_private(path: &Path, data: &[u8]) -> io::Result<()> {
+/// Buat folder (beserta induknya) dengan izin 0700.
+pub fn create_private_dir(path: &Path) -> io::Result<()> {
+    std::fs::create_dir_all(path)?;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))
+}
+
+/// Tambahkan prompt awal + `--add-dir` ke argumen CLI agen (padanan `AgentStart` Windows). Claude: prompt di depan,
+/// karena `--add-dir`/`--disallowedTools` menerima banyak nilai; Codex: di belakang; Antigravity: `-i <prompt>`.
+pub fn apply_start(agent: &str, args: &mut Vec<String>, prompt: &str, add_dirs: &[PathBuf]) {
+    let dirs: Vec<String> = add_dirs
+        .iter()
+        .flat_map(|d| ["--add-dir".to_string(), d.to_string_lossy().into_owned()])
+        .collect();
+    match agent {
+        "claude" => {
+            let mut head = vec![prompt.to_string()];
+            head.extend(dirs);
+            args.splice(0..0, head);
+        }
+        "codex" => {
+            args.extend(dirs);
+            args.push(prompt.to_string());
+        }
+        "antigravity" => {
+            args.extend(dirs);
+            args.extend(["-i".to_string(), prompt.to_string()]);
+        }
+        _ => {}
+    }
+}
+
+pub fn write_private(path: &Path, data: &[u8]) -> io::Result<()> {
     use std::io::Write;
     let mut f = std::fs::OpenOptions::new()
         .write(true)
@@ -514,6 +549,20 @@ mod tests {
     }
 
     const TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef";
+
+    #[test]
+    fn prompt_awal_laporan_per_agen() {
+        let dirs = [PathBuf::from("/home/u/Laporan/x")];
+        let mut a = vec!["--mcp-config".to_string(), "c.json".into(), "--disallowedTools".into(), "Bash(ssh:*)".into()];
+        apply_start("claude", &mut a, "Kerjakan", &dirs);
+        assert_eq!(a[..4], ["Kerjakan", "--add-dir", "/home/u/Laporan/x", "--mcp-config"]);
+        let mut c = vec!["-c".to_string(), "x".into()];
+        apply_start("codex", &mut c, "Kerjakan", &dirs);
+        assert_eq!(c, ["-c", "x", "--add-dir", "/home/u/Laporan/x", "Kerjakan"]);
+        let mut g = vec![];
+        apply_start("antigravity", &mut g, "Kerjakan", &dirs);
+        assert_eq!(g, ["--add-dir", "/home/u/Laporan/x", "-i", "Kerjakan"]);
+    }
 
     #[test]
     fn program_belum_terpasang_memberi_pesan_jelas() {
