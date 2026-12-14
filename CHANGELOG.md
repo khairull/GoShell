@@ -6,6 +6,17 @@ Seluruh perubahan penting untuk **GoShell Linux** (`id.my.elkhair.goshell`) dica
 
 ## [Belum dirilis]
 
+### Diperbaiki — auto-isi password sudo di Ubuntu 25.10+/26.04 (sudo-rs) (`src-tauri/src/sudo_guard.rs`)
+- Ubuntu 25.10+ memakai sudo-rs. Prompt-nya `[sudo: authenticate] Password:` (tanpa nama user), sehingga sebelumnya tidak dikenali
+  dan password tidak diisi otomatis.
+- Prompt sudo-rs kini dikenali (grup `rs`) dan diisi bila perintah diketik dari prompt rumah `user@host` sesi itu dan panel
+  tidak bersarang (ssh/telnet). User lain (`Password for bob:`) tetap ditolak (OtherUser); prompt asing atau sesi bersarang
+  tetap minta konfirmasi.
+- Pesan gagal sudo-rs (`Authentication failed`, `incorrect authentication attempts`) melucuti pengisian, jadi password salah
+  tidak diisi ulang.
+- Commit yang sama dengan branch macos (`b8269df`, di-cherry-pick), setara dengan perbaikan Windows `35883af`.
+  Tes: `sudo_guard::tests::sudo_rs_diisi_di_rumah_ditolak_untuk_user_lain_dan_prompt_asing` (`cargo test -p goshell`: 71 lulus).
+
 ### Ditambahkan — halaman unduhan folder rilis (`scripts/rilis-linux.mjs`)
 - Sejak 2026-12-11, `https://goshell.elkhair.my.id/linux/` memakai halaman unduhan bergaya GoShell, bukan daftar isi folder bawaan Apache,
   dan `.htaccess` berisi `Options -Indexes`. Tanpa itu, berkas apa pun yang ditaruh di folder rilis (sisa unggahan, cadangan)
