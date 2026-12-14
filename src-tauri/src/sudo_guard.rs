@@ -50,7 +50,9 @@ fn explicit_prompt_re() -> &'static Regex {
     static R: OnceLock<Regex> = OnceLock::new();
     R.get_or_init(|| {
         Regex::new(
-            r"(?i)^\[sudo\]\s*(?:password|kata\s+sandi|passwort|mot\s+de\s+passe)(?:\s+(?:for|untuk|für|de|pour)\s+(?P<u>[^:\s]+))?\s*:$",
+            // `[sudo] password for u:` (sudo klasik) dan `[sudo: authenticate] Password:` (sudo-rs, bawaan Ubuntu
+            // 25.10+/26.04, tanpa nama user)
+            r"(?i)^\[sudo(?P<rs>:\s*authenticate)?\]\s*(?:password|kata\s+sandi|passwort|mot\s+de\s+passe)(?:\s+(?:for|untuk|für|de|pour)\s+(?P<u>[^:\s]+))?\s*:$",
         )
         .unwrap()
     })
@@ -71,7 +73,8 @@ fn fail_re() -> &'static Regex {
     static R: OnceLock<Regex> = OnceLock::new();
     R.get_or_init(|| {
         Regex::new(
-            r"(?i)(Sorry,\s*try\s*again|incorrect\s*password|Maaf,\s*coba\s*lagi|authentication\s*failure)",
+            // sudo-rs: "sudo: Authentication failed, try again." / "... incorrect authentication attempts"
+            r"(?i)(Sorry,\s*try\s*again|incorrect\s*password|Maaf,\s*coba\s*lagi|authentication\s*failure|authentication\s*failed|incorrect\s*authentication)",
         )
         .unwrap()
     })
@@ -247,7 +250,11 @@ impl SudoGuard {
 
         let segments: Vec<&str> = self.out_tail.split('\n').collect();
         let last_seg = clean_line(segments.last().copied().unwrap_or(""));
-        let Some(prompt_user_opt) = match_prompt(&last_seg) else {
+        let Some(PromptMatch {
+            user: prompt_user_opt,
+            sudo_rs,
+        }) = match_prompt(&last_seg)
+        else {
             return SudoVerdict::None;
         };
 
@@ -273,7 +280,8 @@ impl SudoGuard {
             return SudoVerdict::OtherUser;
         }
 
-        if self.at_home && !self.nested && !user.is_empty() {
+        // Prompt sudo-rs tidak memuat nama user, tetapi awalan `[sudo: authenticate]` khas sudo
+        if self.at_home && !self.nested && (!user.is_empty() || sudo_rs) {
             return SudoVerdict::Fill;
         }
 
@@ -358,15 +366,30 @@ fn trim_front(s: &mut String, max_bytes: usize) {
     s.drain(..cut);
 }
 
-fn match_prompt(line: &str) -> Option<Option<String>> {
+#[derive(Debug, PartialEq, Eq)]
+struct PromptMatch {
+    /// Nama user pada prompt, bila disebut
+    user: Option<String>,
+    /// Prompt khas sudo-rs `[sudo: authenticate] Password:`
+    sudo_rs: bool,
+}
+
+fn match_prompt(line: &str) -> Option<PromptMatch> {
     if line.is_empty() {
         return None;
     }
+    let user = |c: &regex::Captures| c.name("u").map(|m| m.as_str().to_string());
     if let Some(c) = explicit_prompt_re().captures(line) {
-        return Some(c.name("u").map(|m| m.as_str().to_string()));
+        return Some(PromptMatch {
+            user: user(&c),
+            sudo_rs: c.name("rs").is_some(),
+        });
     }
     if let Some(c) = generic_prompt_re().captures(line) {
-        return Some(c.name("u").map(|m| m.as_str().to_string()));
+        return Some(PromptMatch {
+            user: user(&c),
+            sudo_rs: false,
+        });
     }
     None
 }
@@ -410,23 +433,84 @@ mod tests {
         let _ = (explicit_prompt_re(), generic_prompt_re(), fail_re());
     }
 
+    fn user_of(line: &str) -> Option<Option<String>> {
+        match_prompt(line).map(|m| m.user)
+    }
+
     #[test]
     fn prompt_tanpa_awalan_sudo_dikenali() {
-        assert_eq!(match_prompt("Password:"), Some(None));
+        assert_eq!(user_of("Password:"), Some(None));
+        assert_eq!(user_of("password for admin:"), Some(Some("admin".into())));
+        assert_eq!(user_of("Kata sandi untuk budi :"), Some(Some("budi".into())));
+        assert_eq!(user_of("[sudo] password for admin:"), Some(Some("admin".into())));
+        assert_eq!(user_of("Enter password for admin please:"), None);
+        assert_eq!(user_of("admin@web01:~$"), None);
+        // sudo-rs (Ubuntu 25.10+/26.04)
         assert_eq!(
-            match_prompt("password for admin:"),
-            Some(Some("admin".into()))
-        );
-        assert_eq!(
-            match_prompt("Kata sandi untuk budi :"),
-            Some(Some("budi".into()))
+            match_prompt("[sudo: authenticate] Password:"),
+            Some(PromptMatch { user: None, sudo_rs: true })
         );
         assert_eq!(
             match_prompt("[sudo] password for admin:"),
-            Some(Some("admin".into()))
+            Some(PromptMatch { user: Some("admin".into()), sudo_rs: false })
         );
-        assert_eq!(match_prompt("Enter password for admin please:"), None);
-        assert_eq!(match_prompt("admin@web01:~$"), None);
+        assert_eq!(match_prompt("Password:").map(|m| m.sudo_rs), Some(false));
+    }
+
+    #[test]
+    fn sudo_rs_diisi_di_rumah_ditolak_untuk_user_lain_dan_prompt_asing() {
+        // sudo-rs dari prompt rumah → diisi walau prompt tidak memuat nama user
+        let mut g = SudoGuard::new("admin");
+        g.on_output(b"admin@web01:~$ ");
+        g.on_input(b"sudo apt update\r");
+        assert_eq!(
+            g.on_output(b"sudo apt update\r\n[sudo: authenticate] Password: "),
+            SudoVerdict::Fill
+        );
+        g.mark_filled();
+        // Password salah: sudo-rs menampilkan * per karakter lalu meminta lagi → tidak diisi ulang
+        assert_eq!(
+            g.on_output(b"********\r\nsudo: Authentication failed, try again.\r\n[sudo: authenticate] Password: "),
+            SudoVerdict::None
+        );
+
+        // Ketikan sudo lagi, lalu pesan gagal sudo-rs di keluaran → dilucuti, tidak diisi
+        let mut g = SudoGuard::new("admin");
+        g.on_output(b"admin@web01:~$ ");
+        g.on_input(b"sudo id\r");
+        assert_eq!(
+            g.on_output(b"sudo id\r\nsudo: 3 incorrect authentication attempts\r\n[sudo: authenticate] Password: "),
+            SudoVerdict::None
+        );
+
+        // sudo-rs menyebut user lain → OtherUser
+        let mut g = SudoGuard::new("admin");
+        g.on_output(b"admin@web01:~$ ");
+        g.on_input(b"sudo -u bob id\r");
+        assert_eq!(
+            g.on_output(b"sudo -u bob id\r\nPassword for bob: "),
+            SudoVerdict::OtherUser
+        );
+
+        // Prompt shell tidak dikenali (bukan user@host rumah) → minta konfirmasi
+        let mut g = SudoGuard::new("admin");
+        g.on_output(b"$ ");
+        g.on_input(b"sudo apt update\r");
+        assert_eq!(
+            g.on_output(b"sudo apt update\r\n[sudo: authenticate] Password: "),
+            SudoVerdict::Confirm
+        );
+
+        // Setelah ssh bersarang → minta konfirmasi
+        let mut g = SudoGuard::new("admin");
+        g.on_output(b"admin@web01:~$ ");
+        g.on_input(b"ssh admin@other\r");
+        g.on_output(b"admin@other:~$ ");
+        g.on_input(b"sudo su\r");
+        assert_eq!(
+            g.on_output(b"sudo su\r\n[sudo: authenticate] Password: "),
+            SudoVerdict::Confirm
+        );
     }
 
     #[test]
