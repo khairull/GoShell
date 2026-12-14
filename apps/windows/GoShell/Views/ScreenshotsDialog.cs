@@ -43,7 +43,8 @@ internal static class ScreenshotsDialog
         return list.OrderByDescending(i => i.Meta.Time).ToList();
     }
 
-    public static async Task Show()
+    /// <summary>Galeri. <paramref name="select"/> = mode pilih untuk "Buat laporan" (klik kartu = pilih/batal).</summary>
+    public static async Task Show(bool select = false, IReadOnlyList<string>? preselected = null)
     {
         if (Key() is not { } key) return;
         List<Item> all;
@@ -54,6 +55,8 @@ internal static class ScreenshotsDialog
         var scroll = new ScrollViewer { Content = list, MaxHeight = 520, MinWidth = 820 };
         var d = Ui.Dialog("Skrinsut (terenkripsi)", scroll, null, "Tutup");
         d.Resources["ContentDialogMaxWidth"] = 1000.0;
+        var chosen = new HashSet<string>(preselected ?? [], StringComparer.OrdinalIgnoreCase);
+        bool report = false;
 
         var menus = all.Select(i => i.Meta.Menu).Where(m => m.Length > 0).Distinct().OrderBy(m => m).ToList();
         if (_filter.Length > 0 && !menus.Contains(_filter)) _filter = "";
@@ -63,22 +66,51 @@ internal static class ScreenshotsDialog
         filter.SelectedIndex = _filter.Length == 0 ? 0 : menus.IndexOf(_filter) + 1;
         var shown = PageSize;
 
+        void Mode()
+        {
+            d.Title = select ? "Pilih skrinsut untuk laporan" : "Skrinsut (terenkripsi)";
+            d.PrimaryButtonText = select ? $"Buat laporan ({chosen.Count})" : "";
+            d.IsPrimaryButtonEnabled = chosen.Count > 0;
+            d.CloseButtonText = select ? "Batal" : "Tutup";
+        }
+
         void Fill()
         {
             list.Children.Clear();
+            Mode();
             var items = _filter.Length == 0 ? all : all.Where(i => i.Meta.Menu == _filter).ToList();
-            var dir = Screenshots.Dir;
-            list.Children.Add(Ui.Columns("*,Auto", 10,
-                Ui.Secondary($"{all.Count} skrinsut · {all.Sum(i => i.Size) / 1024.0 / 1024.0:0.0} MB · hanya bisa dibuka dari GoShell dengan vault ini. " +
-                    "Penghapusan otomatis diatur di Akun → Penyimpanan log.", 11.5, true),
-                filter));
+            var info = select
+                ? Ui.Secondary("Klik skrinsut untuk memilih / membatalkan, lalu \"Buat laporan\". Urutan di laporan mengikuti waktu.", 11.5, true)
+                : Ui.Secondary($"{all.Count} skrinsut · {all.Sum(i => i.Size) / 1024.0 / 1024.0:0.0} MB · hanya bisa dibuka dari GoShell dengan vault ini. " +
+                    "Penghapusan otomatis diatur di Akun → Penyimpanan log.", 11.5, true);
+            UIElement? toReport = select || all.Count == 0 ? null : Ui.Secondary("Buat laporan…", G.Document, () => { select = true; Fill(); });
+            list.Children.Add(Ui.Columns("*,Auto,Auto", 10, info, toReport, filter));
             if (items.Count == 0) list.Children.Add(Ui.Secondary(all.Count == 0
                 ? "Belum ada skrinsut. Klik ikon kamera di kanan atas atau tekan Ctrl+Shift+S." : "Tidak ada skrinsut untuk menu ini.", 13));
             foreach (var day in items.Take(shown).GroupBy(i => i.Meta.Time.ToLocalTime().Date))
             {
                 list.Children.Add(Ui.Text(day.Key.ToString("dddd, d MMMM yyyy", new System.Globalization.CultureInfo("id-ID")), 13, FontWeights.SemiBold));
                 var wrap = Ui.Wrap(10, 10);
-                foreach (var it in day) wrap.Children.Add(Card(it, () => { d.Hide(); _ = View(it.Path); }));
+                foreach (var it in day)
+                {
+                    Button? card = null;
+                    void Mark()
+                    {
+                        var on = chosen.Contains(it.Path);
+                        card!.BorderBrush = on ? Theme.AccentBrush : Theme.Ink(0.08);
+                        card.BorderThickness = new Thickness(on ? 2 : 1);
+                        card.Background = on ? Theme.Brush(Theme.Accent, 0.12) : Theme.Ink(0.03);
+                    }
+                    card = Card(it, () =>
+                    {
+                        if (!select) { d.Hide(); _ = View(it.Path); return; }
+                        if (!chosen.Remove(it.Path)) chosen.Add(it.Path);
+                        Mark();
+                        Mode();
+                    });
+                    if (select) Mark();
+                    wrap.Children.Add(card);
+                }
                 list.Children.Add(wrap);
             }
             if (items.Count > shown)
@@ -90,11 +122,14 @@ internal static class ScreenshotsDialog
             shown = PageSize;
             Fill();
         };
+        d.PrimaryButtonClick += (_, _) => report = select && chosen.Count > 0;
         Fill();
         await d.ShowAsync();
+        if (report)
+            await ReportDialog.Show(all.Where(i => chosen.Contains(i.Path)).Select(i => i.Path).ToList());
     }
 
-    private static UIElement Card(Item it, Action open)
+    private static Button Card(Item it, Action open)
     {
         var img = new Image { Width = 236, Height = 132, Stretch = Stretch.Uniform };
         _ = LoadThumb(it.Path, img);

@@ -147,6 +147,7 @@ public sealed partial class MainWindow : Window
         Item("Salin ke clipboard", G.Copy, null, () => _ = Screenshots.QuickAsync(copy: true));
         menu.Items.Add(new MenuFlyoutSeparator());
         Item("Galeri skrinsut…", G.Folder, null, () => _ = ScreenshotsDialog.Show());
+        Item("Buat laporan dari skrinsut…", G.Document, null, () => _ = ScreenshotsDialog.Show(select: true));
         menu.Opening += (_, _) => term.IsEnabled = App.Model.ActiveSession != null;
         _camera.Flyout = menu;
         _camera.Visibility = Visibility.Collapsed;

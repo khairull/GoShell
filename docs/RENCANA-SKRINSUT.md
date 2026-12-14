@@ -1,6 +1,6 @@
 # Rancangan fitur Skrinsut + Laporan Agen AI
 
-Status: **tahap 1 selesai di Windows** (2026-12-14, belum dirilis) — lihat §11. Tahap 2–4 belum. Linux & Android di §9.
+Status: **tahap 1 & 2 selesai di Windows** (2026-12-14, belum dirilis) — lihat §11. Tahap 3–4 belum. Linux & Android di §9.
 
 ## 1. Tujuan
 
@@ -108,6 +108,7 @@ CLI agen membaca berkas gambar itu dengan alat bacanya sendiri (Claude Code, Cod
 Dialog persetujuan menyebut bahwa **gambar akan dikirim ke layanan AI agen** (Anthropic/OpenAI/Google) — sama seperti
 output perintah. Folder `skrinsut` di folder kerja agen dihapus saat tab agen ditutup.
 
+`ambil_skrinsut` dipakai saat pengguna meminta agen secara bebas (mis. "buat laporan dari skrinsut tadi pagi").
 Agen **tidak** bisa mengambil skrinsut baru sendiri pada tahap 1 (mencegah agen memotret halaman berisi rahasia tanpa
 sepengetahuan pengguna). Usulan tahap 2: alat `skrinsut_terminal` untuk tab server milik agen saja, dengan persetujuan.
 
@@ -116,11 +117,12 @@ sepengetahuan pengguna). Usulan tahap 2: alat `skrinsut_terminal` untuk tab serv
 1. Pengguna memilih skrinsut di galeri → **Buat laporan…**.
 2. Formulir singkat: jenis laporan (Pekerjaan / Insiden / Perubahan / Bebas), judul, catatan tambahan, format keluaran
    (**Markdown + HTML** bawaan; DOCX/PDF bila agen mampu), agen yang dipakai (bawaan: agen terakhir).
-3. GoShell membuka (atau memakai) tab agen dengan **prompt awal** berisi: id skrinsut terpilih, jenis & struktur laporan
-   (templat di §5), lokasi simpan, dan instruksi untuk memanggil `ambil_skrinsut`.
-4. Persetujuan `ambil_skrinsut` muncul sekali untuk semua gambar terpilih.
-5. Agen menulis laporan ke `<Dokumen>\GoShell\Laporan\<tanggal>-<judul>\` (`laporan.md`, `laporan.html` dengan gambar
-   tertanam, folder `gambar\`). GoShell memberi tahu bila folder baru muncul dan menawarkan "Buka laporan".
+3. Formulir = persetujuan pengguna (peringatan: gambar & teks dikirim ke layanan AI agen). GoShell sendiri membuat folder
+   `<Dokumen>\GoShell\Laporan\<tanggal>-<judul>\` berisi `gambar\NN-<id>.png` (urut waktu) dan `bahan.md` (metadata,
+   catatan, teks terminal), menulis `TUGAS-LAPORAN.md` (templat §5) di folder kerja agen, lalu membuka tab agen baru
+   dengan prompt awal satu baris ("kerjakan TUGAS-LAPORAN.md") dan `--add-dir <folder laporan>` (Claude Code, Codex,
+   Antigravity `-i`). Agen tidak perlu `ambil_skrinsut` di alur ini, jadi tidak ada persetujuan kedua.
+4. Agen menulis `laporan.md` dan `laporan.html` (gambar dirujuk relatif ke `gambar/`) ke folder laporan.
 
 Folder laporan **tidak terenkripsi** (memang untuk dibagikan) — formulir menampilkan peringatan ini.
 
@@ -187,6 +189,23 @@ penyatuan core (SARAN §3.2). Windows boleh mulai dengan C# lalu pindah ke core,
 | 2 | Alat MCP `daftar_skrinsut`/`ambil_skrinsut` + alur "Buat laporan dengan Agen AI" + laporan sederhana |
 | 3 | Samarkan & potong di galeri, `skrinsut_terminal` untuk agen (dengan persetujuan) |
 | 4 | Linux & Android (§9), `.gsshot` di core bersama |
+
+### 11.2 Hasil tahap 2 (Windows, 2026-12-14)
+
+Kode: `Agent/AgentHub.Shots.cs` (alat `daftar_skrinsut` — saring `sejak`/`menu`/`server`/`maks` — dan `ambil_skrinsut`,
+PNG ke `LocalDir\agent\<agen>\skrinsut\<token8>\`, dihapus saat agen dihentikan/tab ditutup, sisa sesi lama dibersihkan
+saat tab agen berikutnya dibuka), `AgentApproval.AskShots` (daftar gambar + peringatan layanan AI), `Core/ReportBuilder.cs`
+(bahan, tugas agen, laporan sederhana MD/HTML; tanpa WinUI), `Views/ReportDialog.cs` (formulir), mode pilih di galeri
+(tombol "Buat laporan…" dan menu kamera "Buat laporan dari skrinsut…"), `AgentLauncher.AgentStart` (prompt awal +
+`--add-dir`). Petunjuk agen (CLAUDE.md/AGENTS.md) menyebut kedua alat baru. Audit: `ai.screenshot.list`,
+`ai.screenshot.read` (termasuk penolakan), `report.create`.
+
+Teruji: tes C# `ReportBuilderTests` (3 tes; total 103/103); app Debug demo: `demo-shell` + bridge memanggil
+`daftar_skrinsut` (semua & saring menu), `ambil_skrinsut` (2 PNG valid + teks terminal tersaring, id salah ditolak),
+folder PNG agen terhapus saat tab ditutup; galeri mode pilih → formulir → "Laporan sederhana" menghasilkan folder
+`gambar\`, `bahan.md`, `laporan.md`, `laporan.html`. **Belum diuji:** peluncuran agen sungguhan dengan prompt awal dan
+`--add-dir` (Claude Code/Codex/Antigravity) — akan mengirim data ke layanan AI, jadi diuji pengguna sendiri; dialog
+persetujuan `ambil_skrinsut` hanya diuji lewat persetujuan otomatis demo.
 
 ### 11.1 Hasil tahap 1 (Windows, 2026-12-14)
 

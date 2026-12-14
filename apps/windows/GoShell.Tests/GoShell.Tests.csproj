@@ -31,6 +31,7 @@
     <Compile Include="..\GoShell\Core\StoreUpdateLogic.cs" Link="StoreUpdateLogic.cs" />
     <!-- Skrinsut terenkripsi (.gsshot) -->
     <Compile Include="..\GoShell\Core\ShotFile.cs" Link="ShotFile.cs" />
+    <Compile Include="..\GoShell\Core\ReportBuilder.cs" Link="ReportBuilder.cs" />
     <!-- AGEN-AI -->
     <Compile Include="..\GoShell\Agent\AgentPolicy.cs" Link="AgentPolicy.cs" />
     <Compile Include="..\GoShell\Agent\AgentText.cs" Link="AgentText.cs" />

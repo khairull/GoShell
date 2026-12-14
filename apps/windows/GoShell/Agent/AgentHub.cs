@@ -16,7 +16,7 @@ namespace GoShell;
 // AGEN-AI — Bridge Host: server JSON-RPC lokal untuk goshell-bridge, alat MCP, eksekusi perintah agen di
 // tab terminal yang terlihat, persetujuan, ambil alih, kill switch, audit (docs/RENCANA-AGEN-AI.md §5).
 // Semua status agen diakses di thread UI, kecuali Output() (thread PTY) yang hanya menyentuh TabState.Tail di bawah lock.
-internal static class AgentHub
+internal static partial class AgentHub // skrinsut: Agent/AgentHub.Shots.cs
 {
     public const string SettingKey = "agentAi.enabled";
 
@@ -268,6 +268,7 @@ internal static class AgentHub
             }, "tab_id"),
         Tool("status_tab", "Status tab yang dipakai agen: diam/bekerja/menunggu_input/diambil_alih, dan hasil perintah terakhir bila sudah selesai.",
             new JsonObject { ["tab_id"] = Prop("string", "Tab yang dipakai agen") }, "tab_id"),
+        .. ShotTools(),
     ];
 
     private static JsonObject Tool(string name, string desc, JsonObject props, params string[] required) => new()
@@ -302,6 +303,8 @@ internal static class AgentHub
                 "jalankan" => await Run(ctx, args),
                 "baca_layar" => await ReadScreen(ctx, args),
                 "status_tab" => (await TabStatus(ctx, args), false),
+                "daftar_skrinsut" => await ListShots(ctx, args),
+                "ambil_skrinsut" => await GetShots(ctx, args),
                 _ => ($"Alat tidak dikenal: {name}", true),
             };
         }
@@ -740,6 +743,7 @@ internal static class AgentHub
             s.Agent = null;
         }
         if (ctx.ConfigFile != null) try { File.Delete(ctx.ConfigFile); } catch { }
+        DeleteShotFolder(ctx);
         try { ctx.OnStop?.Invoke(); } catch (Exception e) { LogError("pembersihan agen", e); }
         Audit("ai.kill", ctx.Label, closing ? "tab agen ditutup" : "tombol Hentikan agen");
         if (!closing) M.Flash($"Agen {ctx.Label} dihentikan — aksesnya ke server dicabut");

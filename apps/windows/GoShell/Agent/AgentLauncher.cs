@@ -76,6 +76,9 @@ internal static class AgentLauncher
         - `jalankan` — satu perintah shell di server, diketik ke tab terminal yang terlihat pengguna. Setiap perintah
           butuh persetujuan pengguna (bisa diedit atau ditolak). Isi `alasan` dengan jelas dan singkat.
         - `status_tab` / `baca_layar` — pantau perintah yang masih berjalan atau menunggu input.
+        - `daftar_skrinsut` / `ambil_skrinsut` — skrinsut yang diambil pengguna di GoShell (metadata, lalu berkas PNG +
+          teks terminal setelah pengguna menyetujui). Baca PNG dengan alat baca berkas/gambar milikmu. Jangan menyalin
+          rahasia yang mungkin terlihat di gambar ke laporan; tandai gambar yang perlu disamarkan.
 
         Aturan:
         1. Jangan menjalankan `ssh`, `scp`, `sftp`, atau `rsync` dari shell lokal; kredensial server ada di vault GoShell.
@@ -88,12 +91,15 @@ internal static class AgentLauncher
         6. Utamakan perintah baca dulu (cek status/log) sebelum mengubah sesuatu, dan jelaskan rencanamu ke pengguna.
         """;
 
+    /// <summary>Prompt awal (satu baris, tanpa tanda kutip) + folder tambahan yang boleh diakses agen (mis. folder laporan).</summary>
+    public sealed record AgentStart(string Prompt, string[] AddDirs);
+
     /// <summary>Buka tab Agen AI. Mengembalikan pesan kesalahan untuk pengguna, atau null bila berhasil.</summary>
-    public static string? Open(AppModel model, string agent) => agent switch
+    public static string? Open(AppModel model, string agent, AgentStart? start = null) => agent switch
     {
-        "claude" => OpenClaude(model),
-        "codex" => OpenCodex(model),
-        "antigravity" => OpenAntigravity(model),
+        "claude" => OpenClaude(model, start),
+        "codex" => OpenCodex(model, start),
+        "antigravity" => OpenAntigravity(model, start),
 #if DEBUG
         "demo-shell" => OpenDemoShell(model),
 #endif
@@ -112,6 +118,7 @@ internal static class AgentLauncher
             return null;
         }
         AgentHub.EnsureStarted(model);
+        AgentHub.CleanupStaleShotFolders(agent);
         var ctx = AgentHub.Register(agent, label);
         var work = Path.Combine(Config.LocalDir, "agent", agent);
         Directory.CreateDirectory(work);
@@ -157,7 +164,7 @@ internal static class AgentLauncher
 
     // ------------------------------------------------------------------ Claude Code
 
-    public static string? OpenClaude(AppModel model)
+    public static string? OpenClaude(AppModel model, AgentStart? start = null)
     {
         var claude = FindClaude();
         if (claude == null)
@@ -172,13 +179,16 @@ internal static class AgentLauncher
 
         // Shell lokal agen tidak boleh membuka koneksi ke server sendiri (A5); hanya lewat alat goshell
         var args = $"--mcp-config {SshCommand.Quote(cfgPath)} --disallowedTools \"Bash(ssh:*)\" \"Bash(scp:*)\" \"Bash(sftp:*)\" \"Bash(rsync:*)\"";
+        // Prompt awal di depan: --add-dir & --disallowedTools menerima banyak nilai, argumen sesudahnya ikut terbaca sebagai nilai
+        if (start != null)
+            args = SshCommand.Quote(start.Prompt) + string.Concat(start.AddDirs.Select(d => " --add-dir " + SshCommand.Quote(d))) + " " + args;
         Launch(model, p.Ctx, claude, args, p.Work, p.Env);
         return null;
     }
 
     // ------------------------------------------------------------------ OpenAI Codex
 
-    public static string? OpenCodex(AppModel model)
+    public static string? OpenCodex(AppModel model, AgentStart? start = null)
     {
         var codex = FindCodex();
         if (codex == null)
@@ -193,6 +203,8 @@ internal static class AgentLauncher
             "-c", SshCommand.Quote($"mcp_servers.goshell.command={Lit(p.Bridge)}"),
             "-c", SshCommand.Quote("mcp_servers.goshell.args=['mcp']"),
             "-c", SshCommand.Quote($"mcp_servers.goshell.env={envToml}"));
+        if (start != null)
+            args += string.Concat(start.AddDirs.Select(d => " --add-dir " + SshCommand.Quote(d))) + " " + SshCommand.Quote(start.Prompt);
         Launch(model, p.Ctx, codex, args, p.Work, p.Env);
         return null;
     }
@@ -204,7 +216,7 @@ internal static class AgentLauncher
     private static string AgyMcpConfig => Path.Combine(Home, ".gemini", "config", "mcp_config.json");
     private const string AgyServerName = "goshell";
 
-    public static string? OpenAntigravity(AppModel model)
+    public static string? OpenAntigravity(AppModel model, AgentStart? start = null)
     {
         var agy = FindAntigravity();
         if (agy == null)
@@ -234,7 +246,9 @@ internal static class AgentLauncher
         }
         var token = p.Ctx.Token;
         p.Ctx.OnStop = () => RemoveAgyEntry(token);
-        Launch(model, p.Ctx, agy, "", p.Work, p.Env);
+        var agyArgs = start == null ? ""
+            : string.Concat(start.AddDirs.Select(d => "--add-dir " + SshCommand.Quote(d) + " ")) + "-i " + SshCommand.Quote(start.Prompt);
+        Launch(model, p.Ctx, agy, agyArgs, p.Work, p.Env);
         return null;
     }
 

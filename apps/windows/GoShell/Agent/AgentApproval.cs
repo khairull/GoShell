@@ -90,4 +90,43 @@ internal static class AgentApproval
         }
         finally { One.Release(); }
     }
+
+    /// <summary>Persetujuan alat ambil_skrinsut: daftar gambar + peringatan bahwa gambar dikirim ke layanan AI agen.</summary>
+    public static async Task<bool> AskShots(string agent, string reason, System.Collections.Generic.IReadOnlyList<string> shots)
+    {
+#if DEBUG
+        if (Environment.GetEnvironmentVariable("GOSHELL_DEMO") == "1" && Environment.GetEnvironmentVariable("GOSHELL_DEMO_AGENT_APPROVE") is { } auto && auto is "1" or "0")
+        {
+            await Task.Delay(300);
+            return auto == "1";
+        }
+#endif
+        if (!await One.WaitAsync(Timeout)) return false;
+        try
+        {
+            var panel = new StackPanel { Spacing = 10, MinWidth = 480 };
+            if (!string.IsNullOrWhiteSpace(reason))
+                panel.Children.Add(Ui.Text("Alasan agen: " + AgentText.Visible(reason).Trim(), 13, null, Theme.Text2, wrap: true));
+            var list = new StackPanel { Spacing = 4 };
+            foreach (var s in shots) list.Children.Add(Ui.Text("• " + AgentText.Visible(s), 12, null, null, wrap: true));
+            panel.Children.Add(new ScrollViewer { Content = list, MaxHeight = 260 });
+            panel.Children.Add(Ui.Text(
+                $"⚠ {shots.Count} gambar (beserta catatan dan teks terminal tersaring) akan disalin tanpa enkripsi ke folder kerja agen " +
+                "dan dikirim ke layanan AI agen (Anthropic / OpenAI / Google). Gambar tidak bisa disaring otomatis — pastikan tidak " +
+                "ada rahasia yang terlihat.", 12.5, FontWeights.SemiBold, Theme.Brush(Theme.Orange), wrap: true));
+            var d = Ui.Dialog($"🤖 {agent} meminta {shots.Count} skrinsut", panel, "Berikan", "Tolak");
+            d.DefaultButton = ContentDialogButton.Close;
+            App.Model.Flash($"🤖 {agent} meminta skrinsut");
+            using var cts = new CancellationTokenSource(Timeout);
+            var dq = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
+            using var reg = cts.Token.Register(() => dq.TryEnqueue(() => { try { d.Hide(); } catch { } }));
+            while (true)
+            {
+                try { return await d.ShowAsync() == ContentDialogResult.Primary && !cts.IsCancellationRequested; }
+                catch (Exception) when (!cts.IsCancellationRequested) { await Task.Delay(1000); }
+                catch (Exception) { return false; }
+            }
+        }
+        finally { One.Release(); }
+    }
 }
