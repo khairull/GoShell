@@ -40,10 +40,13 @@ mod linux_pty {
     }
 
     /// Tunggu proses shell selesai tanpa menggantung: WNOHANG sampai `EXIT_GRACE`, lalu SIGKILL ke grupnya.
-    fn reap(pid: libc::pid_t) -> Option<u32> {
+    /// `drain` dipanggil di setiap putaran untuk membuang output yang tersisa di master: di macOS proses yang keluar
+    /// tertahan di close() slave sampai antrean output PTY dibaca, sehingga tanpa ini waitpid tidak pernah selesai.
+    fn reap(pid: libc::pid_t, mut drain: impl FnMut()) -> Option<u32> {
         let deadline = Instant::now() + EXIT_GRACE;
         let mut status: libc::c_int = 0;
         loop {
+            drain();
             let waited = unsafe { libc::waitpid(pid, &mut status, libc::WNOHANG) };
             if waited == pid {
                 return exit_code(status);
@@ -56,8 +59,18 @@ mod linux_pty {
                     libc::kill(-pid, libc::SIGKILL);
                     libc::kill(pid, libc::SIGKILL);
                 }
-                let waited = unsafe { libc::waitpid(pid, &mut status, 0) };
-                return if waited == pid { exit_code(status) } else { None };
+                // Tetap kuras output sambil menunggu, dengan alasan yang sama seperti di atas
+                loop {
+                    drain();
+                    let waited = unsafe { libc::waitpid(pid, &mut status, libc::WNOHANG) };
+                    if waited == pid {
+                        return exit_code(status);
+                    }
+                    if waited < 0 {
+                        return None;
+                    }
+                    std::thread::sleep(Duration::from_millis(20));
+                }
             }
             std::thread::sleep(Duration::from_millis(20));
         }
@@ -406,7 +419,10 @@ mod linux_pty {
                     }
                     reader_inner.stop();
                     // stop() di atas sudah mengirim SIGHUP ke sisa grup proses
-                    let code = exited.unwrap_or_else(|| reap(pid));
+                    let code = exited.unwrap_or_else(|| {
+                        reap(pid, || while matches!(reader_file.read(&mut buf), Ok(n) if n > 0) {})
+                    });
+                    drop(reader_file);
                     let _ = output.blocking_send(ShellEvent::Closed {
                         exit_code: code,
                         error: None,
