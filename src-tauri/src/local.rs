@@ -11,13 +11,57 @@ mod linux_pty {
         ffi::CString,
         fs::File,
         io::{Read, Write},
-        os::fd::{FromRawFd, RawFd},
+        os::fd::{AsRawFd, FromRawFd, RawFd},
         path::Path,
         sync::{
             Mutex,
             atomic::{AtomicBool, Ordering},
         },
+        time::{Duration, Instant},
     };
+
+    /// Batas tunggu thread pembaca agar penutupan sesi tidak bergantung pada EOF dari PTY. Di macOS `read()` pada
+    /// master bisa terus menunggu selama ada proses lain yang masih memegang sisi slave.
+    const READ_POLL_MS: libc::c_int = 200;
+    /// Lama menunggu shell keluar setelah SIGHUP sebelum grup prosesnya dipaksa berhenti dengan SIGKILL.
+    const EXIT_GRACE: Duration = Duration::from_secs(2);
+
+    fn set_cloexec(fd: RawFd) {
+        unsafe {
+            let flags = libc::fcntl(fd, libc::F_GETFD);
+            if flags >= 0 {
+                libc::fcntl(fd, libc::F_SETFD, flags | libc::FD_CLOEXEC);
+            }
+        }
+    }
+
+    fn exit_code(status: libc::c_int) -> Option<u32> {
+        libc::WIFEXITED(status).then(|| libc::WEXITSTATUS(status) as u32)
+    }
+
+    /// Tunggu proses shell selesai tanpa menggantung: WNOHANG sampai `EXIT_GRACE`, lalu SIGKILL ke grupnya.
+    fn reap(pid: libc::pid_t) -> Option<u32> {
+        let deadline = Instant::now() + EXIT_GRACE;
+        let mut status: libc::c_int = 0;
+        loop {
+            let waited = unsafe { libc::waitpid(pid, &mut status, libc::WNOHANG) };
+            if waited == pid {
+                return exit_code(status);
+            }
+            if waited < 0 {
+                return None;
+            }
+            if Instant::now() >= deadline {
+                unsafe {
+                    libc::kill(-pid, libc::SIGKILL);
+                    libc::kill(pid, libc::SIGKILL);
+                }
+                let waited = unsafe { libc::waitpid(pid, &mut status, 0) };
+                return if waited == pid { exit_code(status) } else { None };
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
 
     struct Inner {
         master_fd: Mutex<Option<RawFd>>,
@@ -144,6 +188,10 @@ mod linux_pty {
             if rc != 0 {
                 return Err(ApiError::from(std::io::Error::last_os_error()));
             }
+            // Jangan wariskan fd PTY ke proses lain yang di-fork bersamaan (mis. sesi lokal lain): slave yang ikut
+            // terbawa membuat master tidak pernah EOF. Di child, dup2 ke 0/1/2 menghasilkan fd tanpa CLOEXEC.
+            set_cloexec(master);
+            set_cloexec(slave);
 
             let c_exe = CString::new(exe.as_str())
                 .map_err(|_| ApiError::new("invalid", "Path shell tidak valid"))?;
@@ -233,7 +281,7 @@ mod linux_pty {
                 libc::close(slave);
             }
 
-            let writer_fd = unsafe { libc::dup(master) };
+            let writer_fd = unsafe { libc::fcntl(master, libc::F_DUPFD_CLOEXEC, 0) };
             if writer_fd < 0 {
                 let err = std::io::Error::last_os_error();
                 unsafe {
@@ -242,7 +290,7 @@ mod linux_pty {
                 }
                 return Err(ApiError::from(err));
             }
-            let reader_fd = unsafe { libc::dup(master) };
+            let reader_fd = unsafe { libc::fcntl(master, libc::F_DUPFD_CLOEXEC, 0) };
             if reader_fd < 0 {
                 let err = std::io::Error::last_os_error();
                 unsafe {
@@ -284,7 +332,26 @@ mod linux_pty {
                 .name("goshell-pty-read".into())
                 .spawn(move || {
                     let mut buf = vec![0u8; 8192];
+                    let fd = reader_file.as_raw_fd();
                     loop {
+                        if reader_inner.stopped.load(Ordering::Acquire) {
+                            break;
+                        }
+                        let mut pfd = libc::pollfd {
+                            fd,
+                            events: libc::POLLIN,
+                            revents: 0,
+                        };
+                        let ready = unsafe { libc::poll(&mut pfd, 1, READ_POLL_MS) };
+                        if ready == 0 {
+                            continue;
+                        }
+                        if ready < 0 {
+                            if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
+                                continue;
+                            }
+                            break;
+                        }
                         match reader_file.read(&mut buf) {
                             Ok(0) => break,
                             Ok(n) => {
@@ -299,13 +366,7 @@ mod linux_pty {
                         }
                     }
                     reader_inner.stop();
-                    let mut status: libc::c_int = 0;
-                    let waited = unsafe { libc::waitpid(pid, &mut status, 0) };
-                    let code = if waited == pid && libc::WIFEXITED(status) {
-                        Some(libc::WEXITSTATUS(status) as u32)
-                    } else {
-                        None
-                    };
+                    let code = reap(pid);
                     let _ = output.blocking_send(ShellEvent::Closed {
                         exit_code: code,
                         error: None,
@@ -414,5 +475,40 @@ mod tests {
                 .await
                 .is_err()
         );
+    }
+
+    /// Proses yang mengabaikan SIGHUP, ditambah proses lain yang ikut memegang slave PTY, tidak boleh membuat
+    /// penutupan sesi menggantung: Closed tetap terkirim dan proses dipaksa berhenti.
+    #[tokio::test]
+    async fn close_tidak_menggantung_walau_sighup_diabaikan() {
+        let args = vec!["-c".to_string(), "trap '' HUP; (sleep 60 &); echo SIAP; sleep 60".to_string()];
+        let (terminal, mut output) =
+            LocalTerminal::open_command("/bin/sh", &args, &[], None, 80, 24).unwrap();
+        let pid = terminal.pid() as libc::pid_t;
+        let mut received = Vec::new();
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            while let Some(event) = output.recv().await {
+                if let ShellEvent::Data(data) = event {
+                    received.extend(data);
+                }
+                if String::from_utf8_lossy(&received).contains("SIAP") {
+                    break;
+                }
+            }
+        })
+        .await
+        .expect("shell harus siap");
+        terminal.close();
+        tokio::time::timeout(std::time::Duration::from_secs(8), async {
+            while let Some(event) = output.recv().await {
+                if matches!(event, ShellEvent::Closed { .. }) {
+                    return;
+                }
+            }
+        })
+        .await
+        .expect("Closed harus terkirim walau SIGHUP diabaikan");
+        // Proses utama sudah dituai (waitpid), jadi PID itu tidak lagi ada sebagai anak kita.
+        assert_eq!(unsafe { libc::kill(pid, 0) }, -1);
     }
 }
