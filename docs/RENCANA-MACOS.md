@@ -104,7 +104,7 @@ tetap berlaku.
   cargo-zigbuild 0.25.0, `cargo-zigbuild check --locked` untuk aarch64/x86_64-apple-darwin atas `goshell-core`, `goshell`,
   `goshell-bridge` (semua target termasuk tes). Job Linux (core, frontend, tauri) ikut berjalan di branch ini.
 - **Sudah (2026-12-15):** cermin GitHub privat `github.com/khairull/GoShell` (remote `github`, semua branch & tag) dan
-  workflow `.github/workflows/macos.yml` di runner `macos-14`: `scripts/mac-build.sh` (tes Rust/UI + DMG universal),
+  workflow `.github/workflows/macos.yml` di runner `macos-15`: `scripts/mac-build.sh` (tes Rust/UI + DMG universal),
   uji buka 20 detik + tangkapan layar, artefak `dist-mac/` 30 hari. Secret opsional `GOSHELL_GOOGLE_CLIENT_ID/SECRET`.
   Repo utama tetap GitLab; push ke `macos` dikirim ke kedua remote.
 - Keputusan §7 diambil.
