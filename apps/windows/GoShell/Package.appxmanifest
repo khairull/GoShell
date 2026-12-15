@@ -11,7 +11,7 @@
   <Identity
     Name="eLKhairDev.GoShellSSHClient"
     Publisher="CN=CB621AE3-C0D9-4425-AD36-27CD6C71BE3D"
-    Version="0.9.2.0" />
+    Version="0.9.3.0" />
 
   <Properties>
     <DisplayName>GoShell SSH Client</DisplayName>

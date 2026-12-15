@@ -1,4 +1,4 @@
-# Status Implementasi — GoShell v0.9.2 (core 1.3.0)
+# Status Implementasi — GoShell v0.9.3 (core 1.3.0)
 
 Diperbarui: 2026-12-14. Legenda: ✅ selesai & teruji · 🟡 terkompilasi, **belum diuji end-to-end** · ⬜ belum dikerjakan
 
