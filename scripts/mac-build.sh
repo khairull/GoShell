@@ -32,7 +32,12 @@ mkdir -p src-tauri/binaries
 lipo -create -output src-tauri/binaries/goshell-bridge-universal-apple-darwin \
   "$target_dir/aarch64-apple-darwin/release/goshell-bridge" \
   "$target_dir/x86_64-apple-darwin/release/goshell-bridge"
-chmod 0755 src-tauri/binaries/goshell-bridge-universal-apple-darwin
+# build.rs Tauri memeriksa externalBin per target saat membangun tiap arsitektur (aarch64 & x86_64), lalu bundle
+# universal memakai berkas -universal-apple-darwin; ketiganya harus ada.
+for t in aarch64-apple-darwin x86_64-apple-darwin; do
+  cp -f "$target_dir/$t/release/goshell-bridge" "src-tauri/binaries/goshell-bridge-$t"
+done
+chmod 0755 src-tauri/binaries/goshell-bridge-*-apple-darwin
 
 if [ "$run_tests" = 1 ]; then
   echo "=== Tes Rust (macOS) ==="
