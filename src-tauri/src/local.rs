@@ -20,8 +20,8 @@ mod linux_pty {
         time::{Duration, Instant},
     };
 
-    /// Batas tunggu thread pembaca agar penutupan sesi tidak bergantung pada EOF dari PTY. Di macOS `read()` pada
-    /// master bisa terus menunggu selama ada proses lain yang masih memegang sisi slave.
+    /// Batas tunggu poll thread pembaca/penulis. Master PTY dibuat non-blocking: di macOS `read()` pada master bisa
+    /// menunggu selamanya setelah slave ditutup (shell keluar), jadi penutupan sesi tidak boleh bergantung pada EOF.
     const READ_POLL_MS: libc::c_int = 200;
     /// Lama menunggu shell keluar setelah SIGHUP sebelum grup prosesnya dipaksa berhenti dengan SIGKILL.
     const EXIT_GRACE: Duration = Duration::from_secs(2);
@@ -310,17 +310,40 @@ mod linux_pty {
             let (input, mut rx) = mpsc::channel::<Vec<u8>>(128);
             let (output, events) = mpsc::channel::<ShellEvent>(64);
 
+            // O_NONBLOCK berlaku untuk seluruh deskripsi berkas master (writer_fd & reader_fd adalah dup-nya)
+            unsafe {
+                let flags = libc::fcntl(master, libc::F_GETFL);
+                if flags >= 0 {
+                    libc::fcntl(master, libc::F_SETFL, flags | libc::O_NONBLOCK);
+                }
+            }
+
             let mut writer_file = unsafe { File::from_raw_fd(writer_fd) };
             let writer_inner = inner.clone();
             std::thread::Builder::new()
                 .name("goshell-pty-write".into())
                 .spawn(move || {
-                    while let Some(chunk) = rx.blocking_recv() {
-                        if writer_inner.stopped.load(Ordering::Acquire) {
-                            break;
-                        }
-                        if writer_file.write_all(&chunk).is_err() {
-                            break;
+                    let fd = writer_file.as_raw_fd();
+                    'chunks: while let Some(chunk) = rx.blocking_recv() {
+                        let mut rest = &chunk[..];
+                        while !rest.is_empty() {
+                            if writer_inner.stopped.load(Ordering::Acquire) {
+                                break 'chunks;
+                            }
+                            match writer_file.write(rest) {
+                                Ok(0) => break 'chunks,
+                                Ok(n) => rest = &rest[n..],
+                                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                                    let mut pfd = libc::pollfd {
+                                        fd,
+                                        events: libc::POLLOUT,
+                                        revents: 0,
+                                    };
+                                    unsafe { libc::poll(&mut pfd, 1, READ_POLL_MS) };
+                                }
+                                Err(_) => break 'chunks,
+                            }
                         }
                     }
                 })
@@ -333,7 +356,9 @@ mod linux_pty {
                 .spawn(move || {
                     let mut buf = vec![0u8; 8192];
                     let fd = reader_file.as_raw_fd();
-                    loop {
+                    // Status keluar bila shell sudah dituai di dalam loop (shell keluar sendiri, mis. `exit`)
+                    let mut exited: Option<Option<u32>> = None;
+                    'read: loop {
                         if reader_inner.stopped.load(Ordering::Acquire) {
                             break;
                         }
@@ -343,30 +368,45 @@ mod linux_pty {
                             revents: 0,
                         };
                         let ready = unsafe { libc::poll(&mut pfd, 1, READ_POLL_MS) };
-                        if ready == 0 {
-                            continue;
-                        }
                         if ready < 0 {
                             if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
                                 continue;
                             }
                             break;
                         }
-                        match reader_file.read(&mut buf) {
-                            Ok(0) => break,
-                            Ok(n) => {
-                                if output
-                                    .blocking_send(ShellEvent::Data(buf[..n].to_vec()))
-                                    .is_err()
-                                {
-                                    break;
+                        let hangup = pfd.revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL) != 0;
+                        // Kuras semua data yang tersedia (non-blocking)
+                        loop {
+                            match reader_file.read(&mut buf) {
+                                Ok(0) => break 'read,
+                                Ok(n) => {
+                                    if output
+                                        .blocking_send(ShellEvent::Data(buf[..n].to_vec()))
+                                        .is_err()
+                                    {
+                                        break 'read;
+                                    }
                                 }
+                                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
+                                Err(_) => break 'read,
                             }
-                            Err(_) => break,
+                        }
+                        if hangup {
+                            break;
+                        }
+                        // Tanpa data dan tanpa hangup: shell mungkin sudah keluar walau master tidak memberi EOF (macOS)
+                        if ready == 0 {
+                            let mut status: libc::c_int = 0;
+                            if unsafe { libc::waitpid(pid, &mut status, libc::WNOHANG) } == pid {
+                                exited = Some(exit_code(status));
+                                break;
+                            }
                         }
                     }
                     reader_inner.stop();
-                    let code = reap(pid);
+                    // stop() di atas sudah mengirim SIGHUP ke sisa grup proses
+                    let code = exited.unwrap_or_else(|| reap(pid));
                     let _ = output.blocking_send(ShellEvent::Closed {
                         exit_code: code,
                         error: None,
@@ -510,5 +550,25 @@ mod tests {
         .expect("Closed harus terkirim walau SIGHUP diabaikan");
         // Proses utama sudah dituai (waitpid), jadi PID itu tidak lagi ada sebagai anak kita.
         assert_eq!(unsafe { libc::kill(pid, 0) }, -1);
+    }
+
+    /// Shell yang keluar sendiri harus menghasilkan Closed + kode keluar walau master tidak memberi EOF
+    /// (di sini: proses latar masih memegang slave PTY).
+    #[tokio::test]
+    async fn shell_keluar_sendiri_mengirim_closed_dengan_kode() {
+        let args = vec!["-c".to_string(), "(sleep 60 &); echo SELESAI; exit 3".to_string()];
+        let (_terminal, mut output) =
+            LocalTerminal::open_command("/bin/sh", &args, &[], None, 80, 24).unwrap();
+        let code = tokio::time::timeout(std::time::Duration::from_secs(8), async {
+            while let Some(event) = output.recv().await {
+                if let ShellEvent::Closed { exit_code, .. } = event {
+                    return exit_code;
+                }
+            }
+            None
+        })
+        .await
+        .expect("Closed harus terkirim saat shell keluar");
+        assert_eq!(code, Some(3));
     }
 }
