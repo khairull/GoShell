@@ -1,0 +1,71 @@
+# Build GoShell macOS di runner Mac GitHub (docs/RENCANA-MACOS.md Fase 0). Repo utama tetap GitLab; GitHub hanya
+# cermin untuk runner macOS. Hasil: DMG universal + .app.tar.gz (artefak, hanya untuk anggota repo, 30 hari) dan
+# tangkapan layar uji buka. Tanda tangan rilis TIDAK di sini: unduh artefak lalu jalankan scripts/rilis-macos.mjs
+# di PC pemegang kunci rilis.
+#
+# Secret repo (Settings → Secrets and variables → Actions), opsional: GOSHELL_GOOGLE_CLIENT_ID,
+# GOSHELL_GOOGLE_CLIENT_SECRET (OAuth Desktop Google bawaan). Tanpa keduanya Google Drive memakai Client ID pengguna.
+name: macos
+
+on:
+  push:
+    branches: [macos]
+    tags: ['v*-macos*']
+  workflow_dispatch:
+
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-14
+    timeout-minutes: 90
+    env:
+      CARGO_TERM_COLOR: always
+      MACOSX_DEPLOYMENT_TARGET: "12.0"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Tes + build universal (scripts/mac-build.sh)
+        env:
+          GOSHELL_GOOGLE_CLIENT_ID: ${{ secrets.GOSHELL_GOOGLE_CLIENT_ID }}
+          GOSHELL_GOOGLE_CLIENT_SECRET: ${{ secrets.GOSHELL_GOOGLE_CLIENT_SECRET }}
+        run: |
+          # Secret kosong (belum diisi) dianggap tidak ada
+          [ -n "$GOSHELL_GOOGLE_CLIENT_ID" ] || unset GOSHELL_GOOGLE_CLIENT_ID GOSHELL_GOOGLE_CLIENT_SECRET
+          bash scripts/mac-build.sh
+
+      - name: Uji buka aplikasi (vault kosong, tangkapan layar)
+        continue-on-error: true
+        run: |
+          app="target/universal-apple-darwin/release/bundle/macos/GoShell.app"
+          data="$(mktemp -d)"
+          GOSHELL_DATA_DIR="$data" "$app/Contents/MacOS/goshell" &
+          pid=$!
+          sleep 20
+          mkdir -p dist-mac
+          screencapture -x dist-mac/uji-buka.png || true
+          kill -0 "$pid" && echo "GoShell masih berjalan setelah 20 detik" || { echo "GoShell berhenti sendiri"; exit 1; }
+          kill "$pid" || true
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: goshell-macos-${{ github.sha }}
+          path: dist-mac/
+          retention-days: 30
+          if-no-files-found: error
