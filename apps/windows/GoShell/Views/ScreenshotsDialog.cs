@@ -53,37 +53,46 @@ internal static class ScreenshotsDialog
 
         var list = new StackPanel { Spacing = 10 };
         var scroll = new ScrollViewer { Content = list, MaxHeight = 520, MinWidth = 820 };
-        var d = Ui.Dialog("Skrinsut (terenkripsi)", scroll, null, "Tutup");
+        // Mode pilih: tombol utama "Buat laporan" sejak awal (jadi tombol bawaan, bergaya aksen)
+        var d = Ui.Dialog("Skrinsut (terenkripsi)", scroll, select ? "Buat laporan" : null, "Tutup");
         d.Resources["ContentDialogMaxWidth"] = 1000.0;
         var chosen = new HashSet<string>(preselected ?? [], StringComparer.OrdinalIgnoreCase);
         bool report = false;
+        // Pindah ke mode pilih = tutup lalu buka ulang dialog dalam mode pilih (tombol & judul disusun sejak awal)
+        bool toSelect = false;
 
         var menus = all.Select(i => i.Meta.Menu).Where(m => m.Length > 0).Distinct().OrderBy(m => m).ToList();
         if (_filter.Length > 0 && !menus.Contains(_filter)) _filter = "";
-        var filter = new ComboBox { MinWidth = 180 };
-        filter.Items.Add("Semua menu");
-        foreach (var m in menus) filter.Items.Add(m);
-        filter.SelectedIndex = _filter.Length == 0 ? 0 : menus.IndexOf(_filter) + 1;
         var shown = PageSize;
 
         void Mode()
         {
             d.Title = select ? "Pilih skrinsut untuk laporan" : "Skrinsut (terenkripsi)";
             d.PrimaryButtonText = select ? $"Buat laporan ({chosen.Count})" : "";
-            d.IsPrimaryButtonEnabled = chosen.Count > 0;
             d.CloseButtonText = select ? "Batal" : "Tutup";
         }
 
         void Fill()
         {
             list.Children.Clear();
+            // ComboBox filter dibuat ulang tiap render: elemen yang masih punya induk lama tidak boleh dipasang ke baris baru
+            var filter = new ComboBox { MinWidth = 180 };
+            filter.Items.Add("Semua menu");
+            foreach (var m in menus) filter.Items.Add(m);
+            filter.SelectedIndex = _filter.Length == 0 ? 0 : menus.IndexOf(_filter) + 1;
+            filter.SelectionChanged += (_, _) =>
+            {
+                _filter = filter.SelectedIndex <= 0 ? "" : menus[filter.SelectedIndex - 1];
+                shown = PageSize;
+                Fill();
+            };
             Mode();
             var items = _filter.Length == 0 ? all : all.Where(i => i.Meta.Menu == _filter).ToList();
             var info = select
                 ? Ui.Secondary("Klik skrinsut untuk memilih / membatalkan, lalu \"Buat laporan\". Urutan di laporan mengikuti waktu.", 11.5, true)
                 : Ui.Secondary($"{all.Count} skrinsut · {all.Sum(i => i.Size) / 1024.0 / 1024.0:0.0} MB · hanya bisa dibuka dari GoShell dengan vault ini. " +
                     "Penghapusan otomatis diatur di Akun → Penyimpanan log.", 11.5, true);
-            UIElement? toReport = select || all.Count == 0 ? null : Ui.Secondary("Buat laporan…", G.Document, () => { select = true; Fill(); });
+            UIElement? toReport = select || all.Count == 0 ? null : Ui.Secondary("Buat laporan…", G.Document, () => { toSelect = true; d.Hide(); });
             list.Children.Add(Ui.Columns("*,Auto,Auto", 10, info, toReport, filter));
             if (items.Count == 0) list.Children.Add(Ui.Secondary(all.Count == 0
                 ? "Belum ada skrinsut. Klik ikon kamera di kanan atas atau tekan Ctrl+Shift+S." : "Tidak ada skrinsut untuk menu ini.", 13));
@@ -116,15 +125,15 @@ internal static class ScreenshotsDialog
             if (items.Count > shown)
                 list.Children.Add(Ui.Secondary($"Muat lebih banyak ({items.Count - shown} lagi)", null, () => { shown += PageSize; Fill(); }));
         }
-        filter.SelectionChanged += (_, _) =>
+        // Tanpa pilihan, klik "Buat laporan" hanya memberi tahu dan dialog tetap terbuka
+        d.PrimaryButtonClick += (_, e) =>
         {
-            _filter = filter.SelectedIndex <= 0 ? "" : menus[filter.SelectedIndex - 1];
-            shown = PageSize;
-            Fill();
+            if (select && chosen.Count == 0) { e.Cancel = true; App.Model.Flash("Pilih minimal satu skrinsut dulu"); return; }
+            report = select;
         };
-        d.PrimaryButtonClick += (_, _) => report = select && chosen.Count > 0;
         Fill();
         await d.ShowAsync();
+        if (toSelect) { await Show(select: true); return; }
         if (report)
             await ReportDialog.Show(all.Where(i => chosen.Contains(i.Path)).Select(i => i.Path).ToList());
     }
