@@ -162,6 +162,11 @@ Mengikuti spesifikasi XDG Base Directory:
 
 ---
 
+## Privasi
+
+GoShell tidak memakai analitik atau telemetri. Rincian data yang disimpan dan koneksi jaringan ada di
+[docs/PRIVASI-LINUX.md](docs/PRIVASI-LINUX.md) dan <https://elkhair.my.id/kebijakan-privasi/#goshell-linux-macos>.
+
 ## Lisensi
 
 Dirilis di bawah lisensi [MIT](LICENSE). Lihat [NOTICE.md](NOTICE.md) untuk daftar atribusi komponen sumber terbuka.
