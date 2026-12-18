@@ -111,6 +111,8 @@
     Tab,
     TerminalThemeId,
   } from './lib/types';
+  /** Nama OS di label antarmuka (Linux atau macOS). */
+  const osName = isMac ? 'macOS' : 'Linux';
 
   let status = $state<AppStatus>({
     version: '0.8.7',
@@ -1278,7 +1280,7 @@
           <div>
             <SquareTerminal size={20} />
             <span>
-              <strong>Terminal native Linux</strong>
+              <strong>Terminal native {osName}</strong>
               <small>SSH murni russh, Bash, Zsh, SudoGuard, dan Kamus CLI.</small>
             </span>
           </div>
@@ -1394,7 +1396,7 @@
       </section>
     </div>
     <footer class="welcome-footer">
-      <span>GoShell Linux · {status.version}</span>
+      <span>GoShell {osName} · {status.version}</span>
       <span>Dibangun untuk pekerjaan yang berarti.</span>
     </footer>
   </main>
@@ -1411,7 +1413,7 @@
           {#if !collapsed}
             <span class="brand-copy">
               <strong>GoShell</strong>
-              <small>Linux Client <span class="badge neutral">{status.version}</span></small>
+              <small>{osName} Client <span class="badge neutral">{status.version}</span></small>
             </span>
           {/if}
         </button>
@@ -1694,7 +1696,7 @@
             <div class="terminal-empty">
               <div class="large-icon"><SquareTerminal size={33} /></div>
               <h2>Ruang untuk pekerjaan berikutnya.</h2>
-              <p>Buka host SSH atau mulai dari shell lokal Linux di perangkat ini.</p>
+              <p>Buka host SSH atau mulai dari shell lokal {osName} di perangkat ini.</p>
               <div class="terminal-launchers">
                 <button class="button secondary" onclick={() => openTerminal('default')}>
                   <Terminal size={17} />Shell Sistem
@@ -2303,7 +2305,7 @@
 
             <section class="panel settings-card">
               <div class="section-heading">
-                <h3><Monitor size={17} />Tentang GoShell Linux</h3>
+                <h3><Monitor size={17} />Tentang GoShell {osName}</h3>
                 <div class="row-actions">
                   <button class="button secondary small" onclick={() => (helpOpen = true)}>
                     <HelpCircle size={14} />Bantuan & Panduan
@@ -2396,7 +2398,7 @@
     }}
   >
     <div class="form-body">
-      <label>Nama key<input bind:value={keyLabel} placeholder="Contoh: Laptop Linux kerja" maxlength="128" data-initial-focus /></label>
+      <label>Nama key<input bind:value={keyLabel} placeholder={isMac ? 'Contoh: MacBook kerja' : 'Contoh: Laptop Linux kerja'} maxlength="128" data-initial-focus /></label>
       <div class="notice">
         <KeyRound size={19} />
         <div><strong>Key baru menggunakan Ed25519</strong><span>Private key disimpan di dalam vault terenkripsi.</span></div>
@@ -2471,7 +2473,7 @@
   </Modal>
 {/if}
 {#if dialog === 'palette'}
-  <Modal title="Ke mana selanjutnya?" subtitle="Cari host atau buka shell lokal Linux." onclose={() => (dialog = null)} wide>
+  <Modal title="Ke mana selanjutnya?" subtitle={`Cari host atau buka shell lokal ${osName}.`} onclose={() => (dialog = null)} wide>
     <div class="palette-search">
       <Search size={20} />
       <input bind:value={paletteSearch} placeholder="Cari nama atau alamat host…" aria-label="Pencarian cepat" data-initial-focus />
@@ -2490,7 +2492,7 @@
       <div class="nav-label">SHELL LOKAL LINUX</div>
       <button onclick={() => openTerminal('default')}>
         <Terminal size={19} />
-        <span><strong>Shell Sistem ($SHELL)</strong><small>Shell interaktif bawaan akun Linux Anda</small></span>
+        <span><strong>Shell Sistem ($SHELL)</strong><small>Shell interaktif bawaan akun {osName} Anda</small></span>
         <kbd>{modLabel} T</kbd>
       </button>
       <button onclick={() => openTerminal('bash')}>
