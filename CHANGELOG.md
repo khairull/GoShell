@@ -6,6 +6,8 @@ Seluruh perubahan penting untuk **GoShell Linux** (`id.my.elkhair.goshell`) dica
 
 ## [Belum dirilis]
 
+## [0.8.7-macos] — 2026-12-18
+
 ### Ditambahkan — Ikon mata & indikator kekuatan master password (`PasswordField.svelte`, `StrengthMeter.svelte`)
 - Ikon mata (tampilkan/sembunyikan) di semua kolom master password: buka/buat vault (+ konfirmasi), pulihkan vault dari
   GoCloud/Nextcloud dan Google Drive (termasuk password lama cabang perangkat lain), ganti master password (lama, baru,
@@ -27,6 +29,8 @@ Seluruh perubahan penting untuk **GoShell Linux** (`id.my.elkhair.goshell`) dica
   `web-01 (Pribadi)`, lalu `#<id6>` bila masih kembar. Nama ini dipakai di parameter `server`, audit, dan persetujuan.
 - Kunci salinan (`src-tauri/src/copies.rs`, rahasia hanya dibandingkan lewat hash) siap dipakai halaman Host nanti.
   Format vault/core tidak berubah. Tes: `cargo test -p goshell` 86 lulus (+7).
+
+## [0.8.6-macos] — 2026-12-17
 
 ### Ditambahkan — Skrinsut terenkripsi + laporan (`src-tauri/src/screenshots/`, `ScreenshotsPage.svelte`)
 - Port Skrinsut tahap 4 dari branch windows (`docs/RENCANA-SKRINSUT.md`). Ikon kamera di bilah atas memotret sesuai
