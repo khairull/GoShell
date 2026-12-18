@@ -6,6 +6,17 @@ Seluruh perubahan penting untuk **GoShell Linux** (`id.my.elkhair.goshell`) dica
 
 ## [Belum dirilis]
 
+### Diperbaiki — Agen AI: host yang sama di beberapa team tidak lagi dobel (`agent/servers.rs`, `copies.rs`)
+- Host yang dibagikan ke dua team (salinan identik di vault, satu per team) dulu tampil dua kali di `daftar_server`, dan
+  `jalankan` dengan label itu ditolak karena labelnya kembar. Kini agen memakai kelompok salinan identik (setara
+  `AppModel.Copies.cs` Windows): satu baris per kelompok dengan keterangan "milik Team: A, B"; yang dipakai menyambung
+  adalah salinan utama (pribadi, lalu team yang dikelola Ketua/Admin, lalu yang terbaru). Status "tersambung", tab agen yang
+  dipakai ulang, dan hasil uji non-POSIX dihitung dari salinan mana pun.
+- Salinan berlabel sama tetapi isinya berbeda tetap entri terpisah, diberi akhiran sumber `web-01 (Team A)` /
+  `web-01 (Pribadi)`, lalu `#<id6>` bila masih kembar. Nama ini dipakai di parameter `server`, audit, dan persetujuan.
+- Kunci salinan (`src-tauri/src/copies.rs`, rahasia hanya dibandingkan lewat hash) siap dipakai halaman Host nanti.
+  Format vault/core tidak berubah. Tes: `cargo test -p goshell` 86 lulus (+7).
+
 ## [0.8.7-linux] — 2026-12-15
 
 ### Ditambahkan — Skrinsut terenkripsi + laporan (`src-tauri/src/screenshots/`, `ScreenshotsPage.svelte`)

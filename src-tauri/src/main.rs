@@ -6,6 +6,7 @@ mod auth;
 mod cli_dict;
 mod cloud;
 mod config;
+mod copies;
 mod databases;
 mod files;
 mod forwarding;

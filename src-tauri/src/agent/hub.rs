@@ -20,6 +20,7 @@ use serde_json::Value;
 use tokio::sync::watch;
 
 use super::bridge::{AgentCtx, Bridge, ToolFuture, ToolHost};
+use super::servers::{self, ServerEntry};
 use super::stream::AgentStream;
 
 pub type BoxFut<T> = Pin<Box<dyn Future<Output = T> + Send>>;
@@ -33,6 +34,13 @@ pub struct HostInfo {
     pub tags: Vec<String>,
     pub os: Option<String>,
     pub team: bool,
+    /// Kunci isi salinan (`copies.rs`); sama = salinan identik (mis. host yang sama di dua team). Kosong = tidak digabung.
+    pub copy_key: String,
+    /// Sumber salinan: "Pribadi" atau nama team.
+    pub source: String,
+    /// Prioritas salinan utama (kecil = diutamakan), lalu `updated_at` terbaru.
+    pub rank: i32,
+    pub updated_at: i64,
 }
 
 /// Jembatan ke tab terminal & UI aplikasi.
@@ -605,8 +613,7 @@ impl Hub {
             .unwrap()
             .get(sid)
             .map(|t| t.host_id.clone());
-        host.and_then(|h| self.term.hosts().into_iter().find(|x| x.id == h))
-            .map(|h| at::server_name(&h.label, &h.id))
+        host.and_then(|h| self.name_for(&h))
             .unwrap_or_else(|| tab_id(sid))
     }
 
@@ -632,15 +639,26 @@ impl Hub {
         }
     }
 
-    fn name_of(h: &HostInfo) -> String {
-        at::server_name(&h.label, &h.id)
+    /// Server untuk agen: satu entri per kelompok salinan identik, sehingga host yang sama yang dibagikan ke
+    /// beberapa team tidak muncul sebagai server berbeda.
+    fn servers(&self) -> Vec<ServerEntry> {
+        servers::build(self.term.hosts())
+    }
+
+    /// Nama server (seperti di daftar_server) untuk salinan host mana pun.
+    fn name_for(&self, host_id: &str) -> Option<String> {
+        servers::of(&self.servers(), host_id).map(|e| e.name.clone())
+    }
+
+    fn entry_non_posix(&self, e: &ServerEntry) -> bool {
+        let np = self.non_posix.lock().unwrap();
+        e.copy_ids.iter().any(|i| np.contains(i))
     }
 
     fn list_servers(&self, ctx: &Arc<AgentCtx>) -> String {
         // Server milik Team ikut tersedia untuk agen (pengguna memang punya aksesnya)
-        let mut hosts = self.term.hosts();
-        hosts.sort_by_key(|h| Self::name_of(h).to_lowercase());
-        if hosts.is_empty() {
+        let entries = self.servers();
+        if entries.is_empty() {
             return "Vault GoShell tidak berisi server.".into();
         }
         let own: Vec<(String, String)> = self
@@ -651,13 +669,13 @@ impl Hub {
             .filter(|(_, t)| Arc::ptr_eq(&t.owner, ctx))
             .map(|(s, t)| (t.host_id.clone(), s.clone()))
             .collect();
-        let non_posix = self.non_posix.lock().unwrap().clone();
         let mut out = format!(
             "{} server (pakai label sebagai parameter 'server'):\n",
-            hosts.len()
+            entries.len()
         );
-        for h in &hosts {
-            let mut parts = vec![Self::name_of(h)];
+        for e in &entries {
+            let h = &e.primary;
+            let mut parts = vec![e.name.clone()];
             if let Some(g) = h.group.as_ref().filter(|g| !g.trim().is_empty()) {
                 parts.push(format!("grup: {g}"));
             }
@@ -667,18 +685,19 @@ impl Hub {
             if let Some(os) = h.os.as_ref().filter(|o| !o.trim().is_empty()) {
                 parts.push(format!("OS: {os}"));
             }
-            if policy::unsupported_os(h.os.as_deref()).is_some() || non_posix.contains(&h.id) {
+            if policy::unsupported_os(h.os.as_deref()).is_some() || self.entry_non_posix(e) {
                 parts.push("tidak didukung agen (bukan shell POSIX)".into());
             }
-            if h.team {
-                parts.push("milik Team".into());
+            let teams = e.teams();
+            if !teams.is_empty() {
+                parts.push(format!("milik Team: {}", teams.join(", ")));
             }
-            if !self.term.open_sessions(&h.id).is_empty() {
+            if e.copy_ids.iter().any(|i| !self.term.open_sessions(i).is_empty()) {
                 parts.push("tersambung".into());
             }
             for (_, sid) in own
                 .iter()
-                .filter(|(hid, s)| hid == &h.id && self.term.is_open(s))
+                .filter(|(hid, s)| e.has(hid) && self.term.is_open(s))
             {
                 parts.push(format!("tab_id: {} (dipakai agen)", tab_id(sid)));
             }
@@ -694,12 +713,7 @@ impl Hub {
     /// Nama tab server untuk teks persetujuan/audit (label host).
     pub(super) fn tab_title(&self, sid: &str) -> String {
         let host = self.tabs.lock().unwrap().get(sid).map(|t| t.host_id.clone()).unwrap_or_default();
-        self.term
-            .hosts()
-            .iter()
-            .find(|h| h.id == host)
-            .map(Self::name_of)
-            .unwrap_or_else(|| tab_id(sid))
+        self.name_for(&host).unwrap_or_else(|| tab_id(sid))
     }
 
     pub(super) fn find_tab(&self, ctx: &Arc<AgentCtx>, tid: &str) -> Option<String> {
@@ -737,8 +751,8 @@ impl Hub {
         let reason = at::visible(&str_arg(args, "alasan").unwrap_or_default());
         let wait = int_arg(args, "tunggu_dtk").unwrap_or(120).clamp(5, 600) as u64;
 
-        let hosts = self.term.hosts();
-        let (mut tab, host): (Option<String>, HostInfo) = if let Some(tid) = str_arg(args, "tab_id")
+        let entries = self.servers();
+        let (mut tab, host, entry): (Option<String>, HostInfo, ServerEntry) = if let Some(tid) = str_arg(args, "tab_id")
         {
             let Some(sid) = self.find_tab(ctx, &tid) else {
                 return (
@@ -755,59 +769,48 @@ impl Hub {
                 .get(&sid)
                 .map(|t| t.host_id.clone())
                 .unwrap_or_default();
-            let Some(h) = hosts.iter().find(|h| h.id == hid).cloned() else {
+            let Some(e) = servers::of(&entries, &hid) else {
                 return ("Server tab ini sudah tidak ada di vault.".into(), true);
             };
-            (Some(sid), h)
+            // Tab tetap memakai salinan yang dibukanya; nama & cek mengikuti kelompoknya
+            let h = self
+                .term
+                .hosts()
+                .into_iter()
+                .find(|h| h.id == hid)
+                .unwrap_or_else(|| e.primary.clone());
+            (Some(sid), h, e.clone())
         } else if let Some(sv) = str_arg(args, "server") {
-            let matches: Vec<&HostInfo> = hosts
-                .iter()
-                .filter(|h| Self::name_of(h).eq_ignore_ascii_case(sv.trim()))
-                .collect();
-            match matches.len() {
-                0 => {
-                    return (
-                        format!(
-                            "Server \"{sv}\" tidak ada. Panggil daftar_server untuk melihat label yang tersedia."
-                        ),
-                        true,
-                    );
-                }
-                1 => {}
-                n => {
-                    return (
-                        format!(
-                            "Ada {n} server berlabel \"{sv}\". Minta pengguna memberi label unik."
-                        ),
-                        true,
-                    );
-                }
-            }
-            let h = matches[0].clone();
+            let Some(e) = servers::find(&entries, &sv) else {
+                return (
+                    format!(
+                        "Server \"{sv}\" tidak ada. Panggil daftar_server untuk melihat nama yang tersedia."
+                    ),
+                    true,
+                );
+            };
+            // Pakai ulang tab agen yang terbuka dari salinan mana pun dalam kelompok ini
             let sid = self
                 .tabs
                 .lock()
                 .unwrap()
                 .iter()
                 .filter(|(s, t)| {
-                    Arc::ptr_eq(&t.owner, ctx) && t.host_id == h.id && self.term.is_open(s)
+                    Arc::ptr_eq(&t.owner, ctx) && e.has(&t.host_id) && self.term.is_open(s)
                 })
                 .map(|(s, _)| s.clone())
                 .next();
-            (sid, h)
+            (sid, e.primary.clone(), e.clone())
         } else {
             return (
                 "Isi parameter 'server' (label dari daftar_server) atau 'tab_id'.".into(),
                 true,
             );
         };
-        let server = Self::name_of(&host);
+        let server = entry.name.clone();
 
         let os_why = policy::unsupported_os(host.os.as_deref()).or_else(|| {
-            self.non_posix
-                .lock()
-                .unwrap()
-                .contains(&host.id)
+            self.entry_non_posix(&entry)
                 .then(|| NOT_POSIX_TAB.to_string())
         });
         if let Some(why) = os_why {
@@ -1123,7 +1126,10 @@ impl Hub {
         // Tampilkan berdampingan dengan tab agen agar pengguna melihat langsung apa yang dikerjakan
         self.term
             .open_tab(&host.id, &sid, self.agent_tab_of(ctx).as_deref());
-        self.audit("ai.tab.open", &Self::name_of(host), &ctx.agent, true);
+        let name = self
+            .name_for(&host.id)
+            .unwrap_or_else(|| at::server_name(&host.label, &host.id));
+        self.audit("ai.tab.open", &name, &ctx.agent, true);
         sid
     }
 
