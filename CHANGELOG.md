@@ -6,6 +6,8 @@ Seluruh perubahan penting untuk **GoShell Linux** (`id.my.elkhair.goshell`) dica
 
 ## [Belum dirilis]
 
+## [0.8.8-linux] — 2026-12-18
+
 ### Ditambahkan — Ikon mata & indikator kekuatan master password (`PasswordField.svelte`, `StrengthMeter.svelte`)
 - Ikon mata (tampilkan/sembunyikan) di semua kolom master password: buka/buat vault (+ konfirmasi), pulihkan vault dari
   GoCloud/Nextcloud dan Google Drive (termasuk password lama cabang perangkat lain), ganti master password (lama, baru,

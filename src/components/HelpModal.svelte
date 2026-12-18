@@ -60,7 +60,7 @@
   const selected = $derived(filtered.find(c => c.id === activeId) ?? filtered[0] ?? null);
 </script>
 
-<Modal title="Bantuan & Panduan GoShell Linux" subtitle="Panduan penggunaan lengkap v0.8.7" wide {onclose}>
+<Modal title="Bantuan & Panduan GoShell Linux" subtitle="Panduan penggunaan lengkap v0.8.8" wide {onclose}>
   <div class="help-body">
     <div class="search-field">
       <Search size={15} />
