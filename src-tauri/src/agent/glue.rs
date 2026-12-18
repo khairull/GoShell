@@ -119,16 +119,37 @@ struct OpenTab {
 impl Terminals for AppTerminals {
     fn hosts(&self) -> Vec<HostInfo> {
         let Some(w) = self.work() else { return vec![] };
-        w.vault
-            .hosts()
+        let hosts = w.vault.hosts();
+        let keys = w.vault.keys();
+        let teams: HashMap<String, (String, bool)> = w
+            .vault
+            .teams()
             .into_iter()
-            .map(|h| HostInfo {
-                id: h.id,
-                label: h.label,
-                group: h.group,
-                tags: h.tags,
-                os: h.os,
-                team: h.team_id.is_some(),
+            .map(|t| (t.id, (t.name, t.role.can_manage())))
+            .collect();
+        // Kunci salinan identik: host yang sama di beberapa team = satu server bagi agen (agent/servers.rs)
+        let cx = crate::copies::HostKeyCtx::new(&hosts, &keys);
+        hosts
+            .iter()
+            .map(|h| {
+                let team = h.team_id.as_deref().filter(|t| !t.is_empty());
+                HostInfo {
+                    id: h.id.clone(),
+                    label: h.label.clone(),
+                    group: h.group.clone(),
+                    tags: h.tags.clone(),
+                    os: h.os.clone(),
+                    team: team.is_some(),
+                    copy_key: cx.host_key(h),
+                    source: match team {
+                        None => super::servers::PERSONAL.to_string(),
+                        Some(t) => teams.get(t).map(|x| x.0.clone()).unwrap_or_else(|| "Team".into()),
+                    },
+                    rank: crate::copies::rank(team, h.proposed_team_id.as_deref(), |t| {
+                        teams.get(t).is_some_and(|x| x.1)
+                    }),
+                    updated_at: h.updated_at,
+                }
             })
             .collect()
     }

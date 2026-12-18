@@ -264,14 +264,14 @@ struct Env {
 
 impl Env {
     async fn new() -> Self {
-        let hosts = vec![
+        Self::with(vec![
             HostInfo {
                 id: "h1".into(),
                 label: "web-01".into(),
                 group: Some("produksi".into()),
                 tags: vec!["nginx".into()],
                 os: Some("Ubuntu 24.04".into()),
-                team: false,
+                ..Default::default()
             },
             HostInfo {
                 id: "h2".into(),
@@ -283,6 +283,7 @@ impl Env {
                 id: "h3".into(),
                 label: "win-ps".into(),
                 team: true,
+                source: "Ops".into(),
                 ..Default::default()
             },
             HostInfo {
@@ -290,7 +291,11 @@ impl Env {
                 label: "".into(),
                 ..Default::default()
             },
-        ];
+        ])
+        .await
+    }
+
+    async fn with(hosts: Vec<HostInfo>) -> Self {
         let fake = Arc::new(Fake {
             hosts,
             non_posix: ["h3".to_string()].into(),
@@ -421,7 +426,7 @@ async fn daftar_server_label_saja_dan_penanda() {
     assert!(r.starts_with("4 server"));
     assert!(r.contains("web-01 · grup: produksi · tag: nginx · OS: Ubuntu 24.04"));
     assert!(r.contains("router · OS: MikroTik RouterOS 7 · tidak didukung agen"));
-    assert!(r.contains("win-ps · milik Team"));
+    assert!(r.contains("win-ps · milik Team: Ops"), "{r}");
     assert!(r.contains("server-a1b2c3"), "label kosong → nama aman: {r}");
     e.bridge.shutdown();
 }
@@ -857,4 +862,53 @@ async fn skrinsut_daftar_ambil_dan_potret_tab_milik_agen() {
             ("ai.screenshot.take".into(), true),
         ]
     );
+}
+
+#[tokio::test]
+async fn host_sama_di_dua_team_satu_server_bagi_agen() {
+    let team = |id: &str, src: &str, rank: i32| HostInfo {
+        id: id.into(),
+        label: "web-01".into(),
+        os: Some("Debian 12".into()),
+        team: true,
+        copy_key: "SAMA".into(),
+        source: src.into(),
+        rank,
+        updated_at: 1,
+        ..Default::default()
+    };
+    let e = Env::with(vec![
+        team("ta", "Team A", 3),
+        team("tb", "Team B", 2),
+        // Label sama, isi berbeda → entri terpisah dengan akhiran sumber
+        HostInfo {
+            id: "p1".into(),
+            label: "web-01".into(),
+            copy_key: "LAIN".into(),
+            source: super::super::servers::PERSONAL.into(),
+            ..Default::default()
+        },
+    ])
+    .await;
+    let (r, err) = e.call("daftar_server", json!({})).await;
+    assert!(!err);
+    assert!(r.starts_with("2 server"), "{r}");
+    assert!(r.contains("- web-01 (Pribadi)\n"), "{r}");
+    assert!(r.contains("- web-01 (Team B, Team A) · OS: Debian 12 · milik Team: Team B, Team A"), "{r}");
+
+    // Dijalankan lewat salinan utama (team yang dikelola), lalu tab itu dipakai ulang
+    let srv = "web-01 (team b, team a)";
+    let args = |cmd: &str| json!({ "server": srv, "perintah": cmd, "alasan": "cek", "tunggu_dtk": 5 });
+    let (r1, err) = e.call("jalankan", args("uptime")).await;
+    assert!(!err, "{r1}");
+    assert_eq!(e.appr.asked.lock().unwrap()[0].server, "web-01 (Team B, Team A)");
+    let (r2, err) = e.call("jalankan", args("whoami")).await;
+    assert!(!err, "{r2}");
+    assert_eq!(Env::line(&r1, "tab_id"), Env::line(&r2, "tab_id"));
+    let opened = e.fake.opened.lock().unwrap().clone();
+    assert_eq!(opened.len(), 1);
+    assert_eq!(opened[0].0, "tb");
+    let (list, _) = e.call("daftar_server", json!({})).await;
+    assert!(list.contains("milik Team: Team B, Team A · tersambung · tab_id: "), "{list}");
+    e.bridge.shutdown();
 }
