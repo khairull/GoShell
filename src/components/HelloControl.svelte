@@ -3,6 +3,7 @@
   import { invoke } from '@tauri-apps/api/core';
   import { Fingerprint } from '@lucide/svelte';
   import Modal from './Modal.svelte';
+  import PasswordField from './PasswordField.svelte';
   import { errorText } from '../lib/types';
 
   let {
@@ -120,8 +121,7 @@
       <div class="form-body">
         <label>
           Master password
-          <input
-            type="password"
+          <PasswordField
             bind:value={password}
             autocomplete="current-password"
             required

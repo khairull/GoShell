@@ -1,6 +1,8 @@
 // Skrinsut (docs/RENCANA-SKRINSUT.md di branch windows): bantuan UI bersama — waktu lokal, registri layar terminal
 // (gambar + teks yang terlihat), dan tipe data dari backend (`src-tauri/src/screenshots`).
 
+import { writable, type Readable } from 'svelte/store';
+
 export type ShotSource = 'tampilan' | 'jendela' | 'terminal';
 
 /** Metadata `.gsshot` (nama field sama dengan format lintas platform). */
@@ -106,3 +108,14 @@ export const REPORT_KINDS = [
   { id: 'perubahan', label: 'Perubahan' },
   { id: 'bebas', label: 'Bebas' },
 ] as const;
+
+// Selama skrinsut diambil, kolom password yang sedang ditampilkan (ikon mata) disembunyikan lagi (PasswordField.svelte)
+const hidingPasswords = writable(false);
+
+export function shotHiding(): Readable<boolean> {
+  return hidingPasswords;
+}
+
+export function setShotHiding(on: boolean): void {
+  hidingPasswords.set(on);
+}

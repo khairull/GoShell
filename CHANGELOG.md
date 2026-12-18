@@ -6,6 +6,17 @@ Seluruh perubahan penting untuk **GoShell Linux** (`id.my.elkhair.goshell`) dica
 
 ## [Belum dirilis]
 
+### Ditambahkan — Ikon mata & indikator kekuatan master password (`PasswordField.svelte`, `StrengthMeter.svelte`)
+- Ikon mata (tampilkan/sembunyikan) di semua kolom master password: buka/buat vault (+ konfirmasi), pulihkan vault dari
+  GoCloud/Nextcloud dan Google Drive (termasuk password lama cabang perangkat lain), ganti master password (lama, baru,
+  ulangi), dan pembuka keyring. Kolom ini kosong saat dibuka, jadi bisa diintip tanpa verifikasi; selama skrinsut diambil
+  kolom yang sedang terlihat disembunyikan lagi.
+- Indikator kekuatan (bar + Sangat lemah … Sangat kuat + satu petunjuk) saat membuat vault dan mengganti master password.
+  Algoritma di `src-tauri/src/password_strength.rs` (perintah `password_strength`), port 1:1 `PasswordStrength.cs` Windows:
+  entropi per karakter dikurangi kata umum (juga leet), urutan abc/123/qwerty, karakter berulang, dan tahun; panjang < 10
+  maksimal "Lemah". Hasil dibandingkan dengan versi C# pada 22 contoh (skor, bit, petunjuk identik). Hanya petunjuk: aturan
+  wajib tetap minimal 10 karakter. Format vault/core tidak berubah.
+
 ### Diperbaiki — Agen AI: host yang sama di beberapa team tidak lagi dobel (`agent/servers.rs`, `copies.rs`)
 - Host yang dibagikan ke dua team (salinan identik di vault, satu per team) dulu tampil dua kali di `daftar_server`, dan
   `jalankan` dengan label itu ditolak karena labelnya kembar. Kini agen memakai kelompok salinan identik (setara

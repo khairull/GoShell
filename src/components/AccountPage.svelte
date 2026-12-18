@@ -1,5 +1,6 @@
 <script lang="ts">
   import GoogleDrivePanel from './GoogleDrivePanel.svelte';
+  import PasswordField from './PasswordField.svelte';
   import { onMount, onDestroy } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   import { Cloud, RefreshCw, LogOut, ShieldCheck, ExternalLink, X } from '@lucide/svelte';
@@ -183,7 +184,7 @@
       <form class="cloud-form" onsubmit={adopt}>
         <label>
           Master password vault cloud
-          <input type="password" bind:value={password} required autocomplete="current-password" />
+          <PasswordField bind:value={password} required autocomplete="current-password" />
         </label>
         <button class="button primary" disabled={busy}>Pulihkan dan gabungkan</button>
       </form>

@@ -132,6 +132,7 @@ fn main() {
             "vault_backup",
             "vault_import",
             "vault_change_password",
+            "password_strength",
             "open_external",
             "terminal_open",
             "terminal_input",

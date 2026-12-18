@@ -567,6 +567,12 @@
           "markdownDescription": "Enables the open_external command without any pre-configured scope."
         },
         {
+          "description": "Enables the password_strength command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-password-strength",
+          "markdownDescription": "Enables the password_strength command without any pre-configured scope."
+        },
+        {
           "description": "Enables the recording_close command without any pre-configured scope.",
           "type": "string",
           "const": "allow-recording-close",
@@ -1447,6 +1453,12 @@
           "type": "string",
           "const": "deny-open-external",
           "markdownDescription": "Denies the open_external command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the password_strength command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-password-strength",
+          "markdownDescription": "Denies the password_strength command without any pre-configured scope."
         },
         {
           "description": "Denies the recording_close command without any pre-configured scope.",
