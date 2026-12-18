@@ -65,7 +65,9 @@
   import HostEditor from './components/HostEditor.svelte';
   import RecordingsPage from './components/RecordingsPage.svelte';
   import ScreenshotsPage from './components/ScreenshotsPage.svelte';
-  import { findScreen, localIso, localStamp, rectOf, settle, type ShotSource } from './lib/shots';
+  import { findScreen, localIso, localStamp, rectOf, setShotHiding, settle, type ShotSource } from './lib/shots';
+  import PasswordField from './components/PasswordField.svelte';
+  import StrengthMeter from './components/StrengthMeter.svelte';
   import ServerInfoPanel from './components/ServerInfoPanel.svelte';
   import HostsPage from './components/HostsPage.svelte';
   import TeamPage from './components/TeamPage.svelte';
@@ -690,8 +692,9 @@
     if (shotBusy || !unlocked) return;
     shotMenu = false;
     shotBusy = true;
-    // Toast lama tidak ikut terpotret
+    // Toast lama tidak ikut terpotret; password yang sedang ditampilkan disembunyikan lagi
     toast = null;
+    setShotHiding(true);
     try {
       const now = new Date();
       let req: Record<string, unknown> = { source, menu: menuLabel(), time: localIso(now), stamp: localStamp(now) };
@@ -723,6 +726,7 @@
     } catch (e) {
       notify(errorText(e));
     } finally {
+      setShotHiding(false);
       shotBusy = false;
     }
   }
@@ -1321,8 +1325,7 @@
           <form onsubmit={authenticate}>
             <label>
               Master password
-              <input
-                type="password"
+              <PasswordField
                 bind:value={password}
                 autocomplete={status.vaultExists || restoreMode ? 'current-password' : 'new-password'}
                 minlength={status.vaultExists || restoreMode ? 1 : 10}
@@ -1332,13 +1335,13 @@
               />
             </label>
             {#if !status.vaultExists && !restoreMode}
+              <StrengthMeter {password} />
               <label>
                 Konfirmasi password
-                <input
-                  type="password"
+                <PasswordField
                   bind:value={repeated}
                   autocomplete="new-password"
-                  minlength="10"
+                  minlength={10}
                   placeholder="Ketik kembali master password"
                   required
                   disabled={!native || authBusy}
@@ -2455,9 +2458,10 @@
   >
     <form onsubmit={changePassword}>
       <div class="form-body">
-        <label>Password saat ini<input type="password" bind:value={oldPassword} required autocomplete="current-password" data-initial-focus /></label>
-        <label>Password baru<input type="password" bind:value={newPassword} required minlength="10" autocomplete="new-password" placeholder="Minimal 10 karakter" /></label>
-        <label>Konfirmasi password baru<input type="password" bind:value={newRepeated} required minlength="10" autocomplete="new-password" /></label>
+        <label>Password saat ini<PasswordField bind:value={oldPassword} required autocomplete="current-password" data-initial-focus /></label>
+        <label>Password baru<PasswordField bind:value={newPassword} required minlength={10} autocomplete="new-password" placeholder="Minimal 10 karakter" /></label>
+        <StrengthMeter password={newPassword} />
+        <label>Konfirmasi password baru<PasswordField bind:value={newRepeated} required minlength={10} autocomplete="new-password" /></label>
       </div>
       <div class="modal-footer">
         <button class="button secondary" type="button" onclick={() => (dialog = null)}>Batal</button>

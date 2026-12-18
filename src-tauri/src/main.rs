@@ -21,6 +21,7 @@ mod macscreen;
 #[cfg(target_os = "macos")]
 mod macsnap;
 mod monitor;
+mod password_strength;
 mod recordings;
 mod screenshots;
 mod serial;
@@ -241,6 +242,7 @@ fn main() {
             api::vault_backup,
             api::vault_import,
             api::vault_change_password,
+            password_strength::password_strength,
             api::open_external,
             api::vault_reveal_host_password,
             api::vault_reveal_db_password,
