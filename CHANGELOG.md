@@ -6,6 +6,17 @@ Seluruh perubahan penting untuk **GoShell Linux** (`id.my.elkhair.goshell`) dica
 
 ## [Belum dirilis]
 
+## [0.8.8-macos] — 2026-12-19
+
+### Diperbaiki — Label antarmuka macOS (`App.svelte`)
+- Sidebar build macOS dulu menampilkan "Linux Client". Kini label memakai nama OS yang berjalan (`osName` dari
+  `isMac`): sidebar "macOS Client", footer layar sambutan, kartu terminal native, layar terminal kosong, judul Tentang,
+  palet perintah, keterangan Shell Sistem, dan contoh nama SSH key. Tampilan Linux tidak berubah.
+
+### Ditambahkan — Kebijakan privasi macOS (`docs/PRIVASI-MACOS.md`, `scripts/landing-macos.html`)
+- Dokumen privasi Bahasa Indonesia + Inggris yang dicocokkan dengan perilaku aplikasi; halaman unduhan `/mac/`
+  menautkan https://elkhair.my.id/kebijakan-privasi/#goshell-linux-macos.
+
 ## [0.8.7-macos] — 2026-12-18
 
 ### Ditambahkan — Ikon mata & indikator kekuatan master password (`PasswordField.svelte`, `StrengthMeter.svelte`)
