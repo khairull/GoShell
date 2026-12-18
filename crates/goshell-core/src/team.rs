@@ -72,7 +72,7 @@ fn default_member_role() -> TeamRole {
 fn format_user_display(login: &str, display_name: &str, email: &str) -> String {
     let dn = display_name.trim();
     let em = email.trim();
-    // Pada akun SSO Nextcloud, display-name kadang otomatis diisi sama dengan loginName (mis. SSO-gorontalo-51)
+    // Pada akun SSO Nextcloud, display-name kadang otomatis diisi sama dengan loginName (mis. SSO-instansi-51)
     if !dn.is_empty() && !dn.eq_ignore_ascii_case(login) {
         dn.to_string()
     } else if !em.is_empty() {

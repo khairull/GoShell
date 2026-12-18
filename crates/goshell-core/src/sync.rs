@@ -27,7 +27,7 @@ const USER_AGENT: &str = concat!("GoShell/", env!("CARGO_PKG_VERSION"));
 /// Akun GoCloud/Nextcloud hasil Login Flow v2. Simpan di penyimpanan aman platform.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NextcloudAccount {
-    /// URL server yang sudah dinormalkan, mis. `https://gocloud.gorontaloprov.go.id`
+    /// URL server yang sudah dinormalkan, mis. `https://cloud.example.com`
     pub server: String,
     pub login_name: String,
     /// App password khusus GoShell (bisa dicabut dari Nextcloud → Settings → Security).
@@ -707,8 +707,8 @@ mod tests {
     fn normalisasi_server() {
         let n = |s: &str| nextcloud_normalize_server(s.into());
         assert_eq!(
-            n("gocloud.gorontaloprov.go.id").unwrap(),
-            "https://gocloud.gorontaloprov.go.id"
+            n("cloud.example.com").unwrap(),
+            "https://cloud.example.com"
         );
         assert_eq!(
             n(" https://cloud.x/nc/index.php/login/flow ").unwrap(),

@@ -143,7 +143,7 @@ Satu `.gitlab-ci.yml` (di `main` setelah F3; sebelum itu satu per branch):
 **Prinsip.**
 - Rahasia (OAuth client, keystore, kunci rilis) **tidak** masuk CI pada tahap awal. CI hanya menguji, sedangkan rilis tetap dibuat lokal.
 - Bila kelak ditandatangani di CI, rahasia disimpan sebagai variabel *masked + protected* dan hanya tersedia untuk tag terlindungi.
-- Ketersediaan runner di `gitlab.gorontaloprov.go.id` (shared/Docker/Windows) perlu dicek dulu.
+- Ketersediaan runner di GitLab internal (shared/Docker/Windows) perlu dicek dulu.
 - Selama CI belum ada, sediakan satu skrip lokal per repo yang menjalankan semua perintah di atas.
 
 ### 3.4 Rilis dan pembaruan

@@ -368,7 +368,7 @@ Seluruh perubahan penting untuk **GoShell Linux** (`id.my.elkhair.goshell`) dica
   dan rilis tetap ditandatangani lokal (§3.3). Job `core:kompat` (probe lintas core) belum dibuat karena butuh branch `windows`
   dan `android`.
 - `.gitignore`: `/.cargo-home/` dan `/.npm/` (cache CI).
-- **Belum diverifikasi di GitLab:** ketersediaan runner di `gitlab.gorontaloprov.go.id` belum dicek; YAML hanya diurai lokal.
+- **Belum diverifikasi di GitLab:** ketersediaan runner di GitLab internal (cermin) belum dicek; YAML hanya diurai lokal.
   Perintah job `linux:tauri` diuji di WSL `goshell-ubuntu` (22/22 lolos), `linux:frontend` di Windows (29/29), `core:test` di
   Windows (69/69).
 

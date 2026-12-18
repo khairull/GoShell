@@ -57,7 +57,7 @@ daftar uji §5.1.
 
 ## 2. Jalur build tanpa Mac
 
-GitLab `gitlab.gorontaloprov.go.id` tidak punya runner macOS. Build `.app`/`.dmg` (`hdiutil`, `codesign`, SDK Apple)
+GitLab internal (cermin repo) tidak punya runner macOS. Build `.app`/`.dmg` (`hdiutil`, `codesign`, SDK Apple)
 hanya bisa dilakukan di macOS. Pilihannya:
 
 | Opsi | Cara | Kelebihan | Kekurangan |
