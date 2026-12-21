@@ -236,13 +236,24 @@ fn klasifikasi_semua_kasus() {
 }
 
 #[test]
-fn pembungkus_bernonce_multibaris_jadi_enter() {
-    let w = wrap("echo a\necho b", "abc123def456").unwrap();
-    assert!(
-        w.starts_with(" printf '\\033]133;C;abc123def456\\007'; { echo a\recho b\r} ; printf '\\033]133;D;%s;abc123def456\\007' \"$?\"\r"),
+fn pembungkus_bernonce_subshell_multibaris_jadi_enter() {
+    // Perintah agen di subshell: set -e / exit / cd tidak bocor ke shell tab
+    let w = wrap("set -e\necho a\necho b", "abc123def456").unwrap();
+    assert_eq!(
+        w,
+        " printf '\\033]133;C;abc123def456\\007'; ( set -e\recho a\recho b\r) ; printf '\\033]133;D;%s;abc123def456\\007' \"$?\"\r",
         "bentuk pembungkus: {}",
         w.replace('\r', "⏎")
     );
+    // 13 baris tetap 13 baris (tidak ada yang hilang)
+    let many: Vec<String> = (1..=13).map(|i| format!("echo baris{i}")).collect();
+    let wm = wrap(&many.join("\n"), "abc123def456").unwrap();
+    for i in 1..=13 {
+        assert!(wm.contains(&format!("echo baris{i}\r")), "baris {i} hilang: {}", wm.replace('\r', "⏎"));
+    }
+    // Persiapan tab tetap di shell yang sama (export PAGER harus bertahan)
+    let ws = wrap_in("export A=1", "abc123def456", true).unwrap();
+    assert!(ws.contains("; { export A=1\r} ;"), "same_shell: {}", ws.replace('\r', "⏎"));
     assert!(
         wrap("ls", "x'; rm -rf /").is_err(),
         "nonce tidak valid harus ditolak"
@@ -250,6 +261,21 @@ fn pembungkus_bernonce_multibaris_jadi_enter() {
     assert_ne!(new_nonce(), new_nonce());
     assert_eq!(new_nonce().len(), 12);
     assert_eq!(new_token().len(), 48);
+}
+
+#[test]
+fn diedit_hanya_bila_isi_berubah() {
+    let n = normalize_command;
+    assert_eq!(
+        n("set -e\r\necho a  \r\necho b\n"),
+        n("set -e\necho a\necho b"),
+        "CRLF/spasi ujung bukan editan"
+    );
+    assert_ne!(n("set -e\necho a\necho b"), n("set -e"), "baris terpotong harus berbeda");
+    assert_ne!(n("echo a"), n("echo b"), "editan isi harus berbeda");
+    assert_eq!(line_count("a\r\nb\nc\n"), 3);
+    assert_eq!(line_count("  "), 0);
+    assert_eq!(line_count("ls"), 1);
 }
 
 #[test]

@@ -6,6 +6,21 @@ Seluruh perubahan penting untuk **GoShell Linux** (`id.my.elkhair.goshell`) dica
 
 ## [Belum dirilis]
 
+### Diperbaiki — Agen AI: perintah beberapa baris & kebocoran shell (`ai/text.rs`, `agent/hub.rs`, `AgentApproval.svelte`)
+- Perintah agen kini dijalankan di subshell `( … )`, bukan grup `{ … }`: `set -e`, `exit`, `cd`, dan `export` dari satu
+  perintah tidak lagi tertinggal di shell tab (dulu `set -e` yang tertinggal menutup tab saat perintah berikutnya gagal).
+  Persiapan tab (PAGER, HISTCONTROL) tetap di shell yang sama. Deskripsi alat `jalankan` dan petunjuk agen menjelaskan
+  bahwa `cd`/`export` tidak bertahan antarperintah.
+- Penanda "pengguna mengedit perintah" hanya muncul bila isinya benar-benar berubah; beda CRLF, baris baru di akhir, atau
+  spasi di ujung baris bukan editan, dan yang dijalankan tetap teks asli agen.
+- Dialog persetujuan menampilkan jumlah baris ("Perintah (13 baris, dijalankan utuh di subshell):") dan kotak perintah
+  lebih tinggi. Padanan perbaikan Windows `e4bba5c`.
+
+### Diubah — Cek update paket tidak login ke server bukan Linux/Unix (`api.rs`)
+- "Cek update paket" pada host ber-OS Windows, RouterOS, Cisco IOS, FortiOS, atau JunOS langsung dilewati dengan pesan,
+  tanpa login SSH. Versi macOS (sama dengan Linux) tidak punya cek update semua host sekaligus (hanya per host atas klik pengguna), jadi
+  antrean bertahap versi Windows belum diperlukan di sini.
+
 ## [0.8.8-macos] — 2026-12-19
 
 ### Diperbaiki — Label antarmuka macOS (`App.svelte`)
