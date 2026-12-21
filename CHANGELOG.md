@@ -18,8 +18,16 @@ Seluruh perubahan penting untuk **GoShell Linux** (`id.my.elkhair.goshell`) dica
 
 ### Diubah — Cek update paket tidak login ke server bukan Linux/Unix (`api.rs`)
 - "Cek update paket" pada host ber-OS Windows, RouterOS, Cisco IOS, FortiOS, atau JunOS langsung dilewati dengan pesan,
-  tanpa login SSH. Versi Linux tidak punya cek update semua host sekaligus (hanya per host atas klik pengguna), jadi
-  antrean bertahap versi Windows belum diperlukan di sini.
+  tanpa login SSH.
+
+### Baru — Cek update paket semua host, satu server sekali jalan (`HostsPage.svelte`, `lib/hostUpdates.ts`)
+- Tombol "Cek update" di halaman Hosts memeriksa host terpilih, atau semua host yang tampil bila tidak ada yang dipilih,
+  satu per satu dengan jeda 2 detik (tidak ada login SSH beruntun/paralel). Salinan host yang sama di beberapa team
+  dicek sekali; server bukan Linux/Unix dilewati tanpa login.
+- Status per kartu: Menunggu → Sedang dicek… → hasil (✓ Terbaru, ↑ N update, ↻ Perlu reboot, Cek gagal, Dilewati),
+  rinciannya di tooltip. Hasil disimpan lokal sehingga badge tetap ada setelah aplikasi dibuka ulang.
+- Baris progres di atas daftar host ("Cek update paket · server N dari M", nama server yang sedang dicek) dengan tombol
+  Hentikan: server yang sedang dicek dibiarkan selesai, sisanya kembali ke hasil sebelumnya. Padanan Windows `e4bba5c`.
 
 ## [0.8.8-linux] — 2026-12-18
 

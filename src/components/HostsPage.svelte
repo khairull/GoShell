@@ -24,11 +24,14 @@
     ShieldAlert,
     ShieldCheck,
     Upload,
+    Square,
   } from '@lucide/svelte';
   import Modal from './Modal.svelte';
   import type { ApiError, Host, ServerUpdateInfo, Tab, TeamSummary } from '../lib/types';
   import { errorText, getRevealDurationMs } from '../lib/types';
   import { dedupeHostsByIdentity } from '../lib/multiTeam';
+  import { buildPlan, updateBadge } from '../lib/hostUpdatePlan';
+  import { recordResult, runUpdateQueue, stopUpdateCheck, updateProgress, updateResults } from '../lib/hostUpdates';
 
   let {
     hosts,
@@ -277,6 +280,50 @@
     )
   );
 
+  /** Kartu dalam urutan tampil (grup, lalu urutan dalam grup) — urutan antrean cek update. */
+  const ordered = $derived(
+    groups.flatMap(g => filtered.filter(item => ((byOs ? item.host.os : item.host.group) || 'Tanpa grup') === g))
+  );
+
+  /** Id semua salinan host (salinan identik di beberapa team memakai hasil cek yang sama). */
+  function copyIds(host: Host): string[] {
+    return dedupedHosts.find(g => g.records.some(r => r.id === host.id))?.records.map(r => r.id) ?? [host.id];
+  }
+
+  /** Cek satu host; bila host key belum dipercaya, minta konfirmasi pengguna lalu ulangi sekali. */
+  async function checkHostUpdates(hostId: string): Promise<ServerUpdateInfo> {
+    try {
+      return await invoke<ServerUpdateInfo>('server_check_updates', { hostId });
+    } catch (e) {
+      if ((e as ApiError).challenge && requestTrust && (await requestTrust(e as ApiError)))
+        return await invoke<ServerUpdateInfo>('server_check_updates', { hostId });
+      throw e;
+    }
+  }
+
+  /** Cek update paket host terpilih (atau semua yang tampil): satu server sekali jalan, jeda 2 detik. */
+  async function checkAllUpdates() {
+    if ($updateProgress) {
+      onsuccess?.('Pengecekan update masih berjalan');
+      return;
+    }
+    const plan = buildPlan(
+      ordered.map(item => ({
+        primaryId: item.host.id,
+        label: item.host.label || item.host.hostname,
+        os: item.host.os,
+        copyIds: item.records.map(r => r.id),
+      })),
+      selected.length ? selected : ordered.map(item => item.host.id)
+    );
+    if (!plan.length) {
+      onerror?.('Belum ada host untuk diperiksa');
+      return;
+    }
+    onsuccess?.(`Memeriksa update paket di ${plan.length} server, satu per satu…`);
+    await runUpdateQueue(plan, checkHostUpdates, errorText);
+  }
+
   function toggle(id: string) {
     selected = selected.includes(id) ? selected.filter(s => s !== id) : [...selected, id];
   }
@@ -288,6 +335,7 @@
     updateBusy = true;
     try {
       updateInfo = await invoke<ServerUpdateInfo>('server_check_updates', { hostId: host.id });
+      recordResult(copyIds(host), { state: 'done', info: updateInfo, at: Date.now() });
     } catch (e) {
       if ((e as ApiError).challenge && requestTrust && (await requestTrust(e as ApiError))) {
         updateBusy = false;
@@ -320,6 +368,17 @@
   <div class="row-actions">
     <button
       class="button secondary"
+      title={$updateProgress
+        ? 'Sedang memeriksa update paket server…'
+        : selected.length
+          ? `Periksa paket yang perlu diperbarui di ${selected.length} host terpilih — satu server sekali jalan, baca-saja via SSH`
+          : 'Periksa paket yang perlu diperbarui di semua host yang tampil — satu server sekali jalan, baca-saja via SSH'}
+      onclick={() => void checkAllUpdates()}
+    >
+      {#if $updateProgress}<LoaderCircle size={15} class="spin" />{:else}<PackageCheck size={15} />{/if}Cek update
+    </button>
+    <button
+      class="button secondary"
       disabled={importingSsh}
       title="Impor daftar host dari ~/.ssh/config atau berkas SSH config lain"
       onclick={() => void importSshConfig(false)}
@@ -329,6 +388,32 @@
     <button class="button primary" onclick={oncreate}><Plus size={17} />Tambahkan host</button>
   </div>
 </div>
+
+{#if $updateProgress}
+  {@const run = $updateProgress}
+  <div class="update-run" role="status">
+    <LoaderCircle size={16} class="spin" />
+    <div class="update-run-text">
+      <strong>Cek update paket · server {Math.max(run.index, 1)} dari {run.total}</strong>
+      <small>
+        {run.index === 0
+          ? 'Menyiapkan antrean…'
+          : run.stopping
+            ? `Menghentikan setelah ${run.current} selesai…`
+            : `Sedang dicek: ${run.current}`} · satu server sekali jalan, baca-saja
+      </small>
+    </div>
+    <progress max={run.total} value={Math.max(0, run.index - 1)}></progress>
+    <button
+      class="button secondary small"
+      disabled={run.stopping}
+      title="Batalkan server yang masih menunggu; server yang sedang dicek dibiarkan selesai"
+      onclick={stopUpdateCheck}
+    >
+      <Square size={12} />{run.stopping ? 'Menghentikan…' : 'Hentikan'}
+    </button>
+  </div>
+{/if}
 
 <div class="host-tools">
   <div class="segmented">
@@ -392,6 +477,7 @@
     <div class="host-grid" class:list-view={listView}>
       {#each filtered.filter(item => ((byOs ? item.host.os : item.host.group) || 'Tanpa grup') === g) as item (item.key)}
         {@const host = item.host}
+        {@const ub = updateBadge($updateResults[host.id])}
         <article class="host-card" class:host-selected={selected.includes(host.id)} style={`--host-color:${host.color}`}>
           <div class="host-card-top">
             <button class="host-icon" aria-label={`Pilih ${host.label}`} onclick={() => toggle(host.id)}>
@@ -413,6 +499,11 @@
                   {/each}
                 {:else if item.proposedTeamIds.length > 0}
                   <strong class="team-pill">USULAN</strong>
+                {/if}
+                {#if ub}
+                  <span class={`upd-badge ${ub.tone}`} title={ub.tip}>
+                    {#if ub.spinner}<LoaderCircle size={10} class="spin" />{/if}{ub.text}
+                  </span>
                 {/if}
               </span>
             </div>
@@ -703,3 +794,68 @@
     </form>
   </Modal>
 {/if}
+
+<style>
+  .update-run {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin: 0 0 14px;
+    padding: 8px 10px 8px 12px;
+    border: 1px solid color-mix(in srgb, var(--accent) 25%, transparent);
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--accent) 8%, transparent);
+  }
+  .update-run :global(.spin) {
+    color: var(--accent);
+    flex: none;
+  }
+  .update-run-text {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    line-height: 1.35;
+  }
+  .update-run-text strong {
+    font-size: 12.5px;
+  }
+  .update-run-text small {
+    font-size: 12px;
+    color: var(--muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .update-run progress {
+    width: 180px;
+    flex: none;
+    accent-color: var(--accent);
+  }
+  .upd-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 10.5px;
+    font-weight: 600;
+    line-height: 1;
+    padding: 3px 6px;
+    border-radius: 4px;
+    white-space: nowrap;
+    --c: #64748b;
+    color: var(--c);
+    background: color-mix(in srgb, var(--c) 16%, transparent);
+  }
+  .upd-badge.accent {
+    --c: var(--accent);
+  }
+  .upd-badge.success {
+    --c: #22c55e;
+  }
+  .upd-badge.warning {
+    --c: var(--amber);
+  }
+  .upd-badge.danger {
+    --c: var(--red);
+  }
+</style>
