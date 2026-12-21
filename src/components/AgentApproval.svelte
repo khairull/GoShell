@@ -24,6 +24,16 @@
     request.warning && ['dangerous', 'sensitive', 'uncertain'].includes(request.class) ? request.warning : null
   );
   const edited = $derived(text.replace(/\r\n?/g, '\n').trim());
+  /** Jumlah baris kiriman agen (bentuk baku seperti normalize_command di core). */
+  const lines = $derived(
+    request.command
+      .replace(/\r\n?/g, '\n')
+      .split('\n')
+      .map(l => l.trimEnd())
+      .join('\n')
+      .trim()
+      .split('\n').length
+  );
 
   function run(e: SubmitEvent) {
     e.preventDefault();
@@ -63,9 +73,12 @@
       {#if request.reason.trim()}
         <p class="approval-reason">Alasan agen: {request.reason.trim()}</p>
       {/if}
+      <p class="muted approval-label">
+        {lines > 1 ? `Perintah (${lines} baris, dijalankan utuh di subshell):` : 'Perintah:'}
+      </p>
       <textarea
         bind:value={text}
-        rows="4"
+        rows={Math.min(Math.max(lines, 4), 16)}
         spellcheck="false"
         autocomplete="off"
         aria-label="Perintah yang akan dijalankan"
@@ -116,6 +129,10 @@
     color: var(--c);
     background: color-mix(in srgb, var(--c) 18%, transparent);
   }
+  .approval-label {
+    margin: 0;
+    font-size: 12px;
+  }
   .approval-reason {
     font-size: 13px;
     color: var(--text-secondary);
@@ -127,7 +144,7 @@
     font-family: 'JetBrains Mono', 'Cascadia Mono', monospace;
     font-size: 13px;
     min-height: 64px;
-    max-height: 240px;
+    max-height: 320px;
     resize: vertical;
   }
   .approval-warn {

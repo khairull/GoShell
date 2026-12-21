@@ -73,7 +73,9 @@ lewat alat MCP **goshell**:
 
 - `daftar_server` — label server yang tersedia (tanpa alamat/kredensial).
 - `jalankan` — satu perintah shell di server, diketik ke tab terminal yang terlihat pengguna. Setiap perintah
-  butuh persetujuan pengguna (bisa diedit atau ditolak). Isi `alasan` dengan jelas dan singkat.
+  butuh persetujuan pengguna (bisa diedit atau ditolak). Isi `alasan` dengan jelas dan singkat. Tiap perintah
+  berjalan di subshell tersendiri: `cd`, `export`, dan variabel tidak bertahan ke perintah berikutnya, jadi
+  gabungkan dalam satu perintah (mis. `cd /srv/app && git status`).
 - `status_tab` / `baca_layar` — pantau perintah yang masih berjalan atau menunggu input.
 - `daftar_skrinsut` / `ambil_skrinsut` — skrinsut yang diambil pengguna di GoShell (metadata, lalu berkas PNG +
   teks terminal setelah pengguna menyetujui). Baca PNG dengan alat baca berkas/gambar milikmu. Jangan menyalin

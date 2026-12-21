@@ -141,10 +141,16 @@ impl Terminals for Arc<Fake> {
                     .nth(1)
                     .map(|r| r[..12].to_string())
                     .unwrap();
+                // Perintah agen di subshell `( … )`, persiapan tab di grup `{ … }`
                 let body = text
-                    .split("; { ")
+                    .split("; ( ")
                     .nth(1)
-                    .and_then(|r| r.split("\r} ;").next())
+                    .and_then(|r| r.split("\r) ;").next())
+                    .or_else(|| {
+                        text.split("; { ")
+                            .nth(1)
+                            .and_then(|r| r.split("\r} ;").next())
+                    })
                     .unwrap()
                     .replace('\r', "\n");
                 // Gema baris yang diketik (tty), lalu penanda C, output, penanda D, prompt
@@ -497,6 +503,35 @@ async fn ditolak_atau_diedit_pengguna() {
         "catatan: pengguna mengedit perintah sebelum menyetujui; yang dijalankan:\ndf -h"
     ));
     assert_eq!(Env::line(&r, "kelas"), "baca-saja");
+    e.bridge.shutdown();
+}
+
+#[tokio::test]
+async fn perintah_13_baris_utuh_di_subshell_tanpa_catatan_diedit() {
+    let e = Env::new().await;
+    // Kiriman agen berakhiran baris baru + spasi di ujung baris; dialog mengembalikannya dengan CRLF
+    let mut lines = vec!["set -e".to_string()];
+    lines.extend((2..=13).map(|i| format!("echo baris{i}  ")));
+    let cmd = format!("{}\n", lines.join("\n"));
+    e.appr
+        .answers
+        .lock()
+        .unwrap()
+        .push_back(Some(lines.join("\r\n")));
+    let (r, err) = e.run(&cmd).await;
+    assert!(!err, "{r}");
+    assert!(!r.contains("mengedit"), "bukan editan pengguna: {r}");
+    let w = e.fake.agent_writes().last().cloned().unwrap();
+    assert!(w.contains("; ( set -e\r"), "subshell: {}", w.replace('\r', "⏎"));
+    for i in 2..=13 {
+        assert!(w.contains(&format!("echo baris{i}")), "baris {i} hilang");
+    }
+    // Persiapan tab tetap di shell yang sama (export PAGER harus bertahan)
+    let first = e.fake.agent_writes()[0].clone();
+    assert!(first.contains("; { export PAGER=cat"), "persiapan: {}", first.replace('\r', "⏎"));
+    // Kiriman dijalankan apa adanya bila tidak diedit (dialog default = teks agen)
+    let (r, err) = e.run("echo  satu   \n").await;
+    assert!(!err && !r.contains("mengedit"), "{r}");
     e.bridge.shutdown();
 }
 

@@ -908,7 +908,9 @@ impl Hub {
             );
             return ("status: ditolak\nPengguna menolak perintah ini. Jangan mengulang perintah yang sama; tanyakan pengguna bila perlu.".into(), true);
         };
-        let edited = approved != cmd;
+        // "Diedit" hanya bila isinya benar-benar berubah (beda CRLF / spasi di ujung baris bukan editan pengguna);
+        // bila tidak diedit, yang dijalankan tetap teks asli agen
+        let edited = at::normalize_command(&approved) != at::normalize_command(&cmd);
         if edited {
             cmd = approved;
             if let Some(h) = at::hidden_chars_reason(&cmd) {
@@ -1056,7 +1058,7 @@ impl Hub {
             self.term.emit(sid, flushed);
         }
         let wrapped =
-            at::wrap(at::ENV_COMMAND, &probe.nonce).expect("ENV_COMMAND lolos pembungkus");
+            at::wrap_in(at::ENV_COMMAND, &probe.nonce, true).expect("ENV_COMMAND lolos pembungkus");
         let _ = self.term.write(sid, wrapped.into_bytes()).await;
         let mut rx = probe.done.subscribe();
         let _ = tokio::time::timeout(self.timing.ms(12_000), rx.wait_for(|v| *v)).await;

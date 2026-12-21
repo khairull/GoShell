@@ -1494,6 +1494,19 @@ pub async fn server_check_updates(
     host_id: String,
 ) -> ApiResult<goshell_core::ServerUpdateInfo> {
     let w = state.work()?;
+    // Server bukan Linux/Unix (Windows, RouterOS, Cisco IOS, FortiOS, JunOS) dilewati tanpa login SSH
+    let os = w
+        .vault
+        .hosts()
+        .into_iter()
+        .find(|h| h.id == host_id)
+        .and_then(|h| h.os);
+    if goshell_core::ai::policy::unsupported_os(os.as_deref()).is_some() {
+        return Err(ApiError::new(
+            "unsupported",
+            "Dilewati: server bukan Linux/Unix, cek update paket tidak didukung. Tidak ada login ke server.",
+        ));
+    }
     let target = w.target(&host_id)?;
     tokio::select! {
         _ = w.cancel.cancelled() => Err(ApiError::locked()),

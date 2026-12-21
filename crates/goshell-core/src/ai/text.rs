@@ -104,11 +104,19 @@ pub fn new_token() -> String {
 
 static NONCE: LazyLock<Regex> = LazyLock::new(|| Regex::new("^[0-9a-f]{6,32}$").unwrap());
 
-/// Pembungkus POSIX: OSC 133;C sebelum perintah, OSC 133;D;<exit> sesudahnya, keduanya membawa nonce. Perintah dibungkus
-/// `{ … \n}` agar komentar / `&` di akhir perintah tidak memakan penanda selesai. Diawali spasi agar tidak masuk riwayat
-/// shell. Baris baru diketik sebagai Enter (`\r`). Error bila nonce tidak valid atau perintah berisi karakter tersembunyi
-/// (pertahanan berlapis; pemanggil sudah menolaknya sebelum dialog persetujuan).
+/// Pembungkus POSIX: OSC 133;C sebelum perintah, OSC 133;D;<exit> sesudahnya, keduanya membawa nonce. Perintah agen
+/// dijalankan di subshell `( … \n)` agar `set -e`, `exit`, `cd`, dan `export` tidak bocor ke shell tab (mis. `set -e`
+/// yang tertinggal menutup tab saat perintah berikutnya gagal). Baris baru sebelum penutup menjaga komentar / `&` di akhir
+/// perintah tidak memakan penanda selesai. Diawali spasi agar tidak masuk riwayat shell. Baris baru diketik sebagai Enter
+/// (`\r`). Error bila nonce tidak valid atau perintah berisi karakter tersembunyi (pertahanan berlapis; pemanggil sudah
+/// menolaknya sebelum dialog persetujuan).
 pub fn wrap(command: &str, nonce: &str) -> Result<String, String> {
+    wrap_in(command, nonce, false)
+}
+
+/// Seperti [`wrap`]; `same_shell` = grup `{ … }` di shell tab, hanya untuk persiapan tab (export PAGER dsb. harus
+/// bertahan).
+pub fn wrap_in(command: &str, nonce: &str, same_shell: bool) -> Result<String, String> {
     if !NONCE.is_match(nonce) {
         return Err("nonce tidak valid".into());
     }
@@ -120,9 +128,29 @@ pub fn wrap(command: &str, nonce: &str) -> Result<String, String> {
         .replace('\r', "\n")
         .trim_end_matches('\n')
         .replace('\n', "\r");
+    let (open, close) = if same_shell { ("{ ", "}") } else { ("( ", ")") };
     Ok(format!(
-        " printf '\\033]133;C;{nonce}\\007'; {{ {body}\r}} ; printf '\\033]133;D;%s;{nonce}\\007' \"$?\"\r"
+        " printf '\\033]133;C;{nonce}\\007'; {open}{body}\r{close} ; printf '\\033]133;D;%s;{nonce}\\007' \"$?\"\r"
     ))
+}
+
+/// Bentuk baku perintah untuk dibandingkan: CRLF/CR → LF, spasi di ujung tiap baris dan di awal/akhir dibuang.
+pub fn normalize_command(command: &str) -> String {
+    command
+        .replace("\r\n", "\n")
+        .replace('\r', "\n")
+        .split('\n')
+        .map(str::trim_end)
+        .collect::<Vec<_>>()
+        .join("\n")
+        .trim()
+        .to_string()
+}
+
+/// Jumlah baris perintah setelah dibakukan (0 bila kosong).
+pub fn line_count(command: &str) -> usize {
+    let n = normalize_command(command);
+    if n.is_empty() { 0 } else { n.matches('\n').count() + 1 }
 }
 
 static ANSI: LazyLock<Regex> = LazyLock::new(|| {
