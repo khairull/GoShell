@@ -4,7 +4,7 @@ Seluruh perubahan penting untuk **GoShell Linux** (`id.my.elkhair.goshell`) dica
 
 ---
 
-## [Belum dirilis]
+## [0.8.9-macos] — 2026-12-21
 
 ### Diperbaiki — Agen AI: perintah beberapa baris & kebocoran shell (`ai/text.rs`, `agent/hub.rs`, `AgentApproval.svelte`)
 - Perintah agen kini dijalankan di subshell `( … )`, bukan grup `{ … }`: `set -e`, `exit`, `cd`, dan `export` dari satu
