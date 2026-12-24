@@ -289,7 +289,10 @@
     }
   }
 
-  async function paste(text?: string) {
+  // Perintah panel CLI/snippet sudah dikirim App ke setiap tab tujuan; jangan disiarkan lagi oleh tab penerimanya
+  let fromPanel = false;
+
+  async function paste(text?: string, panel = false) {
     try {
       const data = text ?? (await readClipboard());
       if (data.length > 1024 * 1024) {
@@ -297,7 +300,12 @@
         return;
       }
       if (preferences.confirmPaste && needsPasteConfirmation(data) && !(await confirmPaste(data))) return;
-      term?.paste(data);
+      fromPanel = panel;
+      try {
+        term?.paste(data); // onData terpanggil langsung di sini
+      } finally {
+        fromPanel = false;
+      }
       term?.focus();
     } catch {
       onerror(isMac ? 'Clipboard tidak dapat dibaca. Coba ⌘V lagi.' : 'Clipboard tidak dapat dibaca. Gunakan Ctrl+Shift+V.');
@@ -542,7 +550,7 @@
     };
     const input = term.onData(text => {
       recordInputHistory(text);
-      send(text);
+      send(text, !fromPanel);
     });
     const select = term.onSelectionChange(() => {
       selection = term?.getSelection() ?? '';
@@ -639,7 +647,7 @@
     const customRaw = (event: Event) => {
       const { id, sequence } = (event as CustomEvent<{ id: string; sequence: string }>).detail;
       if (id === tab.id) {
-        send(sequence);
+        send(sequence, false);
         term?.focus();
       }
     };
@@ -649,10 +657,10 @@
         if (execute) {
           const line = text.trim();
           if (line.length >= 2 && line.length <= 512 && !atSecretPrompt()) oncommand?.(line);
-          send(text + '\r');
+          send(text + '\r', false);
           term?.focus();
         } else {
-          void paste(text);
+          void paste(text, true);
         }
       }
     };

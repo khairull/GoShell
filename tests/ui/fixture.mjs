@@ -126,6 +126,7 @@ export function installFixture() {
         case 'agent_catalog': return structuredClone(fixture.agentCatalog);
         case 'agent_status': return structuredClone(fixture.agentViews);
         case 'agent_approval_answer': case 'agent_stop': case 'agent_give_back': case 'agent_interrupt': return true;
+        case 'cli_dict_list': return {categories:[{id:'shortcut',label:'Shortcut',tint:'#888'}],entries:[{id:'clear',category:'shortcut',code:'Ctrl+L',title:'Bersihkan layar',description:'Fixture',isShortcut:true,keystrokeSequence:'\x0c'}],favorites:[]};
         default: throw {code:'fixture',message:`Unmocked command ${command}`};
       }
     },
