@@ -427,5 +427,25 @@
   "api_store_updated_at": 1765000090000,
   "db_meta_json": "{\"d-1\":{\"layout\":{\"public.users\":{\"x\":10,\"y\":20}},\"colors\":{\"public.users\":\"#22C55E\"},\"notes\":{\"public.users\":\"Tabel pengguna\"}}}",
   "db_meta_updated_at": 1765000095000,
+  "host_notes": [
+    {
+      "id": "n-1",
+      "host_id": "h-1",
+      "text": "restart lewat pm2",
+      "pinned": true,
+      "created_at": 1765000050000,
+      "updated_at": 1765000050000,
+      "deleted": false
+    },
+    {
+      "id": "n-2",
+      "host_id": "h-2",
+      "text": "nginx di /srv",
+      "pinned": false,
+      "created_at": 1765000050000,
+      "updated_at": 1765000060000,
+      "deleted": false
+    }
+  ],
   "schema": 3
 }

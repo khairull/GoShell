@@ -1,4 +1,4 @@
-//! GoShell Linux shared Rust core (`VAULT_SCHEMA = 4`, fase A: dibaca, belum ditulis). Lihat NOTICE.md.
+//! GoShell Linux shared Rust core (`VAULT_SCHEMA = 5`: catatan host fase A, dibaca & dipertahankan). Lihat NOTICE.md.
 pub mod ai;
 mod api_store;
 mod audit;
@@ -29,8 +29,9 @@ pub use error::CoreError;
 pub use forwarding_client::{ForwardingOptions, X11Config};
 pub use keys::{KeyInstallResult, install_public_key, session_key_pem};
 pub use model::{
-    AuthMethod, DbConnection, DbEngine, EnvVar, ForwardKind, Host, HostProxy, KnownHost,
-    PortForward, ProxyKind, SessionLog, Snippet, SshKey, SyncOutcome, VAULT_SCHEMA, now_ms,
+    AuthMethod, DbConnection, DbEngine, EnvVar, ForwardKind, Host, HostNote, HostProxy,
+    KnownHost, PortForward, ProxyKind, SessionLog, Snippet, SshKey, SyncOutcome, VAULT_SCHEMA,
+    now_ms,
 };
 pub use proxy::proxy_stdio;
 pub use recording::{RecordingFrame, RecordingMeta, RecordingReader, RecordingWriter};

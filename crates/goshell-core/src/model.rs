@@ -246,6 +246,10 @@ pub struct VaultData {
     pub db_meta_json: Option<String>,
     #[serde(default)]
     pub db_meta_updated_at: i64,
+    /// Catatan pribadi per host (schema 5). Tidak pernah masuk paket Team. Tidak ditulis selama kosong, sehingga
+    /// vault yang belum memakai catatan bentuknya tetap sama seperti schema 4.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub host_notes: Vec<HostNote>,
     /// Tingkat skema data. Versi app yang mengenal skema lebih rendah menolak membuka/menggabungkan
     /// vault ini agar tidak membuang data yang tidak dikenalnya. 0/kosong = skema 0.1.
     /// Field baru di struct ini atau di record tersinkron: ikuti aturan di [`VAULT_SCHEMA`].
@@ -253,9 +257,32 @@ pub struct VaultData {
     pub schema: u32,
 }
 
+/// Satu catatan pribadi pengguna untuk sebuah host. Sengaja koleksi terpisah, bukan field di [`Host`]: record host
+/// team ditimpa oleh paket Ketua dan dibagikan ke anggota, sedangkan catatan harus tetap milik pengguna sendiri.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HostNote {
+    /// Kosongkan saat membuat catatan baru; core yang mengisi.
+    pub id: String,
+    pub host_id: String,
+    pub text: String,
+    #[serde(default)]
+    pub pinned: bool,
+    #[serde(default)]
+    pub created_at: i64,
+    pub updated_at: i64,
+    pub deleted: bool,
+}
+
 /// Skema data tertinggi yang dipahami (boleh **dibaca**) core ini. Riwayat: 2 = `known_hosts`, 3 = fitur `Team`,
 /// 4 = field yang ditambahkan tanpa kenaikan schema (`db_meta_*`, `TeamMembership::pending_removals`/
-/// `missing_share_syncs`/`api_shared_at`, `TeamBundle::remove_requests` — docs/UJI-KOMPAT-VAULT.md §4).
+/// `missing_share_syncs`/`api_shared_at`, `TeamBundle::remove_requests` — docs/UJI-KOMPAT-VAULT.md §4),
+/// 5 = `host_notes` (catatan per host).
+///
+/// # Status schema 5: fase A (2026-12-24)
+///
+/// Core ini menerima dan mempertahankan `host_notes`. Titik tulisnya (`save_host_note`) memang menulis
+/// [`SCHEMA_HOST_NOTES`], tetapi aplikasi **tidak boleh** menampilkan cara menulis catatan sebelum fase A dirilis di
+/// Windows, Android, Linux & macOS dan semua perangkat pengguna diperbarui; bila tidak, perangkat lama terkunci.
 ///
 /// # Status schema 4: fase B aktif (core Linux sejak 2026-12-11; fase A: Windows 1.2.0/0.9.0, Android 1e8beb4, Linux 0.8.4)
 ///
@@ -291,7 +318,7 @@ pub struct VaultData {
 ///    jangan mengubah aturan merge tanpa memperbarui fixture & uji lintas core.
 /// 5. Sebelum rilis yang menyentuh `model.rs`, `vault.rs`, `team.rs` atau `sync.rs`: `cargo test --test compat_vault`
 ///    dan `scripts\uji-kompat-vault.ps1` (lintas core). Catat kenaikan schema di docs/STATUS.md ketiga platform.
-pub const VAULT_SCHEMA: u32 = 4;
+pub const VAULT_SCHEMA: u32 = 5;
 
 /// Tingkat schema yang ditulis saat known host ditambahkan (`push_known_host`).
 ///
@@ -310,11 +337,15 @@ pub const SCHEMA_DB_META: u32 = 4;
 /// Fase B schema 4: tingkat schema yang ditulis saat field Team sinkron dua arah diisi — `api_shared_at`
 /// (koleksi API bersama), `pending_removals` (Admin mengeluarkan anggota), `missing_share_syncs` (share team hilang).
 pub const SCHEMA_TEAM_SYNC: u32 = 4;
+/// Tingkat schema yang ditulis saat catatan host disimpan (`save_host_note` di vault.rs). Core yang hanya kenal
+/// schema 4 membuang `host_notes` saat menyimpan ulang vault.
+pub const SCHEMA_HOST_NOTES: u32 = 5;
 const _: () = assert!(
     SCHEMA_KNOWN_HOSTS <= VAULT_SCHEMA
         && SCHEMA_TEAM <= VAULT_SCHEMA
         && SCHEMA_DB_META <= VAULT_SCHEMA
         && SCHEMA_TEAM_SYNC <= VAULT_SCHEMA
+        && SCHEMA_HOST_NOTES <= VAULT_SCHEMA
 );
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -372,5 +403,6 @@ impl_record!(
     PortForward,
     SessionLog,
     DbConnection,
-    KnownHost
+    KnownHost,
+    HostNote
 );

@@ -9,12 +9,15 @@ use crate::audit::{self, AuditReport};
 use crate::crypto::{self, Header, Key};
 use crate::keys;
 use crate::model::{
-    DbConnection, Host, KnownHost, PortForward, Record, SessionLog, Snippet, SshKey, SyncOutcome,
-    VAULT_SCHEMA, VaultData, now_ms,
+    DbConnection, Host, HostNote, KnownHost, PortForward, Record, SessionLog, Snippet, SshKey,
+    SyncOutcome, VAULT_SCHEMA, VaultData, now_ms,
 };
 
 /// Panjang minimal master password.
 pub const MIN_PASSWORD_CHARS: usize = 10;
+
+/// Panjang maksimal satu catatan host (karakter).
+pub const MAX_NOTE_CHARS: usize = 20_000;
 
 /// Kunci vault + header (parameter KDF & salt). Kunci di-zeroize saat dilepas.
 struct Secrets {
@@ -249,10 +252,116 @@ impl Vault {
                 .ok_or(CoreError::NotFound)?;
             h.deleted = true;
             h.updated_at = now_ms();
-            Ok(format!("{} ({}@{})", h.label, h.username, h.hostname))
+            let what = format!("{} ({}@{})", h.label, h.username, h.hostname);
+            // Catatan ikut terhapus bersama host-nya
+            for n in data
+                .host_notes
+                .iter_mut()
+                .filter(|n| n.host_id == id && !n.deleted)
+            {
+                n.touch(true);
+            }
+            Ok(what)
         })?;
         audit::record("host.delete", &what, "", true);
         Ok(())
+    }
+
+    // ---- Catatan host ----
+
+    /// Catatan pribadi untuk satu host: yang disematkan di atas, lalu yang terbaru dibuat.
+    pub fn host_notes(&self, host_id: String) -> Vec<HostNote> {
+        let mut list: Vec<HostNote> = self
+            .data
+            .lock()
+            .unwrap()
+            .host_notes
+            .iter()
+            .filter(|n| !n.deleted && n.host_id == host_id)
+            .cloned()
+            .collect();
+        list.sort_by(|a, b| {
+            b.pinned
+                .cmp(&a.pinned)
+                .then(b.created_at.cmp(&a.created_at))
+                .then(a.id.cmp(&b.id))
+        });
+        list
+    }
+
+    /// Jumlah catatan aktif per id host (host tanpa catatan tidak disertakan).
+    pub fn host_note_counts(&self) -> std::collections::HashMap<String, u32> {
+        let mut out = std::collections::HashMap::new();
+        for n in self
+            .data
+            .lock()
+            .unwrap()
+            .host_notes
+            .iter()
+            .filter(|n| !n.deleted)
+        {
+            *out.entry(n.host_id.clone()).or_insert(0) += 1;
+        }
+        out
+    }
+
+    /// Tambah catatan (jika `id` kosong) atau perbarui isi/sematan catatan yang ada. Berlaku juga untuk host team yang
+    /// baca-saja: catatan milik pengguna sendiri dan tidak dibagikan ke team.
+    pub fn save_host_note(&self, note: HostNote) -> Result<HostNote, CoreError> {
+        let text = note.text.trim().to_string();
+        if text.is_empty() {
+            return Err(CoreError::Invalid {
+                msg: "Catatan masih kosong".into(),
+            });
+        }
+        if text.chars().count() > MAX_NOTE_CHARS {
+            return Err(CoreError::Invalid {
+                msg: format!("Catatan terlalu panjang (maksimal {MAX_NOTE_CHARS} karakter)"),
+            });
+        }
+        self.mutate(|d| {
+            let now = now_ms();
+            let saved = if note.id.is_empty() {
+                if !d.hosts.iter().any(|h| h.id == note.host_id && !h.deleted) {
+                    return Err(CoreError::NotFound);
+                }
+                let n = HostNote {
+                    id: uuid::Uuid::new_v4().to_string(),
+                    host_id: note.host_id,
+                    text,
+                    pinned: note.pinned,
+                    created_at: now,
+                    updated_at: now,
+                    deleted: false,
+                };
+                d.host_notes.push(n.clone());
+                n
+            } else {
+                let n = d
+                    .host_notes
+                    .iter_mut()
+                    .find(|n| n.id == note.id && !n.deleted)
+                    .ok_or(CoreError::NotFound)?;
+                n.text = text;
+                n.pinned = note.pinned;
+                n.updated_at = now;
+                n.clone()
+            };
+            d.schema = d.schema.max(crate::model::SCHEMA_HOST_NOTES);
+            Ok(saved)
+        })
+    }
+
+    /// Hapus satu catatan (tombstone tanpa isi, agar penghapusan ikut tersinkron).
+    pub fn delete_host_note(&self, id: String) -> Result<(), CoreError> {
+        self.mutate(|d| {
+            d.host_notes
+                .iter_mut()
+                .find(|n| n.id == id && !n.deleted)
+                .ok_or(CoreError::NotFound)?
+                .touch(true);
+            Ok(())
+        })
     }
 
     // ---- Keychain ----
@@ -1079,7 +1188,8 @@ fn remove<T: Record>(list: &mut [T], id: &str) -> Result<(), CoreError> {
 }
 
 /// Record yang sudah dihapus (tombstone) tetap disimpan & disinkron agar penghapusan menyebar ke perangkat
-/// lain — tetapi rahasianya tidak perlu ikut: kosongkan password, private key, passphrase, env, isi snippet.
+/// lain — tetapi rahasianya tidak perlu ikut: kosongkan password, private key, passphrase, env, isi snippet,
+/// isi catatan host.
 /// Mengembalikan `true` bila ada yang dibersihkan.
 fn scrub_tombstones(d: &mut VaultData) -> bool {
     let mut changed = false;
@@ -1123,6 +1233,14 @@ fn scrub_tombstones(d: &mut VaultData) -> bool {
         .filter(|s| s.deleted && !s.command.is_empty())
     {
         s.command.zeroize();
+        changed = true;
+    }
+    for n in d
+        .host_notes
+        .iter_mut()
+        .filter(|n| n.deleted && !n.text.is_empty())
+    {
+        n.text.zeroize();
         changed = true;
     }
     changed
@@ -1346,6 +1464,7 @@ fn merge_into(data: &mut VaultData, remote: VaultData) -> SyncOutcome {
         merge_records(&mut data.logs, remote.logs),
         merge_records(&mut data.databases, remote.databases),
         merge_records(&mut data.known_hosts, remote.known_hosts),
+        merge_records(&mut data.host_notes, remote.host_notes),
         merge_records(&mut data.teams, remote.teams),
     ];
     let mut api_changed = false;
@@ -2153,6 +2272,132 @@ pub(crate) mod tests {
         fs::remove_dir_all(dir).ok();
     }
 
+    // ------------------------------------------------------------------ catatan host (schema 5)
+
+    fn catatan(host_id: &str, text: &str) -> HostNote {
+        HostNote {
+            id: String::new(),
+            host_id: host_id.into(),
+            text: text.into(),
+            pinned: false,
+            created_at: 0,
+            updated_at: 0,
+            deleted: false,
+        }
+    }
+
+    #[test]
+    fn catatan_host_tambah_ubah_sematkan_hapus() {
+        let p = tmp_path("catatan");
+        let v = Vault::create(p.clone(), "rahasia-panjang-1".into()).unwrap();
+        let (h, lain) = (
+            v.upsert_host(sample()).unwrap(),
+            v.upsert_host(sample()).unwrap(),
+        );
+        assert_eq!(schema_berkas(&v), 0, "tanpa catatan schema tidak naik");
+        assert!(
+            v.save_host_note(catatan(&h.id, "  \n ")).is_err(),
+            "kosong ditolak"
+        );
+        assert!(
+            v.save_host_note(catatan("tidak-ada", "x")).is_err(),
+            "host harus ada"
+        );
+        assert!(
+            v.save_host_note(catatan(&h.id, &"a".repeat(MAX_NOTE_CHARS + 1)))
+                .is_err(),
+            "terlalu panjang"
+        );
+        assert_eq!(schema_berkas(&v), 0, "penolakan tidak menulis apa pun");
+
+        let mut satu = v
+            .save_host_note(catatan(&h.id, " restart lewat pm2 \n"))
+            .unwrap();
+        assert_eq!(
+            (satu.text.as_str(), satu.created_at > 0),
+            ("restart lewat pm2", true)
+        );
+        assert_eq!(schema_berkas(&v), 5);
+        std::thread::sleep(std::time::Duration::from_millis(3));
+        let dua = v.save_host_note(catatan(&h.id, "nginx di /srv")).unwrap();
+        v.save_host_note(catatan(&lain.id, "host lain")).unwrap();
+        let ids = |v: &Vault| {
+            v.host_notes(h.id.clone())
+                .into_iter()
+                .map(|n| n.id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            ids(&v),
+            [dua.id.clone(), satu.id.clone()],
+            "terbaru di atas, hanya milik host ini"
+        );
+        satu.pinned = true;
+        satu.text = "restart lewat pm2 saja".into();
+        let ubah = v.save_host_note(satu.clone()).unwrap();
+        assert_eq!(ubah.created_at, satu.created_at, "tanggal dibuat tetap");
+        assert_eq!(
+            ids(&v),
+            [satu.id.clone(), dua.id.clone()],
+            "yang disematkan di atas"
+        );
+        assert_eq!(
+            v.host_note_counts(),
+            [(h.id.clone(), 2), (lain.id.clone(), 1)].into()
+        );
+
+        v.delete_host_note(dua.id.clone()).unwrap();
+        assert!(v.delete_host_note(dua.id.clone()).is_err());
+        assert!(
+            v.data
+                .lock()
+                .unwrap()
+                .host_notes
+                .iter()
+                .any(|n| n.id == dua.id && n.deleted && n.text.is_empty()),
+            "isi tombstone dibersihkan"
+        );
+        v.delete_host(h.id.clone()).unwrap();
+        assert_eq!(
+            v.host_note_counts(),
+            [(lain.id.clone(), 1)].into(),
+            "catatan ikut terhapus bersama host"
+        );
+        drop(v);
+        let v = Vault::unlock(p.clone(), "rahasia-panjang-1".into()).unwrap();
+        assert_eq!(v.host_notes(lain.id)[0].text, "host lain");
+        fs::remove_file(p).ok();
+    }
+
+    /// Dua perangkat menulis catatan untuk host yang sama secara terpisah: keduanya bertahan setelah sinkron.
+    #[test]
+    fn catatan_host_dari_dua_perangkat_digabung() {
+        let (pa, pb) = (tmp_path("catatan-a"), tmp_path("catatan-b"));
+        let pw = "rahasia-panjang-1";
+        let a = Vault::create(pa.clone(), pw.into()).unwrap();
+        let h = a.upsert_host(sample()).unwrap();
+        fs::copy(&pa, &pb).unwrap();
+        let b = Vault::unlock(pb.clone(), pw.into()).unwrap();
+        a.save_host_note(catatan(&h.id, "dari A")).unwrap();
+        let nb = b.save_host_note(catatan(&h.id, "dari B")).unwrap();
+        a.merge_remote(b.encrypted_blob().unwrap()).unwrap();
+        b.merge_remote(a.encrypted_blob().unwrap()).unwrap();
+        assert_eq!(a.host_notes(h.id.clone()).len(), 2);
+        assert_eq!(a.host_notes(h.id.clone()), b.host_notes(h.id.clone()));
+        let o = a.merge_remote(b.encrypted_blob().unwrap()).unwrap();
+        assert!(!o.local_changed && !o.remote_outdated, "sudah sama: {o:?}");
+        std::thread::sleep(std::time::Duration::from_millis(3));
+        a.delete_host_note(nb.id).unwrap();
+        b.merge_remote(a.encrypted_blob().unwrap()).unwrap();
+        assert_eq!(
+            b.host_notes(h.id)[0].text,
+            "dari A",
+            "penghapusan ikut tersinkron"
+        );
+        fs::remove_file(pa).ok();
+        fs::remove_file(pb).ok();
+    }
+
     // ------------------------------------------------------------------ schema 4 fase B (doc `VAULT_SCHEMA`)
 
     /// Batas tulis operasi yang TIDAK menyentuh field schema 4 (`db_meta_*`, field Team sinkron dua arah): tetap 3.
@@ -2174,7 +2419,12 @@ pub(crate) mod tests {
 
     #[test]
     fn fase_b_tingkat_fitur() {
-        assert_eq!(VAULT_SCHEMA, 4, "core membaca schema 4");
+        assert_eq!(VAULT_SCHEMA, 5, "core membaca schema 5");
+        assert_eq!(
+            crate::model::SCHEMA_HOST_NOTES,
+            5,
+            "save_host_note menulis 5"
+        );
         assert_eq!(
             crate::model::SCHEMA_DB_META,
             4,
