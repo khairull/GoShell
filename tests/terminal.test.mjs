@@ -15,6 +15,6 @@ test('terminal hyperlinks cannot launch executable, file or credential-bearing U
   assert.equal(safeLink('https://example.com/docs?q=one'), true);
 });
 test('automatic terminal replies are distinguishable from ordinary commands', () => {
-  for (const value of ['\u001b[12;34R', '\u001b[?1;2c', '\u001b[I', '\u001b[?25;1$y']) assert.equal(autoReply.test(value), true);
-  for (const value of ['ls -lah\r', 'echo \u001b[12;34R', '\u0003', 'halo 🌏']) assert.equal(autoReply.test(value), false);
+  for (const value of ['\u001b[12;34R', '\u001b[?1;2c', '\u001b[I', '\u001b[?25;1$y', '\u001b[0n', '\u001b[?12;34R', '\u001b[O', '\u001b[8;24;80t', '\u001b]11;rgb:0000/0000/0000\u001b\\', '\u001bP1$r2 q\u001b\\']) assert.equal(autoReply.test(value), true, JSON.stringify(value));
+  for (const value of ['ls -lah\r', 'echo \u001b[12;34R', '\u0003', 'halo 🌏', '\u001b[A', '\u001b[0n\r', '\u001b[0n\n', '\u001b[I\u0003', '\u001b[200~ls\u001b[201~', '\u001b]0;rm -rf /\u0007', '\u001bP1$rls\r\u001b\\']) assert.equal(autoReply.test(value), false, JSON.stringify(value));
 });

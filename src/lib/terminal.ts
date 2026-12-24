@@ -1,5 +1,5 @@
-// Parse application-generated terminal replies separately from user input.
-export const autoReply = /^(?:\x1b\[\d+;\d+R|\x1b\[[?>=]?[\d;]*c|\x1b\[[IO]|\x1b\[\??[\d;]*\$y|\x1b\[\d+(?:;\d+)*t|\x1b\][^\x07]*(?:\x07|\x1b\\)|\x1bP[^\x1b]*\x1b\\)+$/;
+// Balasan otomatis xterm.js, dipisahkan dari ketikan pengguna. Pola harus sama dengan src-tauri/src/terminal_reply.rs.
+export const autoReply = /^(?:\x1b\[(?:0n|\??\d+;\d+R|[?>=]?[\d;]*c|[IO]|\??[\d;]+\$y|\d+(?:;\d+)*t)|\x1b\](?:4;\d+|1[0-2]);rgb:[\da-fA-F/]+(?:\x07|\x1b\\)|\x1bP[01]\$r[\d;]*[ "]?[A-Za-z]?\x1b\\)+$/;
 export function needsPasteConfirmation(text: string): boolean {
   return /[\x00-\x1f\x7f]/.test(text);
 }

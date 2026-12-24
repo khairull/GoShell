@@ -542,7 +542,9 @@ pub async fn terminal_input(
     if let Some(h) = state.agent_hub().filter(|h| h.is_agent_tab(&session_id)) {
         h.user_typed(&session_id, &data);
     }
-    if let Some(ref g) = session.sudo_guard {
+    // Balasan otomatis xterm.js tetap dikirim ke server, tetapi bukan ketikan pengguna
+    let typed = !crate::terminal_reply::is_auto_reply(&data);
+    if let Some(g) = session.sudo_guard.as_ref().filter(|_| typed) {
         let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             g.lock().unwrap_or_else(|e| e.into_inner()).on_input(&data);
         }));

@@ -652,6 +652,24 @@ async fn ambil_alih_ctrl_c_dan_kembalikan() {
     let (r, _) = e.run("uptime").await;
     let tid = Env::line(&r, "tab_id");
     let sid = e.hub.find_tab(&e.ctx, &tid).unwrap();
+    // Balasan otomatis terminal saat tab diam bukan ketikan pengguna
+    for reply in [
+        "\x1b[1;1R",
+        "\x1b[?1;2c",
+        "\x1b[?25;1$y",
+        "\x1b[I",
+        "\x1b[O",
+        "\x1b[0n",
+    ] {
+        e.hub.user_typed(&sid, reply.as_bytes());
+        assert!(!e.hub.is_taken_over(&sid), "{reply:?}");
+    }
+    let (r, err) = e.run("uptime").await;
+    assert!(!err, "{r}");
+    // Balasan yang disusul ketikan tetap dihitung sebagai ketikan
+    e.hub.user_typed(&sid, b"\x1b[Ils\r");
+    assert!(e.hub.is_taken_over(&sid));
+    e.hub.give_back(&sid);
     // Pengguna mengetik saat tab diam → ambil alih
     e.hub.user_typed(&sid, b"l");
     let (r, err) = e

@@ -504,8 +504,11 @@ impl Hub {
 
     /// Ketikan pengguna di tab yang dikendalikan agen. Saat perintah agen berjalan: dianggap menjawab prompt
     /// (mis. [y/N]) — kecuali Ctrl+C, yang menghentikan perintah dan mengambil alih tab. Saat tidak ada perintah
-    /// agen: ambil alih tab.
+    /// agen: ambil alih tab. Balasan otomatis terminal (posisi kursor, fokus, dll.) bukan ketikan: diabaikan.
     pub fn user_typed(&self, sid: &str, input: &[u8]) {
+        if crate::terminal_reply::is_auto_reply(input) {
+            return;
+        }
         let (flushed, events) = {
             let mut tabs = self.tabs.lock().unwrap();
             let Some(st) = tabs.get_mut(sid) else { return };
