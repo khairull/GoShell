@@ -23,29 +23,46 @@
     ['mac', /\b[0-9a-f]{2}(?::[0-9a-f]{2}){5}\b/i, MAG],
     ['ip', /\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?::\d{1,5}|\/\d{1,2})?\b/, MAG],
     ['method', /\b(?:GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS|CONNECT)\b(?= \/)/, METHOD],
-    ['http', /(?<=" )[1-5]\d\d(?= )|(?<=HTTP\/\d(?:\.\d)? )[1-5]\d\d\b/, null],
+    ['http', /[1-5]\d\d\b/, null], // hanya setelah `" ` atau `HTTP/x.y `, lihat GUARDS
     ['err', new RegExp('\\b(?:' + WORD_ERR + ')\\b', 'i'), RED],
     ['warn', new RegExp('\\b(?:' + WORD_WARN + ')\\b', 'i'), YEL],
     ['ok', new RegExp('\\b(?:' + WORD_OK + ')\\b', 'i'), GRN],
     ['info', new RegExp('\\b(?:' + WORD_INFO + ')\\b', 'i'), INFO],
     ['hash', /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b|\b[0-9a-f]{32,64}\b/i, HASH],
     ['size', /\b\d+(?:[.,]\d+)?\s?(?:%|[KMGTP]i?B\b|[KMGTP]\b(?=\s|$)|ms\b|s\b(?=\s|$))/, NUM],
-    ['path', /(?<![\w.:\/~-])(?:~|\.{1,2})?\/(?:[\w.@+-]+\/)*[\w.@+-]+\/?/, PATH],
+    ['path', /(?:~|\.{1,2})?\/[\w.@+-]/, PATH], // awal path saja; diperiksa GUARDS lalu diperpanjang RX_PATH
   ];
+  // Syarat teks sebelum kecocokan. Bukan lookbehind di regex: WebKit sebelum Safari 16.4 (bawaan macOS 12 dan 13.0–13.2)
+  // menolaknya saat modul dimuat, sehingga seluruh antarmuka tidak tampil.
+  const GUARDS = {
+    http: (text, i) => {
+      const before = text.slice(Math.max(0, i - 9), i);
+      return (before.endsWith('" ') && text[i + 3] === ' ') || /HTTP\/\d(?:\.\d)? $/i.test(before);
+    },
+    path: (text, i) => i === 0 || !/[\w.:\/~-]/.test(text[i - 1]),
+  };
+  const RX_PATH = /(?:~|\.{1,2})?\/(?:[\w.@+-]+\/)*[\w.@+-]+\/?/y;
   const LIGHT_KEYS = new Set(['err', 'warn', 'ok']);
 
-  function build(rules) {
+  function build(rules, flags = 'gi') {
     const src = rules.map(([k, re]) => `(?<${k}>${re.source})`).join('|');
     // Semua aturan kata memakai 'i'; aturan lain aman tanpa beda huruf besar/kecil kecuali method (dicek ulang)
-    return new RegExp(src, 'gi');
+    return new RegExp(src, flags);
   }
   const RX_FULL = build(RULES_FULL);
   const RX_LIGHT = build(RULES_FULL.filter(r => LIGHT_KEYS.has(r[0])));
+  // Aturan sesudah 'http', dicoba di posisi yang sama bila GUARDS.http menolak (mis. "200 ms")
+  const RX_AFTER_HTTP = build(RULES_FULL.slice(RULES_FULL.findIndex(r => r[0] === 'http') + 1), 'iy');
   const COLORS = Object.fromEntries(RULES_FULL.map(([k, , c]) => [k, c]));
 
   function httpColor(code) {
     const c = code.charCodeAt(0) - 48;
     return c === 2 ? GRN : c === 3 ? CYN : c === 4 ? YEL : c === 5 ? RED : INFO;
+  }
+
+  function keyOf(m) {
+    for (const k in m.groups) if (m.groups[k] !== undefined) return k;
+    return null;
   }
 
   function colorize(text, rx) {
@@ -54,9 +71,19 @@
     let out = '', last = 0, m;
     while ((m = rx.exec(text)) !== null) {
       if (m[0].length === 0) { rx.lastIndex++; continue; }
-      const g = m.groups;
-      let key = null;
-      for (const k in g) if (g[k] !== undefined) { key = k; break; }
+      const at = m.index;
+      let key = keyOf(m);
+      if (key === 'http' && !GUARDS.http(text, at)) {
+        RX_AFTER_HTTP.lastIndex = at;
+        m = RX_AFTER_HTTP.exec(text);
+        key = m && keyOf(m);
+      }
+      if (key === 'path') {
+        RX_PATH.lastIndex = at;
+        m = GUARDS.path(text, at) ? RX_PATH.exec(text) : null;
+      }
+      if (!m) { rx.lastIndex = at + 1; continue; }
+      rx.lastIndex = at + m[0].length;
       if (key === 'method' && m[0] !== m[0].toUpperCase()) continue; // "get /" bukan method HTTP
       const col = key === 'http' ? httpColor(m[0]) : COLORS[key];
       if (!col) continue;

@@ -11,6 +11,14 @@ Seluruh perubahan penting untuk **GoShell Linux** (`id.my.elkhair.goshell`) dica
   Perintah, termasuk yang dikirim dari panel CLI. Dulu tanda prompt sudo sudah dikosongkan sebelum riwayat dicatat, dan
   prompt kata sandi biasa tidak diperiksa sama sekali. Padanan perbaikan Linux `be334e5`.
 
+### Diperbaiki — Perintah broadcast terkirim berulang (`TerminalPane.svelte`)
+- Perintah, tombol pintas, dan snippet dari panel CLI atau bilah Broadcast kini sampai tepat sekali di setiap tab. Dulu setiap
+  tab penerima menyiarkannya lagi, sehingga dengan 2 tab perintah berjalan 2 kali di tiap server, dengan 3 tab 3 kali.
+
+### Diperbaiki — Antarmuka tidak memakai regex lookbehind (`highlight.js`)
+- WebKit bawaan macOS 12 dan 13.0–13.2 (sebelum Safari 16.4) menolak lookbehind saat modul dimuat, sehingga tampilan
+  aplikasi bisa kosong. Aturan warna kode HTTP dan path ditulis ulang dengan hasil yang sama.
+
 ## [0.8.9-macos] — 2026-12-21
 
 ### Diperbaiki — Agen AI: perintah beberapa baris & kebocoran shell (`ai/text.rs`, `agent/hub.rs`, `AgentApproval.svelte`)
