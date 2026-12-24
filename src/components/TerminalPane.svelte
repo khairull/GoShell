@@ -10,6 +10,7 @@
   import type { ApiError, GoShellHighlighter, Preferences, Tab, TerminalEvent } from '../lib/types';
   import { errorText } from '../lib/types';
   import { needsPasteConfirmation, safeLink, autoReply } from '../lib/terminal';
+  import { isSecretPrompt, lineBeforeCursor } from '../lib/inputHistory';
   import { registerScreen } from '../lib/shots';
 
   let {
@@ -249,6 +250,8 @@
 
   function send(text: string, broadcast = true) {
     if (!sessionId || destroyed || tab.state !== 'connected') return;
+    // Setelah riwayat dicatat (ia memeriksa peringatan ini); berlaku juga untuk broadcast dan panel CLI
+    if (!autoReply.test(text)) sudoPromptReason = null;
     const encoder = new TextEncoder();
     const id = sessionId;
     inputChain = inputChain
@@ -497,25 +500,34 @@
     term.open(element);
     refit();
     let cmdBuf = '';
+    let secretInput = false;
+    const atSecretPrompt = (typed = '') =>
+      !!sudoPromptReason || (!!term && isSecretPrompt(lineBeforeCursor(term.buffer.active), typed));
     const recordInputHistory = (text: string) => {
       if (text.startsWith('\x1b')) {
+        secretInput ||= atSecretPrompt(cmdBuf);
         cmdBuf = '';
         return;
       }
       for (const ch of text) {
+        // Dinilai di awal ketikan dan saat Enter: prompt bisa muncul belakangan atau tergeser output lain
+        if (!cmdBuf) secretInput ||= atSecretPrompt();
         if (ch === '\r' || ch === '\n') {
           const line = cmdBuf.trim();
+          const secret = secretInput || atSecretPrompt(cmdBuf);
           cmdBuf = '';
+          secretInput = false;
           if (
             line.length >= 2 &&
             line.length <= 512 &&
-            !sudoPromptReason &&
+            !secret &&
             !/(password|passwd|secret|token|passphrase)/i.test(line)
           ) {
             oncommand?.(line);
           }
         } else if (ch === '\x03' || ch === '\x15') {
           cmdBuf = '';
+          if (ch === '\x03') secretInput = false;
         } else if (ch === '\x7f' || ch === '\x08') {
           cmdBuf = cmdBuf.slice(0, -1);
         } else if (ch >= ' ' && cmdBuf.length < 512) {
@@ -524,7 +536,6 @@
       }
     };
     const input = term.onData(text => {
-      sudoPromptReason = null;
       recordInputHistory(text);
       send(text);
     });
@@ -603,7 +614,7 @@
       if (id === tab.id) {
         if (execute) {
           const line = text.trim();
-          if (line.length >= 2 && line.length <= 512) oncommand?.(line);
+          if (line.length >= 2 && line.length <= 512 && !atSecretPrompt()) oncommand?.(line);
           send(text + '\r');
           term?.focus();
         } else {

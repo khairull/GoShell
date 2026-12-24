@@ -110,7 +110,7 @@ export function installFixture() {
           const id=args.request.requestId; args.output.sequence=0;streams.set(id,args.output);
           setTimeout(()=>send(id,'\r\nIsolated terminal UI fixture\r\n$ '),80);return id;
         }
-        case 'terminal_input': {const text=new TextDecoder().decode(new Uint8Array(args.data));fixture.input+=text;send(args.sessionId,text);return;}
+        case 'terminal_input': {const text=new TextDecoder().decode(new Uint8Array(args.data));fixture.input+=text;if(!fixture.noEcho)send(args.sessionId,text);return;}
         case 'terminal_ack': case 'terminal_resize': return;
         case 'terminal_close': streams.delete(args.sessionId);return;
         case 'audit_list': return {verified:true,problems:[],entries:[{seq:1,ts:1795392000000,device:'fixture',kind:'vault.unlock',target:'fixture',detail:'',ok:true},...(fixture.auditExtra??[])]};
