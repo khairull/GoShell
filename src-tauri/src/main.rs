@@ -144,6 +144,7 @@ fn main() {
             team::team_invite,
             team::team_join,
             team::team_sync_all,
+            team::team_sync_run,
             team::team_set_member_role,
             team::team_set_record_scope,
             team::team_decide_proposal,

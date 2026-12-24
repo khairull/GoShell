@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { syncTeamsNow } from '../lib/teamSync';
   import { onMount, onDestroy } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   import {
@@ -153,7 +154,7 @@
       const tname = selectedShareTeam.name;
       shareHosts = [];
       selected = [];
-      await invoke('team_sync_all').catch(() => {});
+      await syncTeamsNow().catch(() => {});
       await onrefresh?.();
       onsuccess?.(
         canManageShareTeam

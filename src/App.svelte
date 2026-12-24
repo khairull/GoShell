@@ -70,6 +70,22 @@
   import ServerInfoPanel from './components/ServerInfoPanel.svelte';
   import HostsPage from './components/HostsPage.svelte';
   import TeamPage from './components/TeamPage.svelte';
+  import TeamSyncBar from './components/TeamSyncBar.svelte';
+  import TeamSyncDetails from './components/TeamSyncDetails.svelte';
+  import TeamSyncSetting from './components/TeamSyncSetting.svelte';
+  import {
+    hasPendingUpdate,
+    markTeamDirty,
+    resetTeamSync,
+    setTeamRunner,
+    syncTeamsManual,
+    syncTeamsNow,
+    teamApplyPending,
+    teamSeen,
+    teamSync,
+    teamSyncWanted,
+  } from './lib/teamSync';
+  import { notice as teamNotice, type TeamSyncResult } from './lib/teamSyncPlan';
   import CliDictionary from './components/CliDictionary.svelte';
   import ApiClientPage from './components/ApiClientPage.svelte';
   import HelpModal from './components/HelpModal.svelte';
@@ -133,6 +149,9 @@
   let page = $state<Page>('hosts');
   let collapsed = $state(false);
   let editingHost = $state<Host | null | undefined>(undefined);
+  /** Host yang mau diedit padahal punya pembaruan team yang belum diterapkan. */
+  let editAsk = $state<Host | null>(null);
+  let teamDetails = $state(false);
   let connectionChoice = $state<Host | null>(null);
 
   function connectHost(host: Host) {
@@ -282,6 +301,7 @@
   async function duplicateHost(host: Host) {
     try {
       await invoke('host_duplicate', { id: host.id });
+      markTeamDirty();
       await refresh();
     } catch (e) {
       notify(errorText(e));
@@ -359,15 +379,25 @@
         return;
       }
       cloudMessage = 'Menyinkronkan…';
-      await invoke('cloud_sync');
+      const cloud = await invoke<{ localChanged: boolean }>('cloud_sync');
+      let teamError: unknown = null;
       if (account.nextcloudConnected) {
-        await invoke('team_sync_all').catch(() => {});
+        // Tombol sync: team ikut dicek sekarang juga, dan bilah yang dipilih "Nanti" muncul lagi. Perubahan sendiri
+        // selalu terkirim; pembaruan dari Ketua/Admin mengikuti pengaturan "Sinkron Team".
+        // Berkala: menurut periodenya, bila ada perubahan sendiri, atau bila perangkat lain milik pengguna mungkin sudah
+        // menerapkan pembaruan yang masih ditanyakan di sini.
+        if (manual) teamError = await syncTeamsManual();
+        else if (teamSyncWanted() || (cloud.localChanged && $teamSync.pending.length))
+          await syncTeamsNow().catch(() => {});
       }
       if (!unlocked) return;
       await refresh();
       lastSync = Date.now();
       cloudMessage = account.nextcloudConnected ? 'Cloud & Team tersinkron' : 'Cloud tersinkron';
-      if (manual) notify('Sinkronisasi Cloud & Team selesai.', 'success');
+      if (teamError) {
+        cloudMessage = 'Sinkron team perlu diperiksa';
+        notify(`Cloud tersinkron, tetapi sinkron team gagal: ${errorText(teamError)}`);
+      } else if (manual) notify('Sinkronisasi Cloud & Team selesai.', 'success');
     } catch (e) {
       if (unlocked) {
         cloudMessage = 'Sinkronisasi perlu diperiksa';
@@ -379,6 +409,67 @@
     } finally {
       cloudBusy = false;
     }
+  }
+
+  // Sinkron Team: saat Mati (tanya dulu) tetap dicek tanpa mengubah data, saat vault dibuka lalu tiap 30 menit;
+  // selain itu menurut periode pilihan. Lihat lib/teamSync.ts.
+  setTeamRunner(
+    apply => invoke<TeamSyncResult>('team_sync_run', { apply }),
+    async (r, changed) => {
+      if (!unlocked) return;
+      if (changed) await refresh();
+      if (!r) return;
+      const text = teamNotice(r.report);
+      if (text) notify(text, r.report.revokedTeams.length ? 'error' : 'success');
+    }
+  );
+
+  $effect(() => {
+    if (!native || !unlocked) return;
+    const tick = async () => {
+      if (cloudBusy || !teamSyncWanted()) return;
+      try {
+        // Tanpa team: kembali seketika tanpa jaringan. Tanpa akun Nextcloud: galat not_connected, diabaikan.
+        await syncTeamsNow();
+      } catch {
+        /* jaringan / server: dicoba lagi pada detak berikutnya */
+      }
+    };
+    const first = setTimeout(() => void tick(), 3000);
+    const timer = setInterval(() => void tick(), 60000);
+    return () => {
+      clearTimeout(first);
+      clearInterval(timer);
+    };
+  });
+
+  /** false = gagal (sudah diberitahukan). */
+  async function applyTeamUpdates(): Promise<boolean> {
+    try {
+      const r = await teamApplyPending();
+      if (r && !teamNotice(r.report)) notify('Data team diperbarui.', 'success');
+      teamDetails = false;
+      return true;
+    } catch (e) {
+      notify(`Sinkron team gagal: ${errorText(e)}`);
+      return false;
+    }
+  }
+
+  function editHost(h: Host) {
+    if (hasPendingUpdate(h.id)) editAsk = h;
+    else editingHost = h;
+  }
+
+  async function answerEditAsk(syncFirst: boolean) {
+    const h = editAsk;
+    if (!h) return;
+    // Gagal: dialog tetap terbuka, supaya data lama tidak diam-diam diedit dan menimpa pembaruan itu
+    if (syncFirst && !(await applyTeamUpdates())) return;
+    if (editAsk !== h) return; // dibatalkan, atau vault dikunci selagi menunggu
+    editAsk = null;
+    const fresh = hosts.find(x => x.id === h.id);
+    if (fresh) editingHost = fresh; // tidak ada lagi: dihapus oleh pembaruan itu
   }
 
   $effect(() => {
@@ -528,6 +619,9 @@
       page = 'hosts';
       dialog = null;
       editingHost = undefined;
+      editAsk = null;
+      teamDetails = false;
+      resetTeamSync();
       prompt?.resolve(false);
       prompt = null;
       for (const queued of promptQueue.splice(0)) queued.resolve(false);
@@ -549,6 +643,7 @@
     if (next === 'known') keyTab = 'known';
     if (next === 'keys') keyTab = 'keys';
     if (next === 'logs') void loadLogs();
+    if (next === 'team') teamSeen();
   }
 
   function shellLabel(kind: Tab['kind']): string {
@@ -822,6 +917,7 @@
 
   async function saveHost(draft: HostDraft) {
     const saved = await invoke<Host>('host_save', { draft });
+    markTeamDirty();
     await refresh();
     notify('Host tersimpan di vault.', 'success');
     return saved;
@@ -840,6 +936,7 @@
       return;
     try {
       await invoke('host_delete', { id: host.id });
+      markTeamDirty();
       await refresh();
     } catch (e) {
       notify(errorText(e));
@@ -854,6 +951,7 @@
         passphrase: keyPassphrase || null,
       });
       if (result) {
+        markTeamDirty();
         await refresh();
         dialog = null;
         notify(imported ? 'SSH key berhasil diimpor.' : 'SSH key Ed25519 berhasil dibuat.', 'success');
@@ -879,6 +977,7 @@
       return;
     try {
       await invoke('key_delete', { id: key.id });
+      markTeamDirty();
       await refresh();
     } catch (e) {
       notify(errorText(e));
@@ -917,6 +1016,7 @@
     snippetBusy = true;
     try {
       const saved = await invoke<Snippet>('snippet_save', { id: snippetId, label: snippetLabel, command: snippetCommand });
+      markTeamDirty();
       if (saved?.id) setSnippetHostScope(saved.id, snippetHostId);
       await refresh();
       dialog = null;
@@ -940,6 +1040,7 @@
       return;
     try {
       await invoke('snippet_delete', { id: snippet.id });
+      markTeamDirty();
       await refresh();
     } catch (e) {
       notify(errorText(e));
@@ -1425,10 +1526,21 @@
             onclick={() => navigate(item.id)}
             title={item.key ? `${item.label} · Alt+${item.key}` : item.label}
           >
-            <span class="nav-icon"><item.icon size={17} /></span>
+            <span class="nav-icon"
+              ><item.icon size={17} />{#if item.id === 'team' && collapsed && ($teamSync.pending.length || $teamSync.unseen)}<i
+                  class="team-dot"
+                ></i>{/if}</span
+            >
             {#if !collapsed}
               <span>{item.label}</span>
               {#if item.id === 'hosts'}<span class="nav-count">{hosts.length}</span>{/if}
+              {#if item.id === 'team' && $teamSync.pending.length}
+                <span class="nav-count team-badge" title="Pembaruan team menunggu persetujuan"
+                  >{$teamSync.pending.reduce((n, c) => n + c.items.length + (c.apiChanged ? 1 : 0), 0)}</span
+                >
+              {:else if item.id === 'team' && $teamSync.unseen}
+                <span class="nav-count team-badge" title="Pembaruan team baru masuk">baru</span>
+              {/if}
             {/if}
           </button>
         {/each}
@@ -1625,13 +1737,14 @@
         </button>
       </div>
 
+      <TeamSyncBar onapply={() => void applyTeamUpdates()} ondetails={() => (teamDetails = true)} />
       <main class="workspace-content" class:terminal-page={page === 'terminal'}>
         {#if page === 'hosts'}
           <HostsPage
             {hosts}
             {tabs}
             oncreate={() => (editingHost = null)}
-            onedit={h => (editingHost = h)}
+            onedit={editHost}
             onconnect={connectHost}
             ondelete={deleteHost}
             onduplicate={duplicateHost}
@@ -1789,6 +1902,7 @@
             {snippets}
             onnavigateaccount={() => navigate('account')}
             onrefreshvault={refresh}
+            onteamdetails={() => (teamDetails = true)}
             onerror={notify}
             onsuccess={msg => notify(msg, 'success')}
             confirm={confirmAction}
@@ -2252,6 +2366,7 @@
                   <option value={30}>Setiap 30 menit</option>
                 </select>
               </div>
+              <TeamSyncSetting />
               <div class="setting-row">
                 <div>
                   <strong>{cloudMessage}</strong>
@@ -2459,6 +2574,25 @@
         <SquareTerminal size={19} />
         <span><strong>Zsh</strong><small>/usr/bin/zsh (bila terpasang)</small></span>
         <ArrowRight size={16} />
+      </button>
+    </div>
+  </Modal>
+{/if}
+{#if teamDetails}
+  <TeamSyncDetails onclose={() => (teamDetails = false)} onapply={() => void applyTeamUpdates()} />
+{/if}
+{#if editAsk}
+  <Modal
+    title={`“${editAsk.label || editAsk.hostname}” punya pembaruan team`}
+    subtitle="Pembaruan dari team untuk host ini belum diterapkan. Bila diedit sekarang, pembaruan itu bisa tertimpa."
+    onclose={() => (editAsk = null)}
+    dismissible={!$teamSync.applying}
+  >
+    <div class="modal-footer">
+      <button class="button secondary" disabled={$teamSync.applying} onclick={() => (editAsk = null)}>Batal</button>
+      <button class="button secondary" disabled={$teamSync.applying} onclick={() => void answerEditAsk(false)}>Tetap edit</button>
+      <button class="button primary" disabled={$teamSync.applying} onclick={() => void answerEditAsk(true)} data-initial-focus>
+        {$teamSync.applying ? 'Menyinkronkan…' : 'Sinkronkan dulu'}
       </button>
     </div>
   </Modal>

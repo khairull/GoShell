@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { markTeamDirty, onTeamData, syncTeamsNow } from '../lib/teamSync';
   import { onMount, onDestroy } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   import {
@@ -236,6 +237,7 @@
     saving = true;
     try {
       await invoke('db_save', { connection: editing });
+      markTeamDirty();
       editing = null;
       await refresh();
     } catch (e) {
@@ -249,6 +251,7 @@
     if (!(await confirm('Hapus koneksi database?', c.label))) return;
     try {
       await invoke('db_delete', { id: c.id });
+      markTeamDirty();
       await refresh();
     } catch (e) {
       onerror(errorText(e));
@@ -579,6 +582,7 @@
           },
         });
       }
+      markTeamDirty();
       extImportModal = false;
       extImportText = '';
       await refresh();
@@ -1153,6 +1157,7 @@
     saving = true;
     try {
       await invoke('db_save', { connection: parsed });
+      markTeamDirty();
       uriModal = false;
       uriInput = '';
       uriLabel = '';
@@ -1386,7 +1391,7 @@
         stripSecrets: canManageShareTeam && shareStripSecrets,
       });
       shareConn = null;
-      await invoke('team_sync_all').catch(() => {});
+      await syncTeamsNow().catch(() => {});
       await refresh();
     } catch (err) {
       onerror(errorText(err));
@@ -1401,6 +1406,7 @@
     void invoke<TeamSummary[]>('teams_list')
       .then(list => (teams = list))
       .catch(() => (teams = []));
+    return onTeamData(() => void refresh());
   });
   onDestroy(() => {
     destroyed = true;

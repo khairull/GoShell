@@ -1,15 +1,15 @@
 <script lang="ts">
  import {onMount,onDestroy} from 'svelte'; import {invoke} from '@tauri-apps/api/core';
  import {Plus,Play,Square,Trash2,Network,Pencil} from '@lucide/svelte';import Modal from './Modal.svelte';
- import {errorText} from '../lib/types';import type {Host,ApiError} from '../lib/types';
+ import {errorText} from '../lib/types';import {markTeamDirty} from '../lib/teamSync';import type {Host,ApiError} from '../lib/types';
  let {hosts,onerror,requestTrust,confirm}:{hosts:Host[];onerror:(s:string)=>void;requestTrust:(e:ApiError)=>Promise<boolean>;confirm:(title:string,message:string)=>Promise<boolean>}=$props();
  type Rule={id:string;label:string;host_id:string;kind:'local'|'remote'|'dynamic';bind_address:string;bind_port:number;dest_host:string;dest_port:number;updated_at:number;deleted:boolean};
  let rules=$state<Rule[]>([]),running=$state<string[]>([]),editing=$state<Rule|null>(null),busy=$state('');let timer:ReturnType<typeof setInterval>;
  async function refresh(){try{const r=await invoke<{rules:Rule[];running:string[]}>('forwards_list');rules=r.rules;running=r.running;}catch(e){onerror(errorText(e));}}
  function add(){editing={id:'',label:'',host_id:hosts[0]?.id??'',kind:'local',bind_address:'127.0.0.1',bind_port:8080,dest_host:'127.0.0.1',dest_port:80,updated_at:0,deleted:false};}
- async function save(e:SubmitEvent){e.preventDefault();if(!editing)return;busy='save';try{await invoke('forward_save',{rule:editing});editing=null;await refresh();}catch(e){onerror(errorText(e));}finally{busy='';}}
+ async function save(e:SubmitEvent){e.preventDefault();if(!editing)return;busy='save';try{await invoke('forward_save',{rule:editing});markTeamDirty();editing=null;await refresh();}catch(e){onerror(errorText(e));}finally{busy='';}}
  async function toggle(rule:Rule){busy=rule.id;try{await invoke(running.includes(rule.id)?'forward_stop':'forward_start',{id:rule.id});await refresh();}catch(e){if((e as ApiError).challenge&&await requestTrust(e as ApiError)){busy='';void toggle(rule);return;}onerror(errorText(e));}finally{busy='';}}
- async function remove(r:Rule){if(!await confirm('Hapus aturan tunnel?',r.label))return;try{await invoke('forward_delete',{id:r.id});await refresh();}catch(e){onerror(errorText(e));}}
+ async function remove(r:Rule){if(!await confirm('Hapus aturan tunnel?',r.label))return;try{await invoke('forward_delete',{id:r.id});markTeamDirty();await refresh();}catch(e){onerror(errorText(e));}}
  onMount(()=>{void refresh();timer=setInterval(()=>void refresh(),3000);});onDestroy(()=>clearInterval(timer));
 </script>
 <div class="page-heading"><div><h1>Port Forwarding</h1><p>Tunnel lokal, remote, dan proxy SOCKS5 melalui koneksi SSH.</p></div><button class="button primary" onclick={add}><Plus size={16}/>Aturan Baru</button></div>

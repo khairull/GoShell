@@ -112,3 +112,4 @@ dialog{color:var(--text);background:var(--floating);border:1px solid var(--borde
 .agent-tab-mark{display:inline-flex;align-items:center;margin-left:4px;padding:1px 4px;border-radius:4px;font-size:10px;color:var(--c);background:color-mix(in srgb,var(--c) 16%,transparent)}
 .agent-tab-mark.running{animation:agent-pulse 1.2s ease-in-out infinite}@keyframes agent-pulse{50%{opacity:.35}}
 .shot-button{position:relative;display:flex;align-items:center}.shot-button>.shot-more{width:16px;margin-left:-4px}.shot-menu{width:260px;top:36px}.shot-menu kbd{margin-left:auto}
+.nav-count.team-badge{background:var(--accent);color:var(--on-accent);border-color:var(--accent);padding:0 5px}.nav-icon{position:relative}.team-dot{position:absolute;top:-2px;right:-3px;width:7px;height:7px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 2px var(--sidebar)}
