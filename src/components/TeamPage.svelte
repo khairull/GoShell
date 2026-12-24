@@ -31,6 +31,9 @@
     TeamSummary,
   } from '../lib/types';
   import { errorText } from '../lib/types';
+  import TeamSyncSetting from './TeamSyncSetting.svelte';
+  import { forgetTeam, onTeamData, syncTeamsNow, teamManualReset, teamSync } from '../lib/teamSync';
+  import { teamSummaryText } from '../lib/teamSyncPlan';
 
   let {
     hosts,
@@ -38,6 +41,7 @@
     snippets,
     onnavigateaccount,
     onrefreshvault,
+    onteamdetails,
     onerror,
     onsuccess,
     confirm,
@@ -47,6 +51,7 @@
     snippets: Snippet[];
     onnavigateaccount: () => void;
     onrefreshvault: () => Promise<void>;
+    onteamdetails: () => void;
     onerror: (msg: string) => void;
     onsuccess: (msg: string) => void;
     confirm: (title: string, message: string) => Promise<boolean>;
@@ -340,6 +345,7 @@
       lastSyncedAt = Number(localStorage.getItem('goshell-linux-team-last-sync') || 0);
     } catch {}
     void loadAll();
+    return onTeamData(() => void loadAll());
   });
 
   function markSynced() {
@@ -352,19 +358,18 @@
   async function syncTeams() {
     busy = true;
     try {
-      const rep = await invoke<{
-        localChanged?: boolean;
-        newProposals?: number;
-        membersActivated?: number;
-        warnings?: string[];
-      }>('team_sync_all');
+      teamManualReset();
+      const r = await syncTeamsNow();
+      const rep = r.report;
       markSynced();
       await onrefreshvault();
       await loadAll();
       onsuccess(
         rep.warnings?.length
           ? `Sinkronisasi team selesai dengan catatan: ${rep.warnings.join('; ')}`
-          : `Sinkronisasi team selesai.`
+          : !r.applied && r.changes.length
+            ? 'Perubahan Anda terkirim. Ada pembaruan team yang menunggu persetujuan: pilih Sinkronkan di bilah atas.'
+            : `Sinkronisasi team selesai.`
       );
     } catch (e) {
       onerror(errorText(e));
@@ -441,7 +446,7 @@
         memberLogin: m.login,
         role,
       });
-      await invoke('team_sync_all').catch(() => {});
+      await syncTeamsNow().catch(() => {});
       markSynced();
       await loadTeamDetail(activeTeam.id);
       onsuccess(`Peran ${m.displayName || m.login} diperbarui ke ${role.toUpperCase()}.`);
@@ -494,7 +499,7 @@
         proposedTeamId: shareToTeam && !canManage ? activeTeam.id : null,
         stripSecrets,
       });
-      await invoke('team_sync_all').catch(() => {});
+      await syncTeamsNow().catch(() => {});
       markSynced();
       await onrefreshvault();
       await loadAll();
@@ -526,7 +531,7 @@
       }
       const n = selectedAssetKeys.length;
       selectedAssetKeys = [];
-      await invoke('team_sync_all').catch(() => {});
+      await syncTeamsNow().catch(() => {});
       markSynced();
       await onrefreshvault();
       await loadAll();
@@ -559,7 +564,7 @@
       }
       pickerSelected = [];
       dialog = null;
-      await invoke('team_sync_all').catch(() => {});
+      await syncTeamsNow().catch(() => {});
       markSynced();
       await onrefreshvault();
       await loadAll();
@@ -613,7 +618,7 @@
         decision,
         stripSecrets,
       });
-      await invoke('team_sync_all').catch(() => {});
+      await syncTeamsNow().catch(() => {});
       markSynced();
       await onrefreshvault();
       await loadTeamDetail(activeTeam.id);
@@ -651,7 +656,7 @@
           stripSecrets: false,
         });
       }
-      await invoke('team_sync_all').catch(() => {});
+      await syncTeamsNow().catch(() => {});
       markSynced();
       await onrefreshvault();
       await loadTeamDetail(activeTeam.id);
@@ -675,7 +680,11 @@
         return;
       busy = true;
       try {
-        await invoke('team_dissolve', { teamId: activeTeam.id, deleteAssets: false });
+        const teamId = activeTeam.id;
+        // Pembaruan Admin yang belum diterapkan akan hilang bersama folder team: ambil dulu
+        if ($teamSync.pending.some(c => c.teamId === teamId)) await syncTeamsNow(true);
+        await invoke('team_dissolve', { teamId, deleteAssets: false });
+        forgetTeam(teamId);
         selectedTeamId = '';
         await onrefreshvault();
         await loadAll();
@@ -695,7 +704,9 @@
         return;
       busy = true;
       try {
-        await invoke('team_leave', { teamId: activeTeam.id });
+        const teamId = activeTeam.id;
+        await invoke('team_leave', { teamId });
+        forgetTeam(teamId);
         selectedTeamId = '';
         await onrefreshvault();
         await loadAll();
@@ -866,6 +877,18 @@
         </div>
 
         {#if tab === 'summary'}
+          {@const waiting = $teamSync.pending.find(c => c.teamId === activeTeam.id)}
+          {@const recent = $teamSync.recent?.changes.find(c => c.teamId === activeTeam.id)}
+          {#if waiting || recent}
+            <div class="notice" style="justify-content:space-between">
+              <RefreshCw size={17} />
+              <div style="flex:1">
+                <strong>{waiting ? 'Pembaruan team menunggu persetujuan' : 'Pembaruan team terakhir sudah diterapkan'}</strong>
+                <span>{teamSummaryText((waiting ?? recent)!)}</span>
+              </div>
+              <button class="button secondary small" onclick={onteamdetails}>Lihat</button>
+            </div>
+          {/if}
           <!-- 4 Kartu Metrik Dapat Diklik -->
           <div class="team-metric-grid">
             <button class="panel team-metric-card" onclick={() => (tab = 'members')}>
@@ -1287,6 +1310,7 @@
           </div>
         {:else if tab === 'settings'}
           <div class="panel" style="padding:16px;display:flex;flex-direction:column;gap:14px">
+            <TeamSyncSetting />
             <div>
               <h3 style="margin:0 0 6px 0">Informasi & Enkripsi Team</h3>
               <p class="muted" style="margin:0;font-size:12.5px">

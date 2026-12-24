@@ -6,6 +6,7 @@
   import { Cloud, RefreshCw, LogOut, ShieldCheck, ExternalLink, X } from '@lucide/svelte';
   import { errorText } from '../lib/types';
   import { isMac } from '../lib/platform';
+  import { syncTeamsManual } from '../lib/teamSync';
 
   let {
     onerror,
@@ -93,8 +94,10 @@
     busy = true;
     try {
       await invoke('cloud_sync');
+      const teamError = await syncTeamsManual();
       await onchange();
       message = `Sinkronisasi selesai · ${new Date().toLocaleTimeString('id-ID')}`;
+      if (teamError) onerror(`Cloud tersinkron, tetapi sinkron team gagal: ${errorText(teamError)}`);
     } catch (e) {
       onerror(errorText(e));
     } finally {

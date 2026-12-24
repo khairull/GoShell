@@ -50,6 +50,7 @@ fn main() {
             "team_invite",
             "team_join",
             "team_sync_all",
+            "team_sync_run",
             "team_set_member_role",
             "team_set_record_scope",
             "team_decide_proposal",

@@ -55,8 +55,9 @@ pub use sync::{
     nextcloud_login_start, nextcloud_normalize_server, nextcloud_revoke, nextcloud_user_profile,
 };
 pub use team::{
-    TeamApiBundle, TeamAssetUpdate, TeamInviteResult, TeamMemberInfo, TeamMemberStatus,
-    TeamProposalItem, TeamRecordKind, TeamReviewDecision, TeamRole, TeamSummary, TeamSyncReport,
+    TeamApiBundle, TeamAssetChanges, TeamAssetUpdate, TeamChangeItem, TeamChangeKind,
+    TeamInviteResult, TeamMemberInfo, TeamMemberStatus, TeamProposalItem, TeamRecordKind,
+    TeamReviewDecision, TeamRole, TeamSummary, TeamSyncReport, TeamSyncResult,
 };
 pub use telnet::TelnetSession;
 pub use validate::{check_hostname, validate_host};

@@ -401,17 +401,10 @@ pub async fn cloud_sync(state: State<'_, Runtime>) -> ApiResult<Value> {
             }
         })?,
     };
-    // Sinkronkan juga data Team Nextcloud secara otomatis bila akun Nextcloud terhubung & ada team
-    let mut team_changed = false;
-    if let Ok(Some(nc_acc)) = account(&state.data_dir) {
-        if !w.vault.teams().is_empty() {
-            if let Ok(tr) = w.vault.clone().team_sync_all(nc_acc).await {
-                team_changed = tr.local_changed;
-            }
-        }
-    }
+    // Team Nextcloud disinkronkan terpisah oleh aplikasi (`team_sync_run`) menurut pengaturan "Sinkron Team":
+    // bawaan "tanya dulu", sehingga sinkron vault pribadi tidak lagi menerapkan pembaruan aset team diam-diam.
     Ok(json!({
-        "localChanged": report.local_changed || team_changed,
+        "localChanged": report.local_changed,
         "pushed": report.pushed,
     }))
 }

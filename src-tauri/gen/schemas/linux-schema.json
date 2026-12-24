@@ -879,6 +879,12 @@
           "markdownDescription": "Enables the team_sync_all command without any pre-configured scope."
         },
         {
+          "description": "Enables the team_sync_run command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-team-sync-run",
+          "markdownDescription": "Enables the team_sync_run command without any pre-configured scope."
+        },
+        {
           "description": "Enables the teams_list command without any pre-configured scope.",
           "type": "string",
           "const": "allow-teams-list",
@@ -1765,6 +1771,12 @@
           "type": "string",
           "const": "deny-team-sync-all",
           "markdownDescription": "Denies the team_sync_all command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the team_sync_run command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-team-sync-run",
+          "markdownDescription": "Denies the team_sync_run command without any pre-configured scope."
         },
         {
           "description": "Denies the teams_list command without any pre-configured scope.",

@@ -2,7 +2,7 @@
 use crate::state::{ApiError, ApiResult, Runtime};
 use goshell_core::{
     NextcloudAccount, TeamInviteResult, TeamMemberInfo, TeamProposalItem, TeamRecordKind,
-    TeamReviewDecision, TeamRole, TeamSummary, TeamSyncReport,
+    TeamReviewDecision, TeamRole, TeamSummary, TeamSyncReport, TeamSyncResult,
 };
 use tauri::State;
 
@@ -83,6 +83,114 @@ pub async fn team_sync_all(state: State<'_, Runtime>) -> ApiResult<TeamSyncRepor
         .team_sync_all(acc)
         .await
         .map_err(|e| w.error(e))
+}
+
+/// Satu putaran sinkron Team. `apply` = false ("tanya dulu"): pembaruan aset dari Ketua/Admin hanya dilaporkan
+/// (`changes`), data lokal tidak berubah; perubahan sendiri, usulan, dan pencabutan akses tetap diproses.
+#[tauri::command]
+pub async fn team_sync_run(state: State<'_, Runtime>, apply: bool) -> ApiResult<TeamSyncResult> {
+    let _guard = state.cloud_gate.lock().await;
+    let w = state.work()?;
+    #[cfg(debug_assertions)]
+    if std::env::var("GOSHELL_DEMO_TEAMSYNC").as_deref() == Ok("1") {
+        return Ok(demo::result(&w.vault, apply));
+    }
+    if w.vault.teams().is_empty() {
+        return Ok(TeamSyncResult {
+            report: TeamSyncReport {
+                local_changed: false,
+                new_proposals: 0,
+                members_activated: 0,
+                warnings: Vec::new(),
+                revoked_teams: Vec::new(),
+            },
+            applied: apply,
+            changes: Vec::new(),
+        });
+    }
+    let acc = require_nextcloud(&state.data_dir)?;
+    w.vault
+        .clone()
+        .team_sync_run(acc, apply)
+        .await
+        .map_err(|e| w.error(e))
+}
+
+/// `GOSHELL_DEMO_TEAMSYNC=1` (build debug saja): pembaruan contoh dari tiga host pertama, tanpa server, untuk menguji
+/// bilah "tanya dulu". Sinkronkan hanya melaporkan "sudah diterapkan"; data vault tidak diubah.
+#[cfg(debug_assertions)]
+mod demo {
+    use goshell_core::{
+        TeamAssetChanges, TeamChangeItem, TeamChangeKind, TeamRecordKind, TeamSyncReport,
+        TeamSyncResult, Vault,
+    };
+    use std::sync::Mutex;
+
+    static APPLIED: Mutex<bool> = Mutex::new(false);
+
+    pub fn result(vault: &Vault, apply: bool) -> TeamSyncResult {
+        let mut done = APPLIED.lock().unwrap();
+        let report = TeamSyncReport {
+            local_changed: false,
+            new_proposals: 0,
+            members_activated: 0,
+            warnings: Vec::new(),
+            revoked_teams: Vec::new(),
+        };
+        if *done {
+            return TeamSyncResult {
+                report,
+                applied: apply,
+                changes: Vec::new(),
+            };
+        }
+        let item = |kind, id: &str, label: &str, change| TeamChangeItem {
+            kind,
+            record_id: id.into(),
+            label: label.into(),
+            change,
+        };
+        let mut items: Vec<TeamChangeItem> = vault
+            .hosts()
+            .iter()
+            .take(3)
+            .map(|h| {
+                let label = if h.label.is_empty() {
+                    &h.hostname
+                } else {
+                    &h.label
+                };
+                item(TeamRecordKind::Host, &h.id, label, TeamChangeKind::Updated)
+            })
+            .collect();
+        items.push(item(
+            TeamRecordKind::Host,
+            "demo-x1",
+            "web-baru",
+            TeamChangeKind::Added,
+        ));
+        items.push(item(
+            TeamRecordKind::Snippet,
+            "demo-x2",
+            "Cek disk",
+            TeamChangeKind::Removed,
+        ));
+        if apply {
+            *done = true;
+        }
+        TeamSyncResult {
+            report,
+            applied: apply,
+            changes: vec![TeamAssetChanges {
+                team_id: "demo-1".into(),
+                team_name: "Tim Infra".into(),
+                from_admin: false,
+                items,
+                api_changed: false,
+                fingerprint: "f1".into(),
+            }],
+        }
+    }
 }
 
 #[tauri::command]
