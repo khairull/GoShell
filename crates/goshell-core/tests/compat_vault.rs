@@ -111,6 +111,10 @@ fn fixture_mencakup_semua_field_vault() {
         1
     );
     v.set_account_email(Some("x@example.test".into())).unwrap();
+    let mut n = a["host_notes"][0].clone();
+    (n["id"], n["host_id"]) = (json!(""), json!(v.hosts()[0].id));
+    v.save_host_note(serde_json::from_value(n).unwrap())
+        .unwrap();
 
     let dibuat = raw::key_shape(&read_raw(&path));
     let fixture = raw::key_shape(&a);
@@ -185,6 +189,9 @@ fn aturan_merge_referensi() {
     find(&r, "logs", "l-2");
     assert_eq!(find(&r, "databases", "d-1")["tls_verify"], false);
     find(&r, "known_hosts", "kh-2");
+    assert_eq!(find(&r, "host_notes", "n-1"), find(&b, "host_notes", "n-1"));
+    assert_eq!(find(&r, "host_notes", "n-2"), find(&a, "host_notes", "n-2"));
+    find(&r, "host_notes", "n-3");
     // Data per perangkat: lokal bertahan
     assert_eq!(r["account_email"], a["account_email"]);
     assert_eq!(r["audit_key"], a["audit_key"]);
@@ -256,36 +263,65 @@ fn schema_4_diterima() {
     assert!(raw::diff(&sumber("schema-4"), &read_raw(&p)).is_empty());
 }
 
-/// Vault `schema` = `VAULT_SCHEMA + 1` (5) tetap ditolak `VaultTooNew` tanpa mengubah berkas lokal. Blob dibuat saat
-/// uji dari `sumber/a.json` (header fixture yang sama), jadi tidak perlu fixture `.goshell` baru.
+/// Schema 5 fase A (`host_notes`): vault `schema` 5 dibuka, disimpan ulang & digabung tanpa kehilangan catatan, dan
+/// nilai 5 dipertahankan. Blob dibuat saat uji dari `sumber/a.json`.
 #[test]
-fn schema_lebih_baru_ditolak() {
+fn schema_5_diterima_dan_catatan_host_utuh() {
     let mut s5 = sumber("a");
     s5["schema"] = json!(5);
     let blob5 = raw::seal(serde_json::to_string(&s5).unwrap().as_bytes());
     let p = tmp("schema-5");
     fs::write(&p, &blob5).unwrap();
     let p = p.to_string_lossy().into_owned();
+    let v = Vault::unlock(p.clone(), raw::PASSWORD.into()).unwrap();
+    assert_eq!(v.host_notes("h-1".into())[0].text, "restart lewat pm2");
+    v.set_account_email(v.account_email()).unwrap();
+    let d = raw::diff(&s5, &read_raw(&p));
+    assert!(
+        d.is_empty(),
+        "buka-simpan vault schema 5 mengubah isi: {d:#?}"
+    );
+
+    let p = local_copy("kosong");
+    let v = Vault::unlock(p.clone(), raw::PASSWORD.into()).unwrap();
+    v.merge_remote(blob5).unwrap();
+    let r = read_raw(&p);
+    assert_eq!(
+        (&r["host_notes"], &r["schema"]),
+        (&s5["host_notes"], &json!(5))
+    );
+}
+
+/// Vault `schema` = `VAULT_SCHEMA + 1` (6) tetap ditolak `VaultTooNew` tanpa mengubah berkas lokal. Blob dibuat saat
+/// uji dari `sumber/a.json` (header fixture yang sama), jadi tidak perlu fixture `.goshell` baru.
+#[test]
+fn schema_lebih_baru_ditolak() {
+    let mut s6 = sumber("a");
+    s6["schema"] = json!(6);
+    let blob6 = raw::seal(serde_json::to_string(&s6).unwrap().as_bytes());
+    let p = tmp("schema-6");
+    fs::write(&p, &blob6).unwrap();
+    let p = p.to_string_lossy().into_owned();
     assert!(matches!(
         Vault::unlock(p.clone(), raw::PASSWORD.into()),
         Err(CoreError::VaultTooNew {
-            found: 5,
-            supported: 4
+            found: 6,
+            supported: 5
         })
     ));
     assert_eq!(
         fs::read(&p).unwrap(),
-        blob5,
+        blob6,
         "unlock yang ditolak tidak boleh menulis berkas"
     );
     for lokal in ["a", "kosong", "schema-4"] {
         let p = local_copy(lokal);
         let v = Vault::unlock(p.clone(), raw::PASSWORD.into()).unwrap();
         assert!(matches!(
-            v.merge_remote(blob5.clone()),
+            v.merge_remote(blob6.clone()),
             Err(CoreError::VaultTooNew {
-                found: 5,
-                supported: 4
+                found: 6,
+                supported: 5
             })
         ));
         assert_eq!(

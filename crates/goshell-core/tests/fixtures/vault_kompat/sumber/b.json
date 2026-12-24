@@ -499,5 +499,10 @@
   "api_store_updated_at": 1765100090000,
   "db_meta_json": "{\"d-1\":{\"layout\":{\"public.users\":{\"x\":99,\"y\":99}}}}",
   "db_meta_updated_at": 1764000095000,
+  "host_notes": [
+    {"id": "n-1", "host_id": "h-1", "text": "restart lewat pm2 (B)", "pinned": true, "created_at": 1765000050000, "updated_at": 1765000070000, "deleted": false},
+    {"id": "n-2", "host_id": "h-2", "text": "lama", "pinned": false, "created_at": 1765000050000, "updated_at": 1765000055000, "deleted": false},
+    {"id": "n-3", "host_id": "h-1", "text": "hanya di B", "pinned": false, "created_at": 1765000050000, "updated_at": 1765000056000, "deleted": false}
+  ],
   "schema": 3
 }
