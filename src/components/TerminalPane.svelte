@@ -549,7 +549,10 @@
       }
     };
     const input = term.onData(text => {
-      recordInputHistory(text);
+      // Balasan otomatis (mis. laporan fokus) bukan ketikan: jangan menutup peringatan atau menyentuh riwayat
+      if (!autoReply.test(text)) {
+        recordInputHistory(text);
+      }
       send(text, !fromPanel);
     });
     const select = term.onSelectionChange(() => {

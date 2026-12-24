@@ -6,6 +6,20 @@ Seluruh perubahan penting untuk **GoShell Linux** (`id.my.elkhair.goshell`) dica
 
 ## [Belum dirilis]
 
+### Ditambah — Sinkron Team: tanya dulu (`team.rs`, `teamSync.ts`, `TeamSyncBar.svelte`)
+- Bawaan "Mati (tanya dulu)": perubahan host, key, dan snippet dari Ketua/Admin diberitahukan lewat bilah dan tanda di menu
+  Team, lalu diterapkan setelah disetujui. Mode otomatis berkala bisa dipilih di Pengaturan. Perubahan sendiri dan
+  pencabutan akses tetap berjalan otomatis.
+- Mengedit host yang punya pembaruan team tertunda menawarkan "Sinkronkan dulu".
+
+### Ditambah — Catatan per host, tahap 1 (`model.rs`, `vault.rs`)
+- Catatan per host dari perangkat lain dibaca dan dipertahankan saat sinkron (schema 5). Belum ada antarmuka untuk
+  menulisnya. Catatan bersifat pribadi: tidak masuk bundel Team dan tidak terbaca agen AI.
+
+### Diperbaiki — Balasan otomatis terminal tidak lagi dianggap ketikan (`terminal_reply.rs`, `hub.rs`, `sessions.rs`)
+- Laporan fokus, posisi kursor, dan sejenisnya tetap dikirim ke server, tetapi tidak lagi mengambil alih tab agen AI,
+  memicu penjaga sudo, masuk riwayat, atau ikut tersiar saat broadcast.
+
 ### Diperbaiki — Kata sandi di prompt terminal tidak lagi masuk riwayat perintah (`TerminalPane.svelte`, `inputHistory.ts`)
 - Jawaban prompt kata sandi, passphrase, atau OTP (sudo, ssh, git, dan sejenisnya) tidak lagi tampil di panel Riwayat
   Perintah, termasuk yang dikirim dari panel CLI. Dulu tanda prompt sudo sudah dikosongkan sebelum riwayat dicatat, dan

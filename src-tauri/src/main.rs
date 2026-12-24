@@ -29,6 +29,7 @@ mod sessions;
 mod state;
 mod sudo_guard;
 mod team;
+mod terminal_reply;
 mod transfers;
 mod updater;
 
