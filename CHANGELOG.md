@@ -4,6 +4,13 @@ Seluruh perubahan penting untuk **GoShell Linux** (`id.my.elkhair.goshell`) dica
 
 ---
 
+## [Belum dirilis]
+
+### Diperbaiki — Kata sandi di prompt terminal tidak lagi masuk riwayat perintah (`TerminalPane.svelte`, `inputHistory.ts`)
+- Jawaban prompt kata sandi, passphrase, atau OTP (sudo, ssh, git, dan sejenisnya) tidak lagi tampil di panel Riwayat
+  Perintah, termasuk yang dikirim dari panel CLI. Dulu tanda prompt sudo sudah dikosongkan sebelum riwayat dicatat, dan
+  prompt kata sandi biasa tidak diperiksa sama sekali. Padanan perbaikan Linux `be334e5`.
+
 ## [0.8.9-macos] — 2026-12-21
 
 ### Diperbaiki — Agen AI: perintah beberapa baris & kebocoran shell (`ai/text.rs`, `agent/hub.rs`, `AgentApproval.svelte`)
