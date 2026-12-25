@@ -17,6 +17,8 @@ Seluruh perubahan penting untuk **GoShell Linux** (`id.my.elkhair.goshell`) dica
   dan pesannya mengatakan bila belum terkirim.
 - Tiap team disinkronkan terpisah: satu team yang gagal tidak menghentikan team lain, dan pemberitahuan akses team
   dicabut tetap muncul.
+- Folder team yang hilang di server dihitung paling banyak sekali per 10 menit. Data team baru dihapus dari perangkat
+  setelah foldernya hilang sekitar 20 menit atau lebih, bukan karena beberapa kali menyimpan saat server terganggu.
 - Padanan Windows `74282ef` dan `74a134e`.
 
 ### Baru — Catatan per host, tahap 1 (`model.rs`, `vault.rs`)

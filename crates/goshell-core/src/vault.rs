@@ -1,6 +1,8 @@
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use zeroize::{Zeroize, Zeroizing};
 
@@ -31,6 +33,13 @@ pub struct Vault {
     secrets: Mutex<Secrets>,
     data: Mutex<VaultData>,
     audit_dir: Mutex<Option<PathBuf>>,
+    missing_shares: Mutex<MissingShares>,
+}
+
+/// Kapan share folder tiap team terakhir dihitung hilang. Hanya di memori: format vault tidak berubah.
+struct MissingShares {
+    interval: Duration,
+    counted: HashMap<String, Instant>,
 }
 
 impl Drop for Vault {
@@ -1316,7 +1325,33 @@ impl Vault {
             secrets: Mutex::new(Secrets { key, header }),
             data: Mutex::new(data),
             audit_dir: Mutex::new(None),
+            missing_shares: Mutex::new(MissingShares {
+                interval: crate::team::MISSING_SHARE_INTERVAL,
+                counted: HashMap::new(),
+            }),
         }
+    }
+
+    /// Bolehkah share team yang hilang dihitung pada putaran ini? `count` = hitungan yang tersimpan di vault.
+    /// Hitungan lama tanpa catatan waktu (aplikasi baru dibuka) memulai jeda dulu, supaya membuka-tutup aplikasi
+    /// tidak mempercepat penghapusan data team.
+    pub(crate) fn missing_share_due(&self, team_id: &str, count: u32) -> bool {
+        let mut m = self.missing_shares.lock().unwrap();
+        let due = count == 0
+            || m.interval.is_zero()
+            || m.counted
+                .get(team_id)
+                .is_some_and(|at| at.elapsed() >= m.interval);
+        if due || !m.counted.contains_key(team_id) {
+            m.counted.insert(team_id.into(), Instant::now());
+        }
+        due
+    }
+
+    /// Khusus tes: jeda antarhitungan share yang hilang.
+    #[doc(hidden)]
+    pub fn set_missing_share_interval(&self, interval: Duration) {
+        self.missing_shares.lock().unwrap().interval = interval;
     }
 
     fn open_with(

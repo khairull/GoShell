@@ -354,6 +354,9 @@ async fn team_tunda_tanpa_kehilangan_data() {
     assert!(before == (snap("data.goshell"), snap("member.goshell")));
 
     // 6. Pencabutan akses tetap berjalan walau aset ditunda
+    // Diuji tanpa menunggu jeda antarhitungan share yang hilang
+    lain.set_missing_share_interval(std::time::Duration::ZERO);
+    anggota.set_missing_share_interval(std::time::Duration::ZERO);
     let mut revoked = Vec::new();
     for _ in 0..3 {
         revoked = sync(&lain, &xa, false).await.report.revoked_teams;

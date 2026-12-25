@@ -125,6 +125,9 @@ async fn team_nextcloud_end_to_end() {
         "member2-password-1".into(),
     )
     .unwrap();
+    // Pencabutan akses diuji tanpa menunggu jeda antarhitungan
+    v_m1.set_missing_share_interval(Duration::ZERO);
+    v_m2.set_missing_share_interval(Duration::ZERO);
 
     // Master punya known_hosts (TIDAK boleh bocor ke member!)
     let kh_path = dir.join("kh.txt");
@@ -458,6 +461,7 @@ async fn team_nextcloud_end_to_end() {
         "member3-password-1".into(),
     )
     .unwrap();
+    v_m3.set_missing_share_interval(Duration::ZERO);
     let inv3 = v_master
         .clone()
         .team_invite(team.id.clone(), "member3".into(), acc_master.clone())

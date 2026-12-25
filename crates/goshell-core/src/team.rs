@@ -279,6 +279,10 @@ pub struct TeamMembership {
 /// supaya gangguan sesaat di Nextcloud tidak menghapus apa pun.
 const REVOKE_AFTER_MISSING: u32 = 3;
 
+/// Share yang hilang dihitung paling banyak sekali per jeda ini, berapa pun seringnya sinkron berjalan (setiap simpan
+/// memicu sinkron). Data team baru dibersihkan setelah share hilang sedikitnya dua kali jeda ini.
+pub(crate) const MISSING_SHARE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(600);
+
 impl Record for TeamMembership {
     fn id(&self) -> &str {
         &self.id
@@ -4237,7 +4241,7 @@ impl Vault {
         });
         let Some(share) = share else {
             // Share folder team hilang: team dibubarkan atau Anda dikeluarkan. Supaya gangguan sesaat tidak menghapus
-            // apa pun, data team baru dibersihkan setelah share tidak ada pada beberapa sync berturut-turut.
+            // apa pun, data team baru dibersihkan setelah share tidak ada pada beberapa hitungan yang berjeda.
             let purged = self.mutate(|d| {
                 if !d.teams.iter().any(|x| !x.deleted && x.id == team.id) {
                     return Ok(None);
@@ -4246,6 +4250,9 @@ impl Vault {
                 let Some(t) = d.teams.iter_mut().find(|x| !x.deleted && x.id == team.id) else {
                     return Ok(None);
                 };
+                if !self.missing_share_due(&team.id, t.missing_share_syncs) {
+                    return Ok(None);
+                }
                 t.missing_share_syncs = t.missing_share_syncs.saturating_add(1);
                 if t.missing_share_syncs < REVOKE_AFTER_MISSING {
                     return Ok(None);
@@ -4870,17 +4877,40 @@ mod tests {
             warnings: Vec::new(),
             revoked_teams: Vec::new(),
         };
-        rt.block_on(v.sync_as_member(
-            &team,
-            &identity,
-            &akun,
-            &[],
-            true,
-            &mut report,
-            &mut Vec::new(),
-        ))
-        .unwrap();
-        assert_eq!(v.read_data(|d| d.teams[0].missing_share_syncs), 1);
+        let mut putaran = |v: &Arc<Vault>| {
+            rt.block_on(v.sync_as_member(
+                &team,
+                &identity,
+                &akun,
+                &[],
+                true,
+                &mut report,
+                &mut Vec::new(),
+            ))
+            .unwrap();
+            v.read_data(|d| {
+                d.teams
+                    .iter()
+                    .find(|t| !t.deleted)
+                    .map(|t| t.missing_share_syncs)
+            })
+        };
+        // Sinkron beruntun (mis. pengguna menyimpan berkali-kali) hanya dihitung sekali
+        for _ in 0..5 {
+            assert_eq!(putaran(&v), Some(1));
+        }
+        let jeda = std::time::Duration::from_millis(300);
+        v.set_missing_share_interval(jeda);
+        std::thread::sleep(jeda);
+        assert_eq!(putaran(&v), Some(2));
+        v.set_missing_share_interval(MISSING_SHARE_INTERVAL);
+        assert_eq!(putaran(&v), Some(2));
+        // Aplikasi dibuka ulang: hitungan lama tidak langsung naik, jedanya dimulai dari awal
+        drop(v);
+        let v = Vault::unlock(path.clone(), "rahasia-panjang-1".into()).unwrap();
+        for _ in 0..3 {
+            assert_eq!(putaran(&v), Some(2));
+        }
         assert!(
             report.revoked_teams.is_empty() && !report.warnings.is_empty(),
             "{report:?}"
