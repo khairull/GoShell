@@ -6,6 +6,30 @@ Seluruh perubahan penting untuk **GoShell Linux** (`id.my.elkhair.goshell`) dica
 
 ## [Belum dirilis]
 
+## [0.9.0-linux] — 2026-12-25
+
+### Baru — Sinkron Team: tanya dulu (`team.rs`, `lib/teamSync.ts`, `TeamSync*.svelte`)
+- Bawaannya Mati: perubahan dari team tidak langsung diterapkan. Bilah pemberitahuan dan tanda di menu Team muncul;
+  tombol Lihat menampilkan rinciannya, Nanti menyembunyikan bilah. Periode otomatis bisa dipilih di halaman Team.
+- Mengedit host yang punya pembaruan tertunda menawarkan "Sinkronkan dulu" (hanya team yang mengubah host itu) atau
+  "Tetap edit".
+- Perubahan sendiri yang gagal terkirim (berbagi, kembalikan ke pribadi, peran, keputusan usulan) dicoba lagi otomatis,
+  dan pesannya mengatakan bila belum terkirim.
+- Tiap team disinkronkan terpisah: satu team yang gagal tidak menghentikan team lain, dan pemberitahuan akses team
+  dicabut tetap muncul.
+- Padanan Windows `74282ef` dan `74a134e`.
+
+### Baru — Catatan per host, tahap 1 (`model.rs`, `vault.rs`)
+- Core membaca dan mempertahankan catatan host dari perangkat lain (schema 5). Belum ada antarmuka yang menulisnya.
+  Catatan bersifat pribadi: tidak masuk bundel Team dan tidak terbaca agen AI.
+- Catatan ikut terhapus setiap kali host-nya terhapus, termasuk lewat team atau sinkron dari perangkat lain.
+
+### Diperbaiki — Terminal (`terminal_reply.rs`, `lib/inputHistory.ts`, `TerminalPane.svelte`)
+- Perintah panel CLI dan snippet saat broadcast sampai tepat sekali di setiap tab (dulu berulang sebanyak jumlah tab).
+- Jawaban prompt kata sandi, passphrase, atau OTP tidak lagi masuk riwayat perintah tab.
+- Balasan otomatis terminal (laporan fokus, posisi kursor, warna) tidak lagi dihitung sebagai ketikan pengguna, sehingga
+  tab agen AI tidak dianggap diambil alih saat berpindah jendela.
+
 ## [0.8.9-linux] — 2026-12-21
 
 ### Diperbaiki — Agen AI: perintah beberapa baris & kebocoran shell (`ai/text.rs`, `agent/hub.rs`, `AgentApproval.svelte`)
