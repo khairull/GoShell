@@ -253,14 +253,6 @@ impl Vault {
             h.deleted = true;
             h.updated_at = now_ms();
             let what = format!("{} ({}@{})", h.label, h.username, h.hostname);
-            // Catatan ikut terhapus bersama host-nya
-            for n in data
-                .host_notes
-                .iter_mut()
-                .filter(|n| n.host_id == id && !n.deleted)
-            {
-                n.touch(true);
-            }
             Ok(what)
         })?;
         audit::record("host.delete", &what, "", true);
@@ -1187,12 +1179,39 @@ fn remove<T: Record>(list: &mut [T], id: &str) -> Result<(), CoreError> {
     Ok(())
 }
 
+/// Catatan ikut terhapus bersama host-nya, lewat jalur apa pun host itu dihapus: pengguna sendiri, Ketua, pembubaran
+/// team, pencabutan akses, atau sinkron dari perangkat lain. Host yang belum dikenal di sini tidak dianggap terhapus.
+/// Mengembalikan `true` bila ada catatan yang dihapus.
+fn delete_notes_of_deleted_hosts(d: &mut VaultData) -> bool {
+    if d.host_notes.iter().all(|n| n.deleted) {
+        return false;
+    }
+    let gone: std::collections::HashSet<&str> = d
+        .hosts
+        .iter()
+        .filter(|h| h.deleted)
+        .map(|h| h.id.as_str())
+        .collect();
+    let mut changed = false;
+    for n in d
+        .host_notes
+        .iter_mut()
+        .filter(|n| !n.deleted && gone.contains(n.host_id.as_str()))
+    {
+        n.deleted = true;
+        // Selalu lebih baru dari versi terakhirnya, walau jam perangkat penulisnya lebih cepat
+        n.updated_at = now_ms().max(n.updated_at + 1);
+        changed = true;
+    }
+    changed
+}
+
 /// Record yang sudah dihapus (tombstone) tetap disimpan & disinkron agar penghapusan menyebar ke perangkat
 /// lain — tetapi rahasianya tidak perlu ikut: kosongkan password, private key, passphrase, env, isi snippet,
 /// isi catatan host.
 /// Mengembalikan `true` bila ada yang dibersihkan.
 fn scrub_tombstones(d: &mut VaultData) -> bool {
-    let mut changed = false;
+    let mut changed = delete_notes_of_deleted_hosts(d);
     let mut clear = |s: &mut Option<String>| {
         if let Some(mut v) = s.take() {
             v.zeroize();
@@ -1483,7 +1502,8 @@ fn merge_into(data: &mut VaultData, remote: VaultData) -> SyncOutcome {
     } else if data.db_meta_updated_at > remote.db_meta_updated_at {
         remote_api_outdated = true;
     }
-    let scrubbed = scrub_tombstones(data);
+    let notes_deleted = delete_notes_of_deleted_hosts(data); // remote masih menyimpannya: harus diunggah
+    let scrubbed = scrub_tombstones(data) || notes_deleted;
     SyncOutcome {
         local_changed: results.iter().any(|r| r.0)
             || scrubbed
@@ -1492,6 +1512,7 @@ fn merge_into(data: &mut VaultData, remote: VaultData) -> SyncOutcome {
             || identity_changed
             || api_changed,
         remote_outdated: results.iter().any(|r| r.1)
+            || notes_deleted
             || remote_older_schema
             || remote_needs_identity
             || remote_api_outdated,
@@ -2394,6 +2415,81 @@ pub(crate) mod tests {
             "dari A",
             "penghapusan ikut tersinkron"
         );
+        fs::remove_file(pa).ok();
+        fs::remove_file(pb).ok();
+    }
+
+    /// Host dihapus di perangkat lain (atau oleh team) selagi catatannya ditulis di sini: catatan ikut hilang di semua
+    /// perangkat, dan sinkron berhenti sesudahnya.
+    #[test]
+    fn catatan_host_ikut_hilang_saat_host_dihapus_dari_tempat_lain() {
+        let (pa, pb) = (tmp_path("catatan-hilang-a"), tmp_path("catatan-hilang-b"));
+        let pw = "rahasia-panjang-1";
+        let a = Vault::create(pa.clone(), pw.into()).unwrap();
+        let (h, lain) = (
+            a.upsert_host(sample()).unwrap(),
+            a.upsert_host(sample()).unwrap(),
+        );
+        fs::copy(&pa, &pb).unwrap();
+        let b = Vault::unlock(pb.clone(), pw.into()).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(3));
+        a.delete_host(h.id.clone()).unwrap();
+        b.save_host_note(catatan(&h.id, "rahasia server")).unwrap();
+        b.save_host_note(catatan(&lain.id, "tetap")).unwrap();
+        b.save_host_note(catatan(&h.id, "jam terlalu cepat"))
+            .unwrap();
+        b.mutate(|d| {
+            d.host_notes[2].updated_at = now_ms() + 3_600_000;
+            Ok(())
+        })
+        .unwrap();
+        let kirim = b.encrypted_blob().unwrap();
+        let o = a.merge_remote(kirim).unwrap();
+        assert!(
+            o.local_changed && o.remote_outdated,
+            "penghapusan catatan harus diunggah: {o:?}"
+        );
+        let o = b.merge_remote(a.encrypted_blob().unwrap()).unwrap();
+        assert!(o.local_changed, "{o:?}");
+        for v in [&a, &b] {
+            assert_eq!(v.host_note_counts(), [(lain.id.clone(), 1)].into());
+            assert!(v.read_data(|d| {
+                d.host_notes
+                    .iter()
+                    .filter(|n| n.host_id == h.id)
+                    .all(|n| n.deleted && n.text.is_empty())
+            }));
+        }
+        for (x, y) in [(&a, &b), (&b, &a), (&a, &b)] {
+            let o = x.merge_remote(y.encrypted_blob().unwrap()).unwrap();
+            assert!(
+                !o.local_changed && !o.remote_outdated,
+                "harus tenang: {o:?}"
+            );
+        }
+
+        // Jalur team: host ditandai terhapus langsung di data (merge_team_items, purge_team_local, team_dissolve)
+        a.mutate(|d| {
+            d.hosts
+                .iter_mut()
+                .find(|x| x.id == lain.id)
+                .unwrap()
+                .touch(true);
+            Ok(())
+        })
+        .unwrap();
+        assert!(a.host_note_counts().is_empty());
+
+        // Host yang tidak dikenal bukan host yang terhapus
+        a.mutate(|d| {
+            d.host_notes.push(HostNote {
+                id: "n-x".into(),
+                ..catatan("belum-ada", "x")
+            });
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(a.host_note_counts().len(), 1);
         fs::remove_file(pa).ok();
         fs::remove_file(pb).ok();
     }

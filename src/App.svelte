@@ -76,6 +76,7 @@
   import {
     hasPendingUpdate,
     markTeamDirty,
+    pendingTeams,
     resetTeamSync,
     setTeamRunner,
     syncTeamsManual,
@@ -85,7 +86,7 @@
     teamSync,
     teamSyncWanted,
   } from './lib/teamSync';
-  import { notice as teamNotice, type TeamSyncResult } from './lib/teamSyncPlan';
+  import { notice as teamNotice, teamFailure, type TeamSyncResult } from './lib/teamSyncPlan';
   import CliDictionary from './components/CliDictionary.svelte';
   import ApiClientPage from './components/ApiClientPage.svelte';
   import HelpModal from './components/HelpModal.svelte';
@@ -414,13 +415,14 @@
   // Sinkron Team: saat Mati (tanya dulu) tetap dicek tanpa mengubah data, saat vault dibuka lalu tiap 30 menit;
   // selain itu menurut periode pilihan. Lihat lib/teamSync.ts.
   setTeamRunner(
-    apply => invoke<TeamSyncResult>('team_sync_run', { apply }),
+    (apply, only) => invoke<TeamSyncResult>('team_sync_run', { apply, only: only ?? null }),
     async (r, changed) => {
       if (!unlocked) return;
       if (changed) await refresh();
       if (!r) return;
       const text = teamNotice(r.report);
-      if (text) notify(text, r.report.revokedTeams.length ? 'error' : 'success');
+      const revoked = r.report.revokedTeams.length > 0;
+      if (text) notify(text, revoked ? 'error' : 'success', revoked);
     }
   );
 
@@ -444,10 +446,20 @@
   });
 
   /** false = gagal (sudah diberitahukan). */
-  async function applyTeamUpdates(): Promise<boolean> {
+  /** `only` = terapkan hanya team ini; team lain tetap menunggu persetujuan. */
+  async function applyTeamUpdates(only?: string[]): Promise<boolean> {
     try {
-      const r = await teamApplyPending();
-      if (r && !teamNotice(r.report)) notify('Data team diperbarui.', 'success');
+      const r = await teamApplyPending(only);
+      if (r) {
+        const failure = r.failedTeams.length
+          ? teamFailure(r, await invoke<{ id: string; name: string }[]>('teams_list'), only)
+          : null;
+        if (failure) {
+          notify(failure);
+          return false;
+        }
+        if (!teamNotice(r.report)) notify('Data team diperbarui.', 'success');
+      }
       teamDetails = false;
       return true;
     } catch (e) {
@@ -465,8 +477,13 @@
     const h = editAsk;
     if (!h) return;
     // Gagal: dialog tetap terbuka, supaya data lama tidak diam-diam diedit dan menimpa pembaruan itu
-    if (syncFirst && !(await applyTeamUpdates())) return;
+    // Yang menentukan: pembaruan host ini sudah masuk atau belum (bisa saja yang gagal hanya unggahan sesudahnya)
+    const ok = !syncFirst || (await applyTeamUpdates(pendingTeams(h.id)));
     if (editAsk !== h) return; // dibatalkan, atau vault dikunci selagi menunggu
+    if (syncFirst && hasPendingUpdate(h.id)) {
+      if (ok) notify('Pembaruan team untuk host ini belum diterapkan. Coba lagi.');
+      return;
+    }
     editAsk = null;
     const fresh = hosts.find(x => x.id === h.id);
     if (fresh) editingHost = fresh; // tidak ada lagi: dihapus oleh pembaruan itu
@@ -495,10 +512,21 @@
       .slice(0, 8)
   );
 
-  function notify(text: string, type: 'error' | 'success' = 'error') {
+  /** Pemberitahuan penting yang sedang tampil: pesan berikutnya ditambahkan di belakangnya, tidak menimpanya. */
+  let kept = '';
+
+  function notify(text: string, type: 'error' | 'success' = 'error', keep = false) {
+    if (kept && toast) {
+      text = `${kept} ${text}`;
+      type = 'error';
+    }
+    kept = keep ? text : toast ? kept : '';
     toast = { text, type };
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => (toast = null), 6500);
+    toastTimer = setTimeout(() => {
+      toast = null;
+      kept = '';
+    }, 6500);
   }
 
   function ask(options: Omit<Prompt, 'resolve'>): Promise<boolean> {
@@ -1737,7 +1765,7 @@
         </button>
       </div>
 
-      <TeamSyncBar onapply={() => void applyTeamUpdates()} ondetails={() => (teamDetails = true)} />
+      <TeamSyncBar onapply={ids => void applyTeamUpdates(ids)} ondetails={() => (teamDetails = true)} />
       <main class="workspace-content" class:terminal-page={page === 'terminal'}>
         {#if page === 'hosts'}
           <HostsPage

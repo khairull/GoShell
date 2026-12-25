@@ -4,7 +4,7 @@
   import { teamLater, teamSync } from '../lib/teamSync';
   import { barItems, named, teamSummaryText } from '../lib/teamSyncPlan';
 
-  let { onapply, ondetails }: { onapply: () => void; ondetails: () => void } = $props();
+  let { onapply, ondetails }: { onapply: (teamIds: string[]) => void; ondetails: () => void } = $props();
 
   const items = $derived(barItems($teamSync.pending, $teamSync.snoozed));
   const text = $derived(items.map(c => `${named(c.teamName)}: ${teamSummaryText(c)}`).join('  ·  '));
@@ -15,7 +15,7 @@
   <div class="team-sync-bar" role="status">
     <Users size={15} />
     <span class="text" title={text}>{text}</span>
-    <button class="button primary small" disabled={busy} onclick={onapply}>
+    <button class="button primary small" disabled={busy} onclick={() => onapply(items.map(c => c.teamId))}>
       <RefreshCw size={13} />{busy ? 'Menyinkronkan…' : 'Sinkronkan'}
     </button>
     <button class="button secondary small" disabled={busy} onclick={ondetails}>Lihat</button>

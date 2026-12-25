@@ -445,6 +445,9 @@ pub struct TeamSyncResult {
     pub report: TeamSyncReport,
     pub applied: bool,
     pub changes: Vec<TeamAssetChanges>,
+    /// ID team yang tidak tuntas disinkronkan pada putaran ini (alasannya di `report.warnings`); team lain tetap jalan.
+    /// Bisa juga muncul di `changes`: asetnya sudah digabung, tetapi unggahan sesudahnya gagal.
+    pub failed_teams: Vec<String>,
 }
 
 /// Satu perubahan keanggotaan aset pada team (dipakai untuk pengelolaan massal oleh ketua team).
@@ -3345,90 +3348,28 @@ impl Vault {
     /// Seperti [`Vault::team_sync_all`], dengan pilihan menunda aset. `apply_assets == false`: perubahan aset dari
     /// Ketua/Admin hanya dilaporkan di `changes`, data lokal tidak diubah. Yang tetap berjalan: kirim perubahan
     /// sendiri, usulan & aktivasi anggota, rotasi kunci, daftar anggota, dan pencabutan akses.
+    ///
+    /// Tiap team diproses terpisah: yang gagal dicatat di `failed_teams`, team lain tetap jalan (lihat `team_sync_round`).
     pub async fn team_sync_run(
         self: Arc<Self>,
         account: NextcloudAccount,
         apply_assets: bool,
     ) -> Result<TeamSyncResult, CoreError> {
-        let mut changes: Vec<TeamAssetChanges> = Vec::new();
-        let teams: Vec<TeamMembership> = self.read_data(|d| {
-            d.teams
-                .iter()
-                .filter(|t| {
-                    !t.deleted
-                        && t.provider == "nextcloud"
-                        && t.server.eq_ignore_ascii_case(&account.server)
-                })
-                .cloned()
-                .collect()
-        });
-        if teams.is_empty() {
-            let report = TeamSyncReport {
-                local_changed: false,
-                new_proposals: 0,
-                members_activated: 0,
-                warnings: Vec::new(),
-                revoked_teams: Vec::new(),
-            };
-            return Ok(TeamSyncResult {
-                report,
-                applied: apply_assets,
-                changes,
-            });
-        }
+        let mut result = self.team_sync_round(account, &|_| apply_assets).await?;
+        result.applied = apply_assets;
+        Ok(result)
+    }
 
-        // Hanya cek endpoint /shares/pending bila ada anggota berstatus Pending pada team yang diketuai akun ini
-        let check_pending = teams.iter().any(|t| {
-            t.role == TeamRole::Master
-                && t.members
-                    .iter()
-                    .any(|m| m.status == TeamMemberStatus::Pending)
-        });
-        let shares = ocs_incoming_shares(&account, check_pending).await?;
-        let identity = self.mutate(|d| Ok(ensure_identity(d)))?;
-        let mut report = TeamSyncReport {
-            local_changed: false,
-            new_proposals: 0,
-            members_activated: 0,
-            warnings: Vec::new(),
-            revoked_teams: Vec::new(),
-        };
-
-        for team in teams {
-            match team.role {
-                TeamRole::Master => {
-                    changes.extend(
-                        self.sync_as_master(
-                            &team,
-                            &identity,
-                            &account,
-                            &shares,
-                            apply_assets,
-                            &mut report,
-                        )
-                        .await?,
-                    );
-                }
-                TeamRole::Admin | TeamRole::Member => {
-                    changes.extend(
-                        self.sync_as_member(
-                            &team,
-                            &identity,
-                            &account,
-                            &shares,
-                            apply_assets,
-                            &mut report,
-                        )
-                        .await?,
-                    );
-                }
-            }
-        }
-        Ok(TeamSyncResult {
-            report,
-            applied: apply_assets,
-            changes,
-        })
+    /// Seperti [`Vault::team_sync_run`], tetapi aset hanya diterapkan untuk team di `apply_team_ids`; team lain tetap
+    /// disinkronkan dengan aset ditunda. `changes` berisi keduanya: yang `team_id`-nya ada di `apply_team_ids` sudah
+    /// diterapkan, sisanya masih menunggu. `applied` selalu `false`, karena tidak semuanya diterapkan.
+    pub async fn team_sync_apply_only(
+        self: Arc<Self>,
+        account: NextcloudAccount,
+        apply_team_ids: Vec<String>,
+    ) -> Result<TeamSyncResult, CoreError> {
+        self.team_sync_round(account, &|id| apply_team_ids.iter().any(|x| x == id))
+            .await
     }
 
     /// Keluarkan member: cabut share, hapus kunci/undangan member, rotasi kunci team (epoch+1) untuk member tersisa.
@@ -3802,6 +3743,131 @@ impl Vault {
             .map(|(b, _)| b))
     }
 
+    /// Satu putaran sinkron. Tiap team langsung ditulis ke vault, jadi galat pada satu team tidak boleh menghentikan
+    /// team lain atau membuang laporannya (mis. akses yang dicabut). `Err` hanya bila tidak ada hasil yang perlu
+    /// dilaporkan. Login ditolak atau dibatasi server menghentikan putaran, karena team lain pasti gagal juga.
+    async fn team_sync_round(
+        &self,
+        account: NextcloudAccount,
+        apply: &(dyn Fn(&str) -> bool + Send + Sync),
+    ) -> Result<TeamSyncResult, CoreError> {
+        let mut changes: Vec<TeamAssetChanges> = Vec::new();
+        let teams: Vec<TeamMembership> = self.read_data(|d| {
+            d.teams
+                .iter()
+                .filter(|t| {
+                    !t.deleted
+                        && t.provider == "nextcloud"
+                        && t.server.eq_ignore_ascii_case(&account.server)
+                })
+                .cloned()
+                .collect()
+        });
+        if teams.is_empty() {
+            let report = TeamSyncReport {
+                local_changed: false,
+                new_proposals: 0,
+                members_activated: 0,
+                warnings: Vec::new(),
+                revoked_teams: Vec::new(),
+            };
+            return Ok(TeamSyncResult {
+                report,
+                applied: false,
+                changes,
+                failed_teams: Vec::new(),
+            });
+        }
+
+        // Hanya cek endpoint /shares/pending bila ada anggota berstatus Pending pada team yang diketuai akun ini
+        let check_pending = teams.iter().any(|t| {
+            t.role == TeamRole::Master
+                && t.members
+                    .iter()
+                    .any(|m| m.status == TeamMemberStatus::Pending)
+        });
+        let shares = ocs_incoming_shares(&account, check_pending).await?;
+        let identity = self.mutate(|d| Ok(ensure_identity(d)))?;
+        let mut report = TeamSyncReport {
+            local_changed: false,
+            new_proposals: 0,
+            members_activated: 0,
+            warnings: Vec::new(),
+            revoked_teams: Vec::new(),
+        };
+
+        let mut failed_teams = Vec::new();
+        let mut error: Option<CoreError> = None;
+        let mut stop = false;
+        let mut done = 0;
+        for team in teams {
+            if stop {
+                failed_teams.push(team.id);
+                continue;
+            }
+            let apply_assets = apply(&team.id);
+            let r = match team.role {
+                TeamRole::Master => {
+                    self.sync_as_master(
+                        &team,
+                        &identity,
+                        &account,
+                        &shares,
+                        apply_assets,
+                        &mut report,
+                        &mut changes,
+                    )
+                    .await
+                }
+                TeamRole::Admin | TeamRole::Member => {
+                    self.sync_as_member(
+                        &team,
+                        &identity,
+                        &account,
+                        &shares,
+                        apply_assets,
+                        &mut report,
+                        &mut changes,
+                    )
+                    .await
+                }
+            };
+            match r {
+                Ok(fetched) => {
+                    done += 1;
+                    if !fetched {
+                        failed_teams.push(team.id);
+                    }
+                }
+                Err(e) => {
+                    report.warnings.push(format!("Team {}: {e}", team.name));
+                    failed_teams.push(team.id);
+                    stop = matches!(
+                        e,
+                        CoreError::CloudAuth { .. } | CoreError::RateLimited { .. }
+                    );
+                    if stop || error.is_none() {
+                        error = Some(e);
+                    }
+                }
+            }
+        }
+        let reportable =
+            report.local_changed || report.new_proposals > 0 || report.members_activated > 0;
+        match error {
+            // Aplikasi perlu tahu harus login ulang / menunggu, kecuali ada perubahan yang wajib dilaporkan lebih dulu
+            Some(e) if !reportable && (stop || (done == 0 && changes.is_empty())) => Err(e),
+            _ => Ok(TeamSyncResult {
+                report,
+                applied: false,
+                changes,
+                failed_teams,
+            }),
+        }
+    }
+
+    /// Seperti `sync_as_member`: `changes_out` diisi segera setelah aset digabung, jadi tetap terlapor walau unggahan
+    /// sesudahnya gagal.
     #[allow(clippy::too_many_arguments)]
     async fn sync_as_master(
         &self,
@@ -3811,7 +3877,8 @@ impl Vault {
         shares: &[IncomingShare],
         apply_assets: bool,
         report: &mut TeamSyncReport,
-    ) -> Result<Option<TeamAssetChanges>, CoreError> {
+        changes_out: &mut Vec<TeamAssetChanges>,
+    ) -> Result<bool, CoreError> {
         let mut keys_by_epoch: Vec<(u32, String)> = team
             .prev_team_keys
             .iter()
@@ -4089,6 +4156,7 @@ impl Vault {
             })?;
             report.local_changed = true;
         }
+        changes_out.extend(changes);
 
         let new_hash = bundle_hash(&bundle);
         if prev_hash.as_deref() != Some(new_hash.as_str()) {
@@ -4148,9 +4216,11 @@ impl Vault {
                 )),
             }
         }
-        Ok(changes)
+        Ok(true)
     }
 
+    /// `Ok(false)`: data team tidak terbaca (share belum ditemukan atau berkasnya belum ada), jadi tidak ada yang diterapkan.
+    #[allow(clippy::too_many_arguments)]
     async fn sync_as_member(
         &self,
         team: &TeamMembership,
@@ -4159,7 +4229,8 @@ impl Vault {
         shares: &[IncomingShare],
         apply_assets: bool,
         report: &mut TeamSyncReport,
-    ) -> Result<Option<TeamAssetChanges>, CoreError> {
+        changes_out: &mut Vec<TeamAssetChanges>,
+    ) -> Result<bool, CoreError> {
         let share = shares.iter().find(|s| {
             s.uid_owner.eq_ignore_ascii_case(&team.master_login)
                 && s.file_target.contains(&team.folder_name)
@@ -4182,6 +4253,7 @@ impl Vault {
                 let outbox = t.outbox_share_id.take();
                 Ok(Some((purge_team_local(d, &team.id), outbox)))
             })?;
+            let revoked = purged.is_some();
             match purged {
                 Some((n, outbox)) => {
                     if let Some(sid) = outbox {
@@ -4196,7 +4268,7 @@ impl Vault {
                 }
                 None => report.warnings.push(format!("Folder team '{}' tidak ditemukan di share masuk (mungkin dibubarkan atau Anda dikeluarkan)", team.name)),
             }
-            return Ok(None);
+            return Ok(revoked);
         };
         if team.missing_share_syncs > 0 {
             let _ = self.mutate(|d| {
@@ -4254,7 +4326,17 @@ impl Vault {
 
         // Admin mengunggah seluruh data team: tanpa data Ketua sebagai dasar, jangan kirim apa pun
         if master_bundle.is_none() && team.role == TeamRole::Admin {
-            return Ok(None);
+            report
+                .warnings
+                .push(format!("Data team '{}' belum ada di server", team.name));
+            return Ok(false);
+        }
+
+        let fetched = master_bundle.is_some();
+        if !fetched {
+            report
+                .warnings
+                .push(format!("Data team '{}' belum ada di server", team.name));
         }
 
         // 2. Terapkan data master ke vault lokal (tanpa known_hosts) + siapkan bundle usulan member. Bila aset ditunda,
@@ -4308,6 +4390,8 @@ impl Vault {
             ))
         })?;
 
+        changes_out.extend(changes);
+
         // 3. Unggah `member.goshell` HANYA bila ada usulan baru/berubah (hemat 3× MKCOL + 1× PUT per siklus)
         let prop_hash = bundle_hash(&proposal_bundle);
         let skip_empty_initial = bundle_is_empty(&proposal_bundle) && prev_hash.is_none();
@@ -4336,7 +4420,7 @@ impl Vault {
                 Ok(())
             });
         }
-        Ok(changes)
+        Ok(fetched)
     }
 }
 
@@ -4786,8 +4870,16 @@ mod tests {
             warnings: Vec::new(),
             revoked_teams: Vec::new(),
         };
-        rt.block_on(v.sync_as_member(&team, &identity, &akun, &[], true, &mut report))
-            .unwrap();
+        rt.block_on(v.sync_as_member(
+            &team,
+            &identity,
+            &akun,
+            &[],
+            true,
+            &mut report,
+            &mut Vec::new(),
+        ))
+        .unwrap();
         assert_eq!(v.read_data(|d| d.teams[0].missing_share_syncs), 1);
         assert!(
             report.revoked_teams.is_empty() && !report.warnings.is_empty(),

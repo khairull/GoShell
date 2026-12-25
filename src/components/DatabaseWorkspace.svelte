@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { markTeamDirty, onTeamData, syncTeamsNow } from '../lib/teamSync';
+  import { markTeamDirty, onTeamData, sendTeamChanges } from '../lib/teamSync';
   import { onMount, onDestroy } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   import {
@@ -1391,7 +1391,7 @@
         stripSecrets: canManageShareTeam && shareStripSecrets,
       });
       shareConn = null;
-      await syncTeamsNow().catch(() => {});
+      await sendTeamChanges(selectedShareTeam.id);
       await refresh();
     } catch (err) {
       onerror(errorText(err));
