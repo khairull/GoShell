@@ -52,6 +52,7 @@ async fn known_hosts_tersimpan_di_vault() {
         host_seed: seed,
         authorized: None,
         malicious: false,
+        ..Default::default()
     };
     let port_a = sshd::start(opts(11), 0).await;
     let port_b = sshd::start(opts(12), 0).await;

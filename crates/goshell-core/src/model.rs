@@ -214,7 +214,7 @@ pub struct DbConnection {
 }
 
 /// Isi vault yang dienkripsi (lihat [`VAULT_SCHEMA`]; format sama dengan GoShell Windows & Android).
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct VaultData {
     #[serde(default)]
     pub hosts: Vec<Host>,
@@ -369,6 +369,12 @@ pub fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
+/// Waktu untuk perubahan berikutnya pada record yang terakhir diubah pada `prev`: selalu lebih baru dari `prev`, walau jam
+/// perangkat ini tertinggal dari perangkat yang menulisnya. Kalau tidak, perubahan itu kalah saat sinkron lalu hilang.
+pub fn next_ts(prev: i64) -> i64 {
+    now_ms().max(prev.saturating_add(1))
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SyncOutcome {
     pub local_changed: bool,
@@ -378,6 +384,7 @@ pub struct SyncOutcome {
 pub trait Record: Clone {
     fn id(&self) -> &str;
     fn ts(&self) -> i64;
+    fn set_ts(&mut self, ts: i64);
     fn set_id(&mut self, id: String);
     fn touch(&mut self, deleted: bool);
 }
@@ -387,9 +394,10 @@ macro_rules! impl_record {
         impl Record for $t {
             fn id(&self) -> &str { &self.id }
             fn ts(&self) -> i64 { self.updated_at }
+            fn set_ts(&mut self, ts: i64) { self.updated_at = ts; }
             fn set_id(&mut self, id: String) { self.id = id; }
             fn touch(&mut self, deleted: bool) {
-                self.updated_at = now_ms();
+                self.updated_at = next_ts(self.updated_at);
                 self.deleted = deleted;
             }
         }

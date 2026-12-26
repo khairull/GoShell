@@ -8,6 +8,8 @@
 // memetakan format kanonik ↔ model UI. Field yang tidak dikenal Linux (Assertions, FormFields, OAuth, Extractors, dll.)
 // disimpan di `_raw` lalu ditulis ulang apa adanya agar data dari Windows tidak hilang saat disimpan di Linux.
 
+import { mergeItems } from './mergeEdit.ts';
+
 export type Raw = Record<string, unknown>;
 
 export type KvRow = { key: string; value: string; enabled: boolean; _raw?: Raw };
@@ -310,6 +312,49 @@ export function serializeApiStore(s: UiApiStore): string {
     History: s.history.slice(0, MAX_HISTORY).map(historyToCanonical),
   };
   return JSON.stringify(out);
+}
+
+/** `_raw` bukan suntingan pengguna: setelah disimpan, salinan di layar masih memegang yang lama. */
+const bare = <T>(v: T): T => JSON.parse(JSON.stringify(v, (k, x) => (k === '_raw' ? undefined : x)));
+
+/** Isi request yang bisa disunting di sini, setelah bolak-balik lewat format kanonik (nilai bawaan ikut diseragamkan). */
+export function requestView(r: ApiReq, collection = ''): Raw {
+  return requestToCanonical(bare(requestFromCanonical(requestToCanonical(bare(r), collection))), collection);
+}
+
+/**
+ * Gabungkan perubahan di layar (`mine`) dengan isi vault yang lebih baru (`theirs`). Koleksi hanyalah nama pada tiap
+ * request, jadi yang digabung adalah request per id; koleksi kosong di layar dipertahankan.
+ */
+export function mergeApiStores(base: UiApiStore, mine: UiApiStore, theirs: UiApiStore): UiApiStore {
+  type Row = { req: ApiReq; col: string; key: string };
+  // Id yang sama bisa muncul di dua koleksi (data lama): dibedakan menurut urutannya supaya tidak ada yang hilang
+  const flat = (s: UiApiStore): Row[] => {
+    const seen = new Map<string, number>();
+    return s.collections.flatMap(c =>
+      c.requests.map(req => {
+        const n = seen.get(req.id) ?? 0;
+        seen.set(req.id, n + 1);
+        return { req, col: c.name, key: `${req.id}#${n}` };
+      })
+    );
+  };
+  const collections: ApiCollection[] = mine.collections.map(c => ({ ...c, requests: [] }));
+  for (const { req, col } of mergeItems(flat(base), flat(mine), flat(theirs), r => r.key, r => requestView(r.req, r.col))) {
+    let c = collections.find(x => x.name === col);
+    if (!c) collections.push((c = { id: newId(), name: col, requests: [] }));
+    c.requests.push(req);
+  }
+  const had = new Set(mine.collections.filter(c => c.requests.length).map(c => c.name));
+  return {
+    collections: collections.filter(c => c.requests.length || !had.has(c.name)),
+    environments: mergeItems(base.environments, mine.environments, theirs.environments, e => e.id, e => envToCanonical(bare(e))),
+    history: mergeItems(base.history, mine.history, theirs.history, h => h.id, h => historyToCanonical(bare(h)))
+      .sort((a, b) => b.at - a.at)
+      .slice(0, MAX_HISTORY),
+    activeEnvId: mine.activeEnvId === base.activeEnvId ? theirs.activeEnvId : mine.activeEnvId,
+    rootRaw: theirs.rootRaw,
+  };
 }
 
 /** Entri riwayat baru beserta snapshot request (dipakai Windows untuk membuka ulang request dari riwayat). */

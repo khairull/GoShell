@@ -97,20 +97,10 @@ async fn sqlite_ddl_and_foreign_keys() {
     }
 
     // DDL asli dari sqlite_master, diakhiri `;`
-    let ddl = s
-        .table_ddl("main".into(), "siswa".into())
-        .await
-        .unwrap()
-        .expect("DDL SQLite tersedia");
+    let ddl = s.table_ddl("main".into(), "siswa".into()).await.unwrap();
     assert!(ddl.starts_with("CREATE TABLE siswa"), "{ddl}");
     assert!(ddl.contains("REFERENCES sekolah (kode, cabang)"), "{ddl}");
     assert!(ddl.ends_with(';') && !ddl.ends_with(";;"), "{ddl}");
-    assert_eq!(
-        s.table_ddl("main".into(), "tidak_ada".into())
-            .await
-            .unwrap(),
-        None
-    );
 
     // FK: referensi tanpa kolom tujuan → kolom PRIMARY KEY; FK komposit → dua baris, constraint sama
     let mut rels = s.foreign_keys("main".into()).await.unwrap();

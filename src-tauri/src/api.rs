@@ -395,6 +395,9 @@ pub async fn snippet_save(
     blocking(move || {
         work.check()?;
         let existing = work.vault.snippets().into_iter().find(|s| s.id == id);
+        if !id.is_empty() && existing.is_none() {
+            return Err(ApiError::new("not_found", "Snippet telah dihapus"));
+        }
         work.vault
             .upsert_snippet(Snippet {
                 id,
@@ -512,7 +515,7 @@ pub async fn vault_change_password(
     state: State<'_, Runtime>,
     old_password: String,
     new_password: String,
-) -> ApiResult<()> {
+) -> ApiResult<Value> {
     let _lifecycle = state.lifecycle.lock().await;
     let work = state.work()?;
     if !work.terminals.lock().unwrap().is_empty() || !work.transfers.lock().unwrap().is_empty() {
@@ -524,17 +527,30 @@ pub async fn vault_change_password(
     let old = Zeroizing::new(old_password);
     let new = Zeroizing::new(new_password);
     let _cloud_guard = state.cloud_gate.lock().await;
-    work.vault
+    let providers = crate::cloud::providers(&state.data_dir).await?;
+    // Nama yang sama dengan isi `SyncReport::pushed`
+    let names: Vec<&str> = providers
+        .iter()
+        .map(|p| match p {
+            goshell_core::CloudProvider::Nextcloud { .. } => "GoCloud",
+            goshell_core::CloudProvider::GoogleDrive { .. } => "Google Drive",
+        })
+        .collect();
+    let report = work
+        .vault
         .clone()
-        .change_password_synced(
-            old.to_string(),
-            new.to_string(),
-            crate::cloud::providers(&state.data_dir).await?,
-        )
+        .change_password_synced(old.to_string(), new.to_string(), providers)
         .await
         .map_err(|e| work.error(e))?;
-    crate::hello::forget_file(&state.data_dir).map_err(|_|ApiError::new("hello_reset","Password sudah diganti; konfigurasi Hello lama gagal dihapus. Buka dengan master password baru dan aktifkan ulang Hello."))?;
-    Ok(())
+    // Password sudah terganti: kegagalan di sini dilaporkan, bukan dijadikan galat yang menutupi hasilnya
+    let hello_failed = crate::hello::forget_file(&state.data_dir).is_err();
+    let left: Vec<&str> = names
+        .into_iter()
+        .filter(|n| !report.pushed.iter().any(|p| p == n))
+        .collect();
+    Ok(
+        json!({"localChanged": report.local_changed, "notPushed": left, "helloFailed": hello_failed}),
+    )
 }
 
 #[tauri::command]
@@ -658,10 +674,7 @@ pub async fn sftp_upload(
     let path = if let Some(source) = source {
         let original = std::path::Path::new(&source);
         if fs::symlink_metadata(original)?.file_type().is_symlink() {
-            return Err(ApiError::new(
-                "invalid",
-                "Symlink tidak diunggah",
-            ));
+            return Err(ApiError::new("invalid", "Symlink tidak diunggah"));
         }
         crate::files::local_path(
             &work,
@@ -807,8 +820,26 @@ pub async fn sftp_relay_transfer(
         .filter(|n| !n.is_empty() && *n != "." && *n != "..")
         .ok_or_else(|| ApiError::new("invalid", "Nama berkas/folder sumber tidak valid"))?
         .to_string();
+    // Diperiksa sebelum mengunduh: tujuan yang sudah ada tidak pernah ditimpa
+    if dst_client
+        .list(target_dir.clone())
+        .await
+        .map_err(|e| work.error(e))?
+        .iter()
+        .any(|e| e.name == name)
+    {
+        return Err(ApiError::new(
+            "invalid",
+            format!(
+                "\"{name}\" sudah ada di server tujuan dan tidak ditimpa. Ganti namanya atau pilih folder lain."
+            ),
+        ));
+    }
 
-    let relay_root = state.data_dir.join("sftp-relay").join(uuid::Uuid::new_v4().to_string());
+    let relay_root = state
+        .data_dir
+        .join("sftp-relay")
+        .join(uuid::Uuid::new_v4().to_string());
     fs::create_dir_all(&relay_root)?;
     #[cfg(unix)]
     {
@@ -834,7 +865,7 @@ pub async fn sftp_relay_transfer(
         src_client
             .download_tree(
                 source_path.clone(),
-                local_stage.to_string_lossy().into(),
+                relay_root.to_string_lossy().into(),
                 p_down,
             )
             .await
@@ -858,18 +889,21 @@ pub async fn sftp_relay_transfer(
                 output,
                 last: AtomicU64::new(0),
             });
-            let remote_dest = if target_dir.ends_with('/') {
-                format!("{target_dir}{name}")
-            } else {
-                format!("{target_dir}/{name}")
-            };
             if is_folder {
                 dst_client
-                    .upload_tree(local_stage.to_string_lossy().into(), remote_dest, p_up)
+                    .upload_tree(
+                        local_stage.to_string_lossy().into(),
+                        target_dir.clone(),
+                        p_up,
+                    )
                     .await
             } else {
                 dst_client
-                    .upload_file(local_stage.to_string_lossy().into(), remote_dest, p_up)
+                    .upload_file(
+                        local_stage.to_string_lossy().into(),
+                        target_dir.clone(),
+                        p_up,
+                    )
                     .await
             }
             .map_err(|e| work.error(e))
@@ -1041,7 +1075,12 @@ async fn verify_reveal_password(
         guard.0 = 0;
         guard.1 = None;
     }
-    vault.audit("secret.reveal".into(), target, "Kata sandi ditampilkan".into(), true);
+    vault.audit(
+        "secret.reveal".into(),
+        target,
+        "Kata sandi ditampilkan".into(),
+        true,
+    );
     Ok(())
 }
 
@@ -1052,7 +1091,13 @@ pub async fn vault_reveal_host_password(
     master_password: String,
 ) -> ApiResult<String> {
     let w = state.work()?;
-    verify_reveal_password(&state, w.vault.clone(), master_password, format!("host:{host_id}")).await?;
+    verify_reveal_password(
+        &state,
+        w.vault.clone(),
+        master_password,
+        format!("host:{host_id}"),
+    )
+    .await?;
     let host = w
         .vault
         .hosts()
@@ -1073,7 +1118,13 @@ pub async fn vault_reveal_db_password(
     master_password: String,
 ) -> ApiResult<String> {
     let w = state.work()?;
-    verify_reveal_password(&state, w.vault.clone(), master_password, format!("db:{db_id}")).await?;
+    verify_reveal_password(
+        &state,
+        w.vault.clone(),
+        master_password,
+        format!("db:{db_id}"),
+    )
+    .await?;
     let conn = w
         .vault
         .databases()
@@ -1192,7 +1243,10 @@ pub async fn ssh_import_config(state: State<'_, Runtime>, custom_file: bool) -> 
     };
     let meta = fs::metadata(&path)?;
     if meta.len() > 2 * 1024 * 1024 {
-        return Err(ApiError::new("limit", "Berkas konfigurasi SSH terlalu besar"));
+        return Err(ApiError::new(
+            "limit",
+            "Berkas konfigurasi SSH terlalu besar",
+        ));
     }
     let text = fs::read_to_string(&path)?;
     let blocks = parse_ssh_config_text(&text);

@@ -149,6 +149,7 @@ async fn end_to_end_server_uji() {
             host_seed: 1,
             authorized: Some(client_pub),
             malicious: true,
+            ..Default::default()
         },
         0,
     )
@@ -159,6 +160,7 @@ async fn end_to_end_server_uji() {
             host_seed: 2,
             authorized: None,
             malicious: false,
+            ..Default::default()
         },
         0,
     )
@@ -384,6 +386,43 @@ async fn end_to_end_server_uji() {
         .await,
         Err(CoreError::Cancelled)
     ));
+    // Timpa aman: batal tidak menyentuh file lama, timpa sukses mengganti isi, tanpa sisa file sementara
+    let baru = dir.join("lokal").join("hai.txt");
+    std::fs::write(&baru, "isi baru").unwrap();
+    let batal = Arc::new(P {
+        last: AtomicU64::new(0),
+        cancel: AtomicBool::new(true),
+    });
+    assert!(matches!(
+        c.upload(baru.to_string_lossy().into_owned(), "/proyek".into(), batal)
+            .await,
+        Err(CoreError::Cancelled)
+    ));
+    assert_eq!(
+        std::fs::read_to_string(root.join("proyek").join("hai.txt")).unwrap(),
+        "halo goshell"
+    );
+    assert_eq!(
+        isi_folder(&root.join("proyek")),
+        ["hai.txt", "sub"],
+        "tidak ada sisa file sementara"
+    );
+    c.upload(
+        baru.to_string_lossy().into_owned(),
+        "/proyek".into(),
+        progress(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(root.join("proyek").join("hai.txt")).unwrap(),
+        "isi baru"
+    );
+    assert_eq!(
+        isi_folder(&root.join("proyek")),
+        ["hai.txt", "sub"],
+        "tidak ada sisa file sementara"
+    );
     c.remove("/proyek".into()).await.unwrap();
     assert!(!root.join("proyek").exists());
     eprintln!("[5] SFTP: upload folder 3 MB, list, rename, download, batal, hapus — OK");
@@ -478,6 +517,38 @@ async fn end_to_end_server_uji() {
     std::fs::create_dir(input.join("empty")).unwrap();
     let contents = vec![41u8; 3 * 1024 * 1024];
     std::fs::write(input.join("payload.bin"), &contents).unwrap();
+    std::fs::write(input.join("Kembar"), b"#!").unwrap();
+    // Nama yang hanya beda huruf besar/kecil: sah bila disknya membedakan
+    let twins = !input.join("kembar").exists();
+    if twins {
+        std::fs::write(input.join("kembar"), b"x").unwrap();
+    }
+    #[cfg(unix)]
+    let check_modes = |root: &std::path::Path| {
+        use std::os::unix::fs::PermissionsExt;
+        for (rel, mode) in [
+            ("", 0o755),
+            ("empty", 0o700),
+            ("payload.bin", 0o600),
+            ("Kembar", 0o755),
+        ] {
+            let m = std::fs::metadata(root.join(rel)).unwrap().permissions();
+            assert_eq!(m.mode() & 0o777, mode, "{rel}");
+        }
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        for (rel, mode) in [
+            ("", 0o755),
+            ("empty", 0o700),
+            ("payload.bin", 0o600),
+            ("Kembar", 0o755),
+        ] {
+            std::fs::set_permissions(input.join(rel), std::fs::Permissions::from_mode(mode))
+                .unwrap();
+        }
+    }
     let plan = c
         .prepare_resumable(
             uuid::Uuid::new_v4().to_string(),
@@ -506,6 +577,8 @@ async fn end_to_end_server_uji() {
         contents
     );
     assert!(root.join("resume-input/empty").is_dir());
+    #[cfg(unix)]
+    check_modes(&root.join("resume-input"));
     reconnect.run_resumable(&plan, progress()).await.unwrap();
     let parent = dir.join("resume-download");
     std::fs::create_dir(&parent).unwrap();
@@ -528,6 +601,13 @@ async fn end_to_end_server_uji() {
     ));
     assert!(!parent.join("resume-input").exists());
     let partial = std::path::Path::new(&download.staging).join("payload.bin");
+    // Tulisan terakhir sebelum pembatalan bisa baru sampai ke disk sesaat kemudian
+    for _ in 0..200 {
+        if std::fs::metadata(&partial).unwrap().len() >= 256 * 1024 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
     {
         use std::io::Write;
         std::fs::OpenOptions::new()
@@ -561,6 +641,14 @@ async fn end_to_end_server_uji() {
         std::fs::read(parent.join("resume-input/payload.bin")).unwrap(),
         contents
     );
+    assert_eq!(
+        std::fs::read_dir(parent.join("resume-input"))
+            .unwrap()
+            .count(),
+        3 + usize::from(twins)
+    );
+    #[cfg(unix)]
+    check_modes(&parent.join("resume-input"));
     reconnect.mkdir("/resume-single".into()).await.unwrap();
     let file_plan = reconnect
         .prepare_resumable(
@@ -706,7 +794,18 @@ async fn end_to_end_server_uji() {
         ])
         .spawn()
         .expect("python untuk proxy uji");
-    tokio::time::sleep(std::time::Duration::from_millis(800)).await;
+    // Tunggu sampai benar-benar siap: di komputer yang sibuk Python bisa butuh lebih dari sedetik
+    for p in [socks, http] {
+        for _ in 0..200 {
+            if tokio::net::TcpStream::connect(("127.0.0.1", p))
+                .await
+                .is_ok()
+            {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+    }
     for (kind, pport) in [(ProxyKind::Socks5, socks), (ProxyKind::Http, http)] {
         let mut via = target(port, &client_pem);
         via.proxy = Some(HostProxy {
@@ -792,6 +891,15 @@ async fn end_to_end_server_uji() {
     );
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn isi_folder(dir: &std::path::Path) -> Vec<String> {
+    let mut v: Vec<String> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    v.sort();
+    v
 }
 
 fn free_port() -> u16 {

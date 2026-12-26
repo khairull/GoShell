@@ -7,7 +7,8 @@
 //! - `verify = false` hanya mematikan validasi sertifikat/nama host; tanda tangan handshake tetap
 //!   diperiksa dan koneksi tetap terenkripsi. Lihat docs/RANCANGAN.md §8.3.
 
-use std::sync::{Arc, Once};
+use std::sync::{Arc, Mutex, Once};
+use std::time::{Duration, Instant};
 
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::CryptoProvider;
@@ -42,22 +43,39 @@ pub fn parse_ca(pem: &str) -> Result<Vec<CertificateDer<'static>>, String> {
     Ok(certs)
 }
 
-/// Akar tepercaya: Mozilla + OS + CA kustom.
-pub fn root_store(ca_pem: Option<&str>) -> Result<RootCertStore, String> {
+/// Akar tepercaya: Mozilla + OS. Membaca penyimpanan OS lambat dan diperlukan di setiap permintaan, jadi hasilnya dipakai
+/// ulang sebentar saja: sertifikat yang baru dipasang di OS terbaca tanpa membuka ulang aplikasi.
+fn default_roots() -> Arc<RootCertStore> {
+    static CACHE: Mutex<Option<(Instant, Arc<RootCertStore>)>> = Mutex::new(None);
+    let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, store)) = cache
+        .as_ref()
+        .filter(|(read_at, _)| read_at.elapsed() < Duration::from_secs(60))
+    {
+        return store.clone();
+    }
     let mut store = RootCertStore::empty();
     store.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
     // Penyimpanan OS opsional: di sebagian platform (mis. Android) bisa kosong/tidak terbaca.
     for cert in rustls_native_certs::load_native_certs().certs {
         let _ = store.add(cert);
     }
-    if let Some(pem) = ca_pem {
-        for cert in parse_ca(pem)? {
-            store
-                .add(cert)
-                .map_err(|e| format!("CA (PEM) ditolak: {e}"))?;
-        }
+    let store = Arc::new(store);
+    *cache = Some((Instant::now(), store.clone()));
+    store
+}
+
+/// Akar tepercaya bawaan + CA kustom.
+pub fn root_store(ca_pem: Option<&str>) -> Result<Arc<RootCertStore>, String> {
+    let roots = default_roots();
+    let Some(pem) = ca_pem else { return Ok(roots) };
+    let mut store = RootCertStore::clone(&roots);
+    for cert in parse_ca(pem)? {
+        store
+            .add(cert)
+            .map_err(|e| format!("CA (PEM) ditolak: {e}"))?;
     }
-    Ok(store)
+    Ok(Arc::new(store))
 }
 
 /// `ClientConfig` untuk satu koneksi.

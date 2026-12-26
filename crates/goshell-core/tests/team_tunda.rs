@@ -182,6 +182,9 @@ async fn team_tunda_tanpa_kehilangan_data() {
         vault("member2"),
         vault("member3"),
     );
+    for v in [&anggota, &lain] {
+        v.set_missing_share_interval(std::time::Duration::ZERO); // pencabutan diuji tanpa jeda
+    }
 
     let team = ketua
         .clone()

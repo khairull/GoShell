@@ -411,10 +411,14 @@ pub async fn cloud_disconnect(state: State<'_, Runtime>) -> ApiResult<()> {
 }
 
 #[tauri::command]
-pub async fn cloud_sync(state: State<'_, Runtime>) -> ApiResult<Value> {
+pub async fn cloud_sync(state: State<'_, Runtime>, provider: Option<String>) -> ApiResult<Value> {
     let _guard = state.cloud_gate.lock().await;
     let w = state.work()?;
-    let list = providers(&state.data_dir).await?;
+    let mut list = providers(&state.data_dir).await?;
+    // Tombol khusus Drive: akun lain yang bermasalah tidak boleh menggagalkannya
+    if provider.as_deref() == Some("google") {
+        list.retain(|p| matches!(p, CloudProvider::GoogleDrive { .. }));
+    }
     if list.is_empty() {
         return Err(ApiError::new(
             "not_connected",

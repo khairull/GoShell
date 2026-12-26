@@ -793,7 +793,7 @@
     <div class="large-icon"><Users size={30} /></div>
     <h2>Belum Ada Team Aktif</h2>
     <p>
-      Terhubung sebagai <strong>{cloudLogin}</strong> ({cloudServer}). Buat team baru sebagai Ketua atau masukkan kode undangan dari Ketua/Admin.
+      Terhubung sebagai <strong>{cloudLogin}</strong> ({cloudServer}). Buat team baru sebagai Ketua atau masukkan kode undangan dari Ketua.
     </p>
     <div class="row-actions">
       <button class="button secondary" onclick={() => (dialog = 'join')}>Masukkan Kode Undangan</button>
@@ -862,7 +862,7 @@
             >
               <Plus size={14} /> {canManage ? 'Tambah Aset' : 'Usulkan Aset'}
             </button>
-            {#if canManage}
+            {#if activeTeam.role === 'master'}
               <button
                 class="button small secondary"
                 onclick={() => {
@@ -1236,7 +1236,7 @@
                       <td><span class="badge neutral">Menunggu Gabung</span></td>
                       <td>
                         <div class="row-actions">
-                          {#if canManage}
+                          {#if activeTeam.role === 'master'}
                             <button
                               class="button small secondary"
                               disabled={busy}
@@ -1244,6 +1244,8 @@
                             >
                               <KeyRound size={13} /> Kode Baru
                             </button>
+                          {/if}
+                          {#if canManage}
                             <button
                               class="icon-button danger-text"
                               aria-label="Batalkan undangan"
@@ -1402,7 +1404,7 @@
 {#if dialog === 'join'}
   <Modal
     title="Gabung ke Team"
-    subtitle="Masukkan kode undangan terenkripsi yang diberikan oleh Ketua atau Admin Team."
+    subtitle="Masukkan kode undangan terenkripsi yang diberikan oleh Ketua Team."
     onclose={() => (dialog = null)}
   >
     <form onsubmit={joinTeam}>

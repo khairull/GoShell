@@ -41,13 +41,13 @@ test('toJsonRows serializes rows as keyed JSON objects', () => {
   ]);
 });
 
-test('toSqlInsert escapes quotes, preserves numbers, and handles NULL', () => {
-  const sql = toSqlInsert('users', ['id', 'name', 'zip', 'bio'], [
+test('toSqlInsert escapes quotes, quotes numbers, and handles NULL', () => {
+  const sql = toSqlInsert('postgres', 'users', ['id', 'name', 'zip', 'bio'], [
     ['42', "O'Reilly", '00123', null],
   ]);
   assert.equal(
     sql,
-    `INSERT INTO users ("id", "name", "zip", "bio") VALUES (42, 'O''Reilly', '00123', NULL);`
+    `INSERT INTO users ("id", "name", "zip", "bio") VALUES ('42', 'O''Reilly', '00123', NULL);`
   );
 });
 

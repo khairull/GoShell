@@ -6,7 +6,7 @@ Seluruh perubahan penting untuk **GoShell Linux** (`id.my.elkhair.goshell`) dica
 
 ## [Belum dirilis]
 
-## [0.9.0-linux] — 2026-12-25
+## [0.9.0-linux] — 2026-12-26
 
 ### Baru — Sinkron Team: tanya dulu (`team.rs`, `lib/teamSync.ts`, `TeamSync*.svelte`)
 - Bawaannya Mati: perubahan dari team tidak langsung diterapkan. Bilah pemberitahuan dan tanda di menu Team muncul;
@@ -31,6 +31,53 @@ Seluruh perubahan penting untuk **GoShell Linux** (`id.my.elkhair.goshell`) dica
 - Jawaban prompt kata sandi, passphrase, atau OTP tidak lagi masuk riwayat perintah tab.
 - Balasan otomatis terminal (laporan fokus, posisi kursor, warna) tidak lagi dihitung sebagai ketikan pengguna, sehingga
   tab agen AI tidak dianggap diambil alih saat berpindah jendela.
+- Layar yang ditinggalkan sesi terputus (termasuk vim atau htop) tidak tertimpa sesi penggantinya. Sambung ulang otomatis
+  hanya untuk gangguan koneksi; login yang ditolak tidak diulang.
+- Dialog OTP tertutup sendiri bila sesinya sudah berakhir.
+
+### Diperbaiki — Suntingan & perubahan dari perangkat lain (`lib/mergeEdit.ts`, `lib/drafts.ts`)
+- Editor host, koneksi database, snippet, tunnel, dan API Client hanya menimpa isian yang Anda ubah; perubahan yang masuk
+  lewat sinkron selagi editor terbuka tetap dipertahankan. Kueri tersimpan dan riwayat SQL digabung, bukan ditimpa.
+- Suntingan yang belum disimpan (host, database, tunnel, snippet, berkas SFTP, SQL, request API) tidak hilang saat vault
+  dikunci. Password tidak ikut disimpan, dan semuanya hanya di memori.
+- Editor teks SFTP bertanya dulu bila berkas di server berubah sejak dibuka.
+
+### Diperbaiki — Database (`db.rs`, `databases.rs`, `DatabaseWorkspace.svelte`)
+- Editan dan impor tabel disimpan utuh atau tidak sama sekali.
+- Perintah berhenti bila gagal pindah database, dan PostgreSQL disambungkan ulang ke database yang dipilih, sehingga
+  perintah tidak lagi bisa mengenai database lain.
+- Dump SQL memakai DDL dan literal dari server; nilai dikutip menurut aturan tiap engine. Kolom generated/computed
+  dilewati dan nilai kolom identity dipertahankan, sehingga hasilnya bisa dipulihkan.
+- Primary key kini benar-benar dikenali: tabel dengan kolom JSON, BLOB, atau FLOAT bisa disunting dan dihapus barisnya.
+  Sel biner yang ditampilkan tidak utuh tidak bisa disunting. Angka untuk kolom BIT MySQL/MariaDB tersimpan benar.
+- Tabel di schema bernama `main` atau `default` tidak lagi tertukar dengan tabel senama di schema lain saat disunting,
+  diimpor, difilter, atau di-dump. Kunci yang tidak ikut tampil di hasil tidak dipakai untuk mencari baris.
+- Tambah kolom di SQL Server berhasil.
+- Menyunting sel berisi beberapa baris tidak lagi menggabungkan barisnya. Dump SQL selalu memakai filter yang sama dengan
+  baris di layar. Kolom SQLite tanpa tipe bisa disunting dan difilter lagi, dan angkanya tetap tersimpan sebagai angka.
+- Baris tabel yang tabnya ditutup atau gagal dimuat tidak tertinggal di bawah nama tabel lain; editan yang belum disimpan
+  ditanyakan dulu sebelum dibuang.
+- Perintah satu sesi berjalan bergiliran. Pindah database di PostgreSQL tidak membatalkan transaksi yang masih terbuka.
+
+### Diperbaiki — SFTP, vault, Team, API Client
+- Transfer langsung antarserver (berkas dan folder) kini berhasil; dulu selalu gagal karena jalur tujuannya salah.
+  Izin berkas asal dipertahankan, tujuan yang sudah ada tidak ditimpa, dan transfernya tetap terlihat serta bisa dibatalkan.
+- Unggah dan unduh mempertahankan izin berkas: kunci rahasia tidak menjadi terbaca pengguna lain dan skrip tetap bisa
+  dijalankan. Folder yang diunggah tidak lagi tertutup untuk pengguna lain (dulu selalu 0700).
+- Folder berisi nama yang hanya beda huruf besar/kecil bisa diunduh bila disk membedakannya.
+- Editor teks SFTP mempertahankan akhir baris berkas (CRLF tidak lagi berubah menjadi LF).
+- Suntingan berkas yang belum disimpan hanya bisa dilanjutkan setelah tersambung ke host asalnya, dan tidak terbuang bila
+  sambungannya hilang. Beberapa suntingan sekaligus tetap tersimpan.
+- Log sesi yang masih terbuka diberi waktu selesai saat vault dikunci.
+- Unggahan ditulis ke berkas sementara lalu diganti nama: berkas lama tetap utuh bila transfer putus.
+- Ganti master password dibatalkan utuh di semua penyedia cloud bila salah satu unggahan gagal, atau disusulkan pada
+  sinkron berikutnya. Selama ada salinan cloud yang masih memakai password lama, peringatan tetap tampil dan sinkronnya
+  dicoba lagi tiap 30 detik. Salinan yang tertinggal tetap terbaca walau password diganti lebih dari sekali.
+- Hanya Ketua yang bisa mengundang anggota team. Penggabungan perubahan team diperbarui mengikuti core Windows.
+- Header rahasia dan isi request API Client tidak ikut dikirim bila server mengalihkan ke host lain. Menyimpan request
+  hanya menimpa bagian yang diubah, dan mengikuti koleksi yang diganti nama di perangkat lain. Bila penyimpanan ke vault
+  gagal, isinya tetap ada saat pindah halaman dan disimpan lagi sesudahnya.
+- Padanan Windows `74a134e..fc28c3d`.
 
 ## [0.8.9-linux] — 2026-12-21
 

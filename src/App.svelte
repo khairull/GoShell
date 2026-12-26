@@ -111,6 +111,8 @@
   import type { AgentOpenTab, AgentView, ApprovalRequest } from './lib/agent';
   import logo from './assets/logo.png';
   import { defaultPreferences, errorText } from './lib/types';
+  import { drafts } from './lib/drafts';
+  import { mergeEdit } from './lib/mergeEdit';
   import type {
     ApiError,
     AppStatus,
@@ -310,6 +312,13 @@
   }
 
   let cloudBusy = $state(false);
+  /** Penyedia yang salinannya masih memakai master password lama. Dicoba disamakan terus sampai berhasil. */
+  let oldKeyClouds = $state.raw<string[]>([]);
+  $effect(() => {
+    if (!unlocked || !oldKeyClouds.length) return;
+    const timer = setInterval(() => void syncCloud(false), 30_000);
+    return () => clearInterval(timer);
+  });
   let cloudMessage = $state('Cloud belum disinkronkan');
   let lastSync = $state(0);
   let accountInfo = $state<{
@@ -372,15 +381,19 @@
   async function syncCloud(manual = true) {
     if (cloudBusy || !unlocked) return;
     cloudBusy = true;
+    const behind = oldKeyClouds;
     try {
       const account = await invoke<{ connected: boolean; nextcloudConnected?: boolean }>('cloud_status');
       if (!account.connected) {
         cloudMessage = 'Cloud belum terhubung';
+        oldKeyClouds = []; // akunnya sudah diputus: tidak ada lagi salinan yang harus disamakan
         if (manual) page = 'account';
         return;
       }
       cloudMessage = 'Menyinkronkan…';
       const cloud = await invoke<{ localChanged: boolean }>('cloud_sync');
+      // Sinkron yang dimulai sebelum password diganti tidak dihitung
+      if (oldKeyClouds === behind) oldKeyClouds = [];
       let teamError: unknown = null;
       if (account.nextcloudConnected) {
         // Tombol sync: team ikut dicek sekarang juga, dan bilah yang dipilih "Nanti" muncul lagi. Perubahan sendiri
@@ -582,12 +595,36 @@
     void refreshAccountInfo();
   }
 
+  /** Buka lagi editor yang terpotong saat vault dikunci. */
+  function resumeDrafts() {
+    if (drafts.host) {
+      const id = drafts.host.base?.id;
+      const h = id ? hosts.find(x => x.id === id) : null;
+      if (h === undefined) drafts.host = null; // sudah dihapus dari perangkat lain
+      else editingHost = h;
+    }
+    const s = drafts.snippet;
+    if (s) {
+      drafts.snippet = null;
+      snippetId = s.id;
+      snippetLabel = s.label;
+      snippetCommand = s.command;
+      snippetHostId = s.hostId;
+      snippetOriginal = s.original;
+      page = 'snippets';
+      dialog = 'snippet';
+    } else if (drafts.database) page = 'database';
+    else if (drafts.sftp.length) page = 'sftp';
+    else if (drafts.forward) page = 'forwards';
+  }
+
   async function afterHello() {
     await refresh();
     status = await invoke('app_status');
     unlocked = true;
     page = 'hosts';
     authError = '';
+    resumeDrafts();
   }
 
   async function authenticate(e: SubmitEvent) {
@@ -609,6 +646,7 @@
       status = await invoke('app_status');
       unlocked = true;
       page = 'hosts';
+      resumeDrafts();
     } catch (e) {
       authError = errorText(e);
       try {
@@ -624,6 +662,8 @@
   async function lock() {
     try {
       await invoke('vault_lock');
+      if (dialog === 'snippet' && snippetCommand.trim())
+        drafts.snippet = { id: snippetId, label: snippetLabel, command: snippetCommand, hostId: snippetHostId, original: snippetOriginal };
       tabs = [];
       agentViews = [];
       approvals = [];
@@ -1031,7 +1071,11 @@
     }
   }
 
+  /** Isi snippet saat dibuka: pembanding bila sinkron mengubahnya selagi diedit. */
+  let snippetOriginal: { label: string; command: string } | null = null;
+
   function editSnippet(snippet?: Snippet) {
+    snippetOriginal = snippet ? { label: snippet.label, command: snippet.command } : null;
     snippetId = snippet?.id ?? '';
     snippetLabel = snippet?.label ?? '';
     snippetCommand = snippet?.command ?? '';
@@ -1043,7 +1087,13 @@
     e.preventDefault();
     snippetBusy = true;
     try {
-      const saved = await invoke<Snippet>('snippet_save', { id: snippetId, label: snippetLabel, command: snippetCommand });
+      let fields = { label: snippetLabel, command: snippetCommand };
+      if (snippetId && snippetOriginal) {
+        const latest = (await invoke<Snippet[]>('snippets_list')).find(s => s.id === snippetId);
+        if (!latest) throw new Error('Snippet ini sudah dihapus dari perangkat lain.');
+        fields = mergeEdit(snippetOriginal, fields, { label: latest.label, command: latest.command });
+      }
+      const saved = await invoke<Snippet>('snippet_save', { id: snippetId, ...fields });
       markTeamDirty();
       if (saved?.id) setSnippetHostScope(saved.id, snippetHostId);
       await refresh();
@@ -1184,14 +1234,28 @@
       notify('Konfirmasi password baru belum sama.');
       return;
     }
+    if (oldKeyClouds.length) {
+      notify(`Salinan di ${oldKeyClouds.join(' dan ')} masih memakai password sebelumnya. Sinkronkan dulu sampai berhasil.`);
+      return;
+    }
     changingPassword = true;
     try {
-      await invoke('vault_change_password', { oldPassword, newPassword });
+      const r = await invoke<{ localChanged: boolean; notPushed: string[]; helloFailed: boolean } | null>('vault_change_password', { oldPassword, newPassword });
       window.dispatchEvent(new Event('goshell:hello-changed'));
       dialog = null;
-      notify('Master password berhasil diganti.', 'success');
+      if (r?.helloFailed)
+        notify(`Password sudah diganti, tetapi konfigurasi Keyring lama gagal dihapus. Buka dengan master password baru lalu aktifkan ulang.`);
+      else if (!r?.notPushed.length) notify('Master password berhasil diganti.', 'success');
+      if (r?.notPushed.length) {
+        // Kunci lama hanya diingat selama vault terbuka: samakan sekarang, jangan menunggu sinkron berikutnya
+        oldKeyClouds = r.notPushed;
+        void syncCloud(false);
+      }
+      if (r?.localChanged) await refresh();
     } catch (e) {
       notify(errorText(e));
+      // Penggantian yang dibatalkan tetap bisa sudah menggabung perubahan dari cloud
+      if (unlocked) await refresh().catch(() => {});
     } finally {
       oldPassword = '';
       newPassword = '';
@@ -1765,6 +1829,15 @@
         </button>
       </div>
 
+      {#if oldKeyClouds.length}
+        <div class="notice warning" role="alert">
+          <span style="flex:1">
+            Master password sudah diganti, tetapi salinan di <strong>{oldKeyClouds.join(' dan ')}</strong> masih memakai password lama.
+            Sedang dicoba disamakan; jangan kunci vault dulu. Bila tetap gagal, pulihkan di halaman Akun dengan mengisi password lama.
+          </span>
+          <button class="button small primary" disabled={cloudBusy} onclick={() => void syncCloud()}>Coba sekarang</button>
+        </div>
+      {/if}
       <TeamSyncBar onapply={ids => void applyTeamUpdates(ids)} ondetails={() => (teamDetails = true)} />
       <main class="workspace-content" class:terminal-page={page === 'terminal'}>
         {#if page === 'hosts'}

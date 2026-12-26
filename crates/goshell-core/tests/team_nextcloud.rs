@@ -120,6 +120,7 @@ async fn team_nextcloud_end_to_end() {
         "member1-password-1".into(),
     )
     .unwrap();
+    v_m1.set_missing_share_interval(std::time::Duration::ZERO); // pencabutan diuji tanpa jeda
     let v_m2 = Vault::create(
         dir.join("m2.goshell").to_string_lossy().into(),
         "member2-password-1".into(),
