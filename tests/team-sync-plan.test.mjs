@@ -9,7 +9,9 @@ import {
   normalize,
   notice,
   parseSnoozed,
+  sentText,
   summary,
+  teamFailure,
   teamSummaryText,
 } from '../src/lib/teamSyncPlan.ts';
 
@@ -100,7 +102,7 @@ test('sinkron team: tanya dulu menahan pembaruan, Nanti, lalu Sinkronkan menerap
   const calls = [];
   const runner = async apply => {
     calls.push(apply);
-    return { report: { ...report, localChanged: apply }, applied: apply, changes: perubahan };
+    return { report: { ...report, localChanged: apply }, applied: apply, changes: perubahan, failedTeams: [] };
   };
   assert.equal(get(s.teamSync).minutes, 0, 'bawaan Mati (tanya dulu)');
   await s.runTeamSync(runner);
@@ -112,7 +114,7 @@ test('sinkron team: tanya dulu menahan pembaruan, Nanti, lalu Sinkronkan menerap
   assert.equal(barItems(get(s.teamSync).pending, get(s.teamSync).snoozed).length, 0, 'Nanti menyembunyikan bilah');
   await s.runTeamSync(runner);
   assert.equal(barItems(get(s.teamSync).pending, get(s.teamSync).snoozed).length, 0, 'pembaruan sama tetap disembunyikan');
-  await s.teamApplyPending(runner);
+  await s.teamApplyPending(undefined, runner);
   const st = get(s.teamSync);
   assert.deepEqual(calls, [false, false, true]);
   assert.equal(st.pending.length, 0);
@@ -152,7 +154,7 @@ test('sinkron team: perubahan sendiri dikirim tanpa menunggu periode, dan diulan
     async apply => {
       calls.push(apply);
       if (gagal) throw { code: 'network' };
-      return { report: { ...report, localChanged }, applied: apply, changes: [] };
+      return { report: { ...report, localChanged }, applied: apply, changes: [], failedTeams: [] };
     },
     (r, changed) => void after.push([r !== null, changed])
   );
@@ -195,6 +197,109 @@ test('sinkron team: tombol sync melaporkan galat, kecuali akun belum terhubung',
   assert.equal(await s.syncTeamsManual(), null);
   galat = { code: 'network' };
   assert.equal(await s.syncTeamsManual(), galat);
+  s.setTeamRunner(null);
+  s.resetTeamSync();
+});
+
+test('sinkron team: Sinkronkan untuk satu team tidak menerapkan team lain', async () => {
+  const s = await import('../src/lib/teamSync.ts');
+  const { get } = await import('svelte/store');
+  s.resetTeamSync();
+  s.setTeamSyncMinutes(0);
+  const isi = id => ({
+    teamId: id,
+    teamName: id,
+    fromAdmin: false,
+    apiChanged: false,
+    fingerprint: `f-${id}`,
+    items: [{ kind: 'host', recordId: `h-${id}`, label: id, change: 'updated' }],
+  });
+  const report = { localChanged: false, newProposals: 0, membersActivated: 0, warnings: [], revokedTeams: [] };
+  const calls = [];
+  let isiAda = ['a', 'b'];
+  let gagal = [];
+  s.setTeamRunner(async (apply, only) => {
+    calls.push([apply, only]);
+    return { report, applied: apply && !only, changes: isiAda.map(isi), failedTeams: gagal };
+  });
+  await s.syncTeamsNow();
+  assert.deepEqual(s.pendingTeams('h-a'), ['a']);
+  s.teamLater();
+  await s.teamApplyPending(['a']);
+  assert.deepEqual(calls.at(-1), [true, ['a']]);
+  const st = get(s.teamSync);
+  assert.deepEqual(st.pending.map(c => c.teamId), ['b']);
+  assert.deepEqual(st.recent.changes.map(c => c.teamId), ['a']);
+  assert.deepEqual(st.snoozed, { b: 'f-b' }, "'Nanti' team lain tetap berlaku");
+  // Team b gagal sebelum datanya terbaca: yang tadinya menunggu tetap menunggu, termasuk "Nanti"-nya
+  isiAda = ['a'];
+  gagal = ['b'];
+  await s.teamApplyPending(['a']);
+  assert.deepEqual(get(s.teamSync).pending.map(c => c.teamId), ['b']);
+  assert.deepEqual(get(s.teamSync).snoozed, { b: 'f-b' });
+  // Sudah digabung, hanya unggahannya yang gagal: tidak lagi menunggu
+  isiAda = ['a', 'b'];
+  await s.teamApplyPending(['b']);
+  assert.deepEqual(get(s.teamSync).pending.map(c => c.teamId), ['a']);
+  gagal = [];
+  s.setTeamSyncMinutes(15);
+  await s.teamApplyPending(['a']);
+  assert.deepEqual(calls.at(-1), [true, undefined], 'otomatis: semua team diterapkan');
+  assert.equal(get(s.teamSync).pending.length, 0);
+  s.setTeamSyncMinutes(0);
+  s.setTeamRunner(null);
+  s.resetTeamSync();
+});
+
+test('sinkron team: perubahan sendiri yang gagal terkirim diulang, dan pesannya jujur', async () => {
+  const s = await import('../src/lib/teamSync.ts');
+  s.resetTeamSync();
+  s.setTeamSyncMinutes(0);
+  let gagal = false;
+  let warnings = [];
+  let failedTeams = [];
+  const report = { localChanged: false, newProposals: 0, membersActivated: 0, revokedTeams: [] };
+  s.setTeamRunner(async apply => {
+    if (gagal) throw { code: 'network' };
+    return { report: { ...report, warnings }, applied: apply, changes: [], failedTeams };
+  });
+  assert.equal(await s.sendTeamChanges('a'), true);
+  assert.equal(s.teamSyncWanted(), false);
+  gagal = true;
+  assert.equal(await s.sendTeamChanges('a'), false);
+  assert.equal(s.teamSyncWanted(), true, 'dicoba lagi pada detak berikutnya');
+  gagal = false;
+  await s.syncTeamsNow();
+  assert.equal(s.teamSyncWanted(), false);
+  // Sebagian team gagal: galat sungguhan diulang segera, share yang belum ditemukan menunggu jadwal biasa
+  failedTeams = ['a'];
+  warnings = ['Team Infra: jaringan putus'];
+  assert.equal(await s.sendTeamChanges('b'), true, 'team tujuannya berhasil');
+  assert.equal(await s.sendTeamChanges('a'), false);
+  assert.equal(s.teamSyncWanted(), true);
+  assert.match(String((await s.syncTeamsManual())?.message), /jaringan putus/);
+  const nama = [{ id: 'a', name: 'Infra' }];
+  const hasil = await s.syncTeamsNow();
+  assert.equal(teamFailure(hasil, nama), 'Sinkron gagal: Team Infra: jaringan putus');
+  assert.equal(teamFailure(hasil, nama, ['b']), null);
+  warnings = [];
+  failedTeams = [];
+  await s.syncTeamsNow();
+  failedTeams = ['a'];
+  warnings = ["Folder team 'Infra' tidak ditemukan di share masuk"];
+  assert.equal(await s.sendTeamChanges('a'), false);
+  assert.equal(s.teamSyncWanted(), false, 'hitungan menuju pencabutan tidak dipercepat');
+  failedTeams = ['a', 'b'];
+  warnings = ['Team Lain: jaringan putus', "Folder team 'Infra' tidak ditemukan di share masuk"];
+  assert.equal(await s.sendTeamChanges('b'), false);
+  assert.equal(s.teamSyncWanted(), false, 'juga bila team lain gagal pada putaran yang sama');
+  warnings = ["Folder team 'Infra' tidak ditemukan di share masuk"];
+  assert.equal(await s.syncTeamsManual(), null);
+  assert.equal(sentText('1 host ditambahkan dan disinkronkan.', true), '1 host ditambahkan dan disinkronkan.');
+  assert.equal(
+    sentText('1 host ditambahkan dan disinkronkan.', false),
+    '1 host ditambahkan. Belum terkirim ke team; dicoba lagi otomatis.'
+  );
   s.setTeamRunner(null);
   s.resetTeamSync();
 });

@@ -46,6 +46,15 @@ fn local_stamp(m: &std::fs::Metadata) -> FileStamp {
             .and_then(|d| u64::try_from(d.as_nanos()).ok()),
     }
 }
+fn local_mode(_m: &std::fs::Metadata) -> Option<u32> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        Some(_m.permissions().mode() & 0o777)
+    }
+    #[cfg(not(unix))]
+    None
+}
 fn remote_stamp(m: &FileAttributes) -> Result<FileStamp, CoreError> {
     if m.permissions.map(|v| v & 0o170000) != Some(0o100000) {
         return Err(bad("Sumber/parsial harus berkas biasa tanpa symlink"));
@@ -93,8 +102,14 @@ impl ResumePlan {
                 .iter()
                 .chain(self.files.iter().map(|f| &f.relative))
             {
-                if !paths.insert(rel.to_uppercase()) {
-                    return Err(bad("Nama item bertabrakan pada filesystem Windows"));
+                // Selain Windows, disk tujuan sudah diperiksa `reject_name_clash`
+                let name = if cfg!(windows) {
+                    rel.to_uppercase()
+                } else {
+                    rel.clone()
+                };
+                if !paths.insert(name) {
+                    return Err(bad("Nama item bertabrakan pada disk tujuan"));
                 }
             }
         }
@@ -134,9 +149,20 @@ fn child(root: &str, rel: &str, local: bool) -> String {
         join(root, rel)
     }
 }
-async fn local_open(path: &Path, write: bool, exists: bool) -> Result<tokio::fs::File, CoreError> {
+async fn local_open(
+    path: &Path,
+    write: bool,
+    exists: bool,
+    _mode: Option<u32>,
+) -> Result<tokio::fs::File, CoreError> {
     let mut o = std::fs::OpenOptions::new();
     o.read(true).write(write).create_new(write && !exists);
+    // Izin asal ikut (dikurangi umask); pemilik tetap boleh menulis supaya transfer bisa dilanjutkan
+    #[cfg(unix)]
+    if let Some(mode) = _mode {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.mode(mode & 0o777 | 0o600);
+    }
     #[cfg(windows)]
     {
         use std::os::windows::fs::OpenOptionsExt;
@@ -315,16 +341,16 @@ impl SftpClient {
                 let mut plan = tree::Plan::default();
                 self.scan_remote(&source, "", 0, &mut plan, p.as_ref())
                     .await?;
+                tree::reject_name_clash(&plan, target.parent().unwrap())?;
                 directories = plan.dirs;
                 for (rel, _) in plan.files {
+                    let m = self
+                        .sftp
+                        .symlink_metadata(join(&source, &rel))
+                        .await
+                        .map_err(err)?;
                     files.push(PlannedFile {
-                        stamp: remote_stamp(
-                            &self
-                                .sftp
-                                .symlink_metadata(join(&source, &rel))
-                                .await
-                                .map_err(err)?,
-                        )?,
+                        stamp: remote_stamp(&m)?,
                         relative: rel,
                     });
                 }
@@ -360,23 +386,32 @@ impl SftpClient {
         plan.validate()?;
         Ok(plan)
     }
-    async fn source_matches(&self, plan: &ResumePlan, file: &PlannedFile) -> Result<(), CoreError> {
+    /// Memastikan sumber belum berubah; hasilnya izin sumber saat ini.
+    async fn source_matches(
+        &self,
+        plan: &ResumePlan,
+        file: &PlannedFile,
+    ) -> Result<Option<u32>, CoreError> {
+        let mode;
         let source = child(&plan.source, &file.relative, plan.upload);
         let stamp = if plan.upload {
             let m = std::fs::symlink_metadata(source)?;
             if !m.is_file() || !tree::ordinary(&m) {
                 return Err(bad("Jenis sumber lokal berubah"));
             }
+            mode = local_mode(&m);
             local_stamp(&m)
         } else {
-            remote_stamp(&self.sftp.symlink_metadata(source).await.map_err(err)?)?
+            let m = self.sftp.symlink_metadata(source).await.map_err(err)?;
+            mode = m.permissions.map(|v| v & 0o777);
+            remote_stamp(&m)?
         };
         if stamp != file.stamp {
             return Err(bad(
                 "Identitas sumber berubah (ukuran/waktu). Mulai transfer baru.",
             ));
         }
-        Ok(())
+        Ok(mode)
     }
     pub async fn run_resumable(
         &self,
@@ -442,7 +477,8 @@ impl SftpClient {
                         if committed {
                             return Err(bad("Tujuan akhir tidak lengkap"));
                         }
-                        std::fs::create_dir(path)?;
+                        self.create_local_dir(&child(&plan.source, rel, false), path)
+                            .await?;
                     }
                 }
             }
@@ -450,7 +486,7 @@ impl SftpClient {
         let mut done = 0;
         for file in &plan.files {
             stop(p.as_ref())?;
-            self.source_matches(plan, file).await?;
+            let mode = self.source_matches(plan, file).await?;
             let source = child(&plan.source, &file.relative, plan.upload);
             let destination = child(staging, &file.relative, !plan.upload);
             let label = if file.relative.is_empty() {
@@ -459,7 +495,7 @@ impl SftpClient {
                 &file.relative
             };
             if plan.upload {
-                let mut src = local_open(Path::new(&source), false, true).await?;
+                let mut src = local_open(Path::new(&source), false, true, None).await?;
                 if local_stamp(&src.metadata().await?) != file.stamp {
                     return Err(bad("Sumber lokal berubah saat dibuka"));
                 }
@@ -492,9 +528,14 @@ impl SftpClient {
                 };
                 let mut dst = self
                     .sftp
-                    .open_with_flags(destination, flags)
+                    .open_with_flags(destination.clone(), flags)
                     .await
                     .map_err(err)?;
+                // Sebelum isinya dikirim, supaya berkas rahasia tidak sempat terbuka. Server tanpa chmod tetap bisa dipakai
+                // Diulang saat melanjutkan, karena transfer bisa terputus tepat setelah berkasnya dibuat
+                if let Some(mode) = mode.filter(|_| !committed) {
+                    let _ = self.set_mode(&destination, mode | 0o600).await;
+                }
                 copying(
                     &mut src,
                     &mut dst,
@@ -518,7 +559,7 @@ impl SftpClient {
                 if committed && !exists {
                     return Err(bad("Tujuan akhir belum lengkap"));
                 }
-                let mut dst = local_open(path, !committed, exists).await?;
+                let mut dst = local_open(path, !committed, exists, mode).await?;
                 let offset = dst.metadata().await?.len();
                 copying(
                     &mut src,
@@ -553,6 +594,19 @@ impl SftpClient {
                     .map_err(err)?
                 {
                     return Err(bad("Tujuan dibuat proses lain; tidak ditimpa"));
+                }
+                // Selama transfer foldernya tertutup (0700); sekarang disamakan dengan sumbernya
+                if plan.folder {
+                    for rel in plan
+                        .directories
+                        .iter()
+                        .rev()
+                        .map(String::as_str)
+                        .chain(std::iter::once(""))
+                    {
+                        let mode = tree::folder_mode(&Path::new(&plan.source).join(rel))?;
+                        let _ = self.set_mode(&child(&plan.staging, rel, false), mode).await;
+                    }
                 }
                 self.sftp
                     .rename(plan.staging.clone(), plan.target.clone())

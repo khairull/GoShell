@@ -34,6 +34,8 @@ export interface TeamSyncResult {
   report: TeamSyncReport;
   applied: boolean;
   changes: TeamAssetChanges[];
+  /** ID team yang tidak tuntas pada putaran ini; bisa juga ada di `changes` (sudah digabung, unggahannya gagal). */
+  failedTeams: string[];
 }
 
 /** Pilihan "Sinkron Team" (menit); 0 = Mati, tanya dulu (bawaan). */
@@ -126,6 +128,31 @@ export function named(name: string): string {
 /** Yang ditampilkan di bilah: menunggu dan belum dipilih "Nanti" untuk pembaruan yang sama. */
 export function barItems(pending: TeamAssetChanges[], snoozed: Record<string, string>): TeamAssetChanges[] {
   return pending.filter(c => snoozed[c.teamId] !== c.fingerprint);
+}
+
+/** Galat sungguhan per team ("Team X: …"). Peringatan lain, mis. share yang belum ditemukan, tidak termasuk. */
+export function syncErrors(r: TeamSyncResult): string[] {
+  return r.report.warnings.filter(w => w.startsWith('Team '));
+}
+
+/** Boleh diulang tanpa menunggu periode: ada galat sungguhan, dan tidak ada share team yang belum ditemukan. */
+export function canRetrySoon(r: TeamSyncResult): boolean {
+  return syncErrors(r).length > 0 && !r.report.warnings.some(w => w.startsWith('Folder team '));
+}
+
+/** Alasan team ini gagal pada putaran ini, atau null. `only` undefined = semua team. */
+export function teamFailure(r: TeamSyncResult, names: { id: string; name: string }[], only?: string[]): string | null {
+  const failed = names.filter(t => r.failedTeams.includes(t.id) && (!only || only.includes(t.id)));
+  if (!failed.length) return null;
+  const why = r.report.warnings.filter(w =>
+    failed.some(t => w.startsWith(`Team ${t.name}: `) || w.includes(`eam '${t.name}' `))
+  );
+  return `Sinkron gagal: ${(why.length ? why : failed.map(t => named(t.name))).join('; ')}`;
+}
+
+/** Pesan berhasil sesudah mengubah data team; bila belum terkirim, dikatakan apa adanya. */
+export function sentText(text: string, sent: boolean): string {
+  return sent ? text : `${text.replace(/ dan disinkronkan\b/, '')} Belum terkirim ke team; dicoba lagi otomatis.`;
 }
 
 /** Hal yang tetap diberitahukan. Pembaruan aset tidak termasuk: itu urusan bilah / tanda di menu Team. */

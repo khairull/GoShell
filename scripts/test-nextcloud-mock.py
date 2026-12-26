@@ -10,11 +10,15 @@ Login Flow v2 + WebDAV multi-user + OCS Share API + pencabutan app password.
   (disimpan per user di `<folder-data>/users/<user>/...`).
 - OCS Share API: POST /ocs/v2.php/apps/files_sharing/api/v1/shares (shareType=0, permissions=1),
   GET ?shared_with_me=true, DELETE /shares/<id>.
+- Gangguan buatan: berkas `<folder-data>/gangguan.json` = daftar `{"cocok": "<regex terhadap 'METODE /jalur'>", "kode": 503,
+  "isi": "<badan opsional>"}`; dibaca ulang pada setiap permintaan, hapus berkasnya untuk kembali normal. Tambahan
+  `"jalankan": true` = permintaan tetap dikerjakan server, hanya jawabannya yang diganti (jawaban hilang di jalan).
 """
 import base64
 import hashlib
 import json
 import os
+import re
 import shutil
 import sys
 import urllib.parse
@@ -78,7 +82,32 @@ class H(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
 
+    def parse_request(self):
+        """Gangguan buatan: jawab permintaan yang cocok dengan kode/isi yang diminta tes, tanpa menjalankannya."""
+        if not super().parse_request():
+            return False
+        try:
+            with open(os.path.join(DATA, "gangguan.json"), encoding="utf-8") as f:
+                rules = json.load(f)
+        except (OSError, ValueError):
+            return True
+        for r in rules:
+            if re.search(r["cocok"], f"{self.command} {self.path}"):
+                if r.get("jalankan"):
+                    self.ganti_jawaban = (r["kode"], r.get("isi", "").encode())
+                    return True
+                self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                log(f"GANGGUAN {r['kode']}: {self.command} {self.path}")
+                self.send(r["kode"], r.get("isi", "").encode(), "application/json")
+                return False
+        return True
+
+    ganti_jawaban = None
+
     def send(self, code, body=b"", ctype="text/plain", headers=None):
+        if self.ganti_jawaban:
+            code, body = self.ganti_jawaban
+            self.ganti_jawaban = None
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
@@ -140,6 +169,8 @@ class H(BaseHTTPRequestHandler):
             share_with = (q.get("shareWith") or [""])[0].strip()
             if share_with not in USERS:
                 return self.send(404, json.dumps({"ocs": {"meta": {"statuscode": 404, "message": "User not found"}}}).encode(), "application/json")
+            if any(sh["uid_owner"] == user and sh["owner_path"] == owner_path and sh["share_with"] == share_with for sh in state["shares"].values()):
+                return self.send(403, json.dumps({"ocs": {"meta": {"statuscode": 403, "message": "Path already shared with this user"}}}).encode(), "application/json")
             sid = str(state["next_share_id"])
             state["next_share_id"] += 1
             base_name = owner_path.split("/")[-1]
@@ -163,6 +194,12 @@ class H(BaseHTTPRequestHandler):
             state["granted"] = True
             log("browser membuka halaman login -> grant")
             return self.send(200, "<h3>Login uji GoShell berhasil - kembali ke aplikasi.</h3>".encode(), "text/html")
+        if u_path == "/ocs/v2.php/cloud/user":
+            user = self.auth_user()
+            if not user:
+                return
+            data = {"id": user, "display-name": user.capitalize(), "email": USER_EMAILS.get(user, "")}
+            return self.send(200, json.dumps({"ocs": {"meta": {"statuscode": 200}, "data": data}}).encode(), "application/json")
         if u_path == "/ocs/v2.php/apps/files_sharing/api/v1/sharees":
             user = self.auth_user()
             if not user:
@@ -186,7 +223,8 @@ class H(BaseHTTPRequestHandler):
             if qs.get("shared_with_me") == ["true"]:
                 items = [sh for sh in state["shares"].values() if sh["share_with"] == user]
             else:
-                items = [sh for sh in state["shares"].values() if sh["uid_owner"] == user]
+                path = (qs.get("path") or [None])[0]
+                items = [sh for sh in state["shares"].values() if sh["uid_owner"] == user and (path is None or sh["owner_path"] == path.strip("/"))]
             return self.send(200, json.dumps({"ocs": {"meta": {"statuscode": 200}, "data": items}}).encode(), "application/json")
         dav_user, rel = self.parse_dav()
         if dav_user is not None:
@@ -264,7 +302,8 @@ class H(BaseHTTPRequestHandler):
             return self.send(403)
         b = self.rfile.read(int(self.headers.get("Content-Length") or 0))
         p = resolve_user_path(user, rel)
-        os.makedirs(os.path.dirname(p), exist_ok=True)
+        if not os.path.isdir(os.path.dirname(p)):
+            return self.send(409)
         cur = open(p, "rb").read() if os.path.isfile(p) else None
         im, inm = self.headers.get("If-Match"), self.headers.get("If-None-Match")
         if (im and (cur is None or etag(cur) != im)) or (inm == "*" and cur is not None):
@@ -290,9 +329,10 @@ class H(BaseHTTPRequestHandler):
                 return
             sid = u_path[len(prefix):]
             sh = state["shares"].get(sid)
-            if sh and sh["uid_owner"] == user:
-                del state["shares"][sid]
-                log(f"OCS share #{sid} dicabut oleh {user}")
+            if not sh or sh["uid_owner"] != user:
+                return self.send(404, b'{"ocs":{"meta":{"statuscode":404}}}', "application/json")
+            del state["shares"][sid]
+            log(f"OCS share #{sid} dicabut oleh {user}")
             return self.send(200, b'{"ocs":{"meta":{"statuscode":200}}}', "application/json")
         dav_user, rel = self.parse_dav()
         if dav_user is not None:
@@ -306,6 +346,8 @@ class H(BaseHTTPRequestHandler):
                 shutil.rmtree(p, ignore_errors=True)
             elif os.path.isfile(p):
                 os.remove(p)
+            else:
+                return self.send(404)
             return self.send(204)
         self.send(404)
 

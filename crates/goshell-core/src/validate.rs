@@ -34,6 +34,19 @@ pub fn check_hostname(what: &str, h: &str) -> Result<(), CoreError> {
     Ok(())
 }
 
+/// URI koneksi (mis. `mongodb+srv://…`): satu baris tanpa spasi.
+pub fn check_uri(what: &str, uri: &str) -> Result<(), CoreError> {
+    if uri.len() > 2048 {
+        return Err(invalid(format!("{what} terlalu panjang")));
+    }
+    if uri.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err(invalid(format!(
+            "{what} mengandung spasi atau karakter kontrol"
+        )));
+    }
+    Ok(())
+}
+
 /// Username SSH: tidak boleh kosong-diawali `-`, tanpa spasi/karakter kontrol/karakter shell.
 /// `@` dan `\` diizinkan (akun domain seperti `user@corp.local` atau `CORP\user`).
 pub fn check_username(u: &str) -> Result<(), CoreError> {
@@ -211,6 +224,41 @@ pub fn safe_file_name(name: &str) -> Result<&str, CoreError> {
     Ok(name)
 }
 
+/// Nama lokal untuk sebuah nama dari server. Nama yang sah di Linux tetapi tidak bisa dipakai di Windows disesuaikan
+/// (`log-10:30.txt` → `log-10_30.txt`); nama yang mencoba keluar dari folder tujuan tetap ditolak.
+pub fn local_file_name(name: &str) -> Result<String, CoreError> {
+    let refused = match safe_file_name(name) {
+        Ok(n) => return Ok(n.to_string()),
+        Err(e) => e,
+    };
+    if name.is_empty()
+        || name == "."
+        || name.contains(['/', '\0'])
+        || name.starts_with('\\')
+        || name.split('\\').any(|p| p == "..")
+    {
+        return Err(refused);
+    }
+    let mut out: String = name
+        .chars()
+        .map(|c| {
+            if matches!(c, '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || c.is_control() {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    if out.ends_with(['.', ' ']) {
+        out.pop();
+        out.push('_');
+    }
+    if safe_file_name(&out).is_err() {
+        out.insert(0, '_'); // nama perangkat: aux.c → _aux.c
+    }
+    safe_file_name(&out).map(str::to_string)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -271,6 +319,34 @@ mod tests {
             "a\u{0}b",
         ] {
             assert!(safe_file_name(bad).is_err(), "{bad:?}");
+        }
+        for (server, local) in [
+            ("laporan.txt", "laporan.txt"),
+            ("log-10:30.txt", "log-10_30.txt"),
+            ("a\\b", "a_b"),
+            ("aux.c", "_aux.c"),
+            ("x.", "x_"),
+            ("...", ".._"),
+            ("C:..", "C_._"),
+            ("tanya?", "tanya_"),
+            ("a\tb", "a_b"),
+            ("cur:2,S", "cur_2,S"),
+        ] {
+            assert_eq!(local_file_name(server).unwrap(), local, "{server:?}");
+        }
+        for bad in [
+            "",
+            ".",
+            "..",
+            "../x",
+            "a/b",
+            "/etc/passwd",
+            "..\\x",
+            "a\\..\\..\\x",
+            "\\\\server\\x",
+            "a\u{0}b",
+        ] {
+            assert!(local_file_name(bad).is_err(), "{bad:?}");
         }
     }
 }

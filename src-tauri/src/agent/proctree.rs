@@ -203,6 +203,13 @@ mod tests {
             "induk bukan turunan anaknya"
         );
         assert!(is_descendant(child.id(), me));
+        // Sesaat setelah fork namanya masih nama proses induk, sampai exec selesai
+        for _ in 0..200 {
+            if name_of(child.id()).as_deref() == Some("sleep") {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
         assert_eq!(name_of(child.id()).as_deref(), Some("sleep"));
         assert!(stat_of(u32::MAX).is_none());
         let _ = child.kill();

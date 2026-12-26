@@ -86,6 +86,7 @@ async fn shell_interaktif() {
             host_seed: 7,
             authorized: None,
             malicious: false,
+            ..Default::default()
         },
         0,
     )

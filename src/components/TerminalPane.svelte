@@ -9,7 +9,7 @@
   import '../lib/highlight.js';
   import type { ApiError, GoShellHighlighter, Preferences, Tab, TerminalEvent } from '../lib/types';
   import { errorText } from '../lib/types';
-  import { needsPasteConfirmation, safeLink, autoReply } from '../lib/terminal';
+  import { canReconnect, needsPasteConfirmation, prepareReconnect, safeLink, autoReply } from '../lib/terminal';
   import { isMac } from '../lib/platform';
   import { isSecretPrompt, lineBeforeCursor } from '../lib/inputHistory';
   import { registerScreen } from '../lib/shots';
@@ -344,10 +344,22 @@
     }, 1000);
   }
 
+  /** Lama tersambung sebelum penghitung percobaan sambung ulang dimulai lagi dari nol. */
+  const STABLE_MS = 30_000;
+  let connectedAt = 0;
+  /** Layar sudah pernah dipakai sesi lain: rapikan sebelum sambungan baru menulis. */
+  let used = false;
+
   async function connect() {
     stopAutoReconnect();
     if (opening || destroyed || !term) return;
     opening = true;
+    if (used) await prepareReconnect(term);
+    used = true;
+    if (destroyed) {
+      opening = false;
+      return;
+    }
     connectionMessage = 'Menghubungkan sesi…';
     sudoPromptReason = null;
     highlighter?.reset();
@@ -402,6 +414,8 @@
           ? 'Sesi berakhir: ' + event.error.replace(/[\x00-\x1f\x7f]/g, '')
           : 'Sesi ditutup' + (event.exit_code !== null ? ` · exit ${event.exit_code}` : '');
         sessionId = '';
+        if (connectedAt && Date.now() - connectedAt >= STABLE_MS) reconnectAttempt = 0;
+        connectedAt = 0;
         if (event.error && tab.kind === 'ssh') {
           scheduleAutoReconnect();
         }
@@ -425,7 +439,7 @@
         return;
       }
       sessionId = id;
-      reconnectAttempt = 0;
+      connectedAt = Date.now();
       stopAutoReconnect();
       if (lastAck) void invoke('terminal_ack', { sessionId, seq: lastAck }).catch(() => {});
       connectionMessage = '';
@@ -444,7 +458,7 @@
       if (!destroyed) {
         onstate('error');
         connectionMessage = errorText(e).replace(/[\x00-\x1f\x7f]/g, '');
-        if (tab.kind === 'ssh' && error.code !== 'auth' && error.code !== 'unknown_host') {
+        if (tab.kind === 'ssh' && canReconnect(error.code)) {
           scheduleAutoReconnect();
         }
       }

@@ -1,3 +1,5 @@
+import { quoteIdent, sqlLiteral } from './dbStudio.ts';
+
 export type DbRowCell = string | null;
 
 export function toMarkdownTable(columns: string[], rows: DbRowCell[][]): string {
@@ -24,15 +26,10 @@ export function toJsonRows(columns: string[], rows: DbRowCell[][]): string {
   return JSON.stringify(objects, null, 2);
 }
 
-export function toSqlInsert(tableName: string, columns: string[], rows: DbRowCell[][]): string {
+export function toSqlInsert(engine: string, tableName: string, columns: string[], rows: DbRowCell[][]): string {
   const safeTable = tableName.trim() || 'table_name';
-  const colList = columns.map(c => `"${c.replace(/"/g, '""')}"`).join(', ');
-  const valSql = (v: DbRowCell) => {
-    if (v === null || v === undefined) return 'NULL';
-    if (/^-?\d+(\.\d+)?$/.test(v) && !/^0\d/.test(v)) return v;
-    return `'${v.replace(/'/g, "''")}'`;
-  };
+  const colList = columns.map(c => quoteIdent(engine, c)).join(', ');
   return rows
-    .map(r => `INSERT INTO ${safeTable} (${colList}) VALUES (${r.map(valSql).join(', ')});`)
+    .map(r => `INSERT INTO ${safeTable} (${colList}) VALUES (${r.map(v => sqlLiteral(engine, v)).join(', ')});`)
     .join('\n');
 }

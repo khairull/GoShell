@@ -87,13 +87,21 @@ pub async fn team_sync_all(state: State<'_, Runtime>) -> ApiResult<TeamSyncRepor
 
 /// Satu putaran sinkron Team. `apply` = false ("tanya dulu"): pembaruan aset dari Ketua/Admin hanya dilaporkan
 /// (`changes`), data lokal tidak berubah; perubahan sendiri, usulan, dan pencabutan akses tetap diproses.
+/// `only`: bila `apply`, terapkan hanya team ini (null = semua).
 #[tauri::command]
-pub async fn team_sync_run(state: State<'_, Runtime>, apply: bool) -> ApiResult<TeamSyncResult> {
+pub async fn team_sync_run(
+    state: State<'_, Runtime>,
+    apply: bool,
+    only: Option<Vec<String>>,
+) -> ApiResult<TeamSyncResult> {
+    let only = only.filter(|_| apply);
     let _guard = state.cloud_gate.lock().await;
     let w = state.work()?;
     #[cfg(debug_assertions)]
     if std::env::var("GOSHELL_DEMO_TEAMSYNC").as_deref() == Ok("1") {
-        return Ok(demo::result(&w.vault, apply));
+        let mut r = demo::result(&w.vault, apply);
+        r.applied &= only.is_none();
+        return Ok(r);
     }
     if w.vault.teams().is_empty() {
         return Ok(TeamSyncResult {
@@ -104,16 +112,18 @@ pub async fn team_sync_run(state: State<'_, Runtime>, apply: bool) -> ApiResult<
                 warnings: Vec::new(),
                 revoked_teams: Vec::new(),
             },
-            applied: apply,
+            applied: apply && only.is_none(),
             changes: Vec::new(),
+            failed_teams: Vec::new(),
         });
     }
     let acc = require_nextcloud(&state.data_dir)?;
-    w.vault
-        .clone()
-        .team_sync_run(acc, apply)
-        .await
-        .map_err(|e| w.error(e))
+    let vault = w.vault.clone();
+    match only {
+        Some(ids) => vault.team_sync_apply_only(acc, ids).await,
+        None => vault.team_sync_run(acc, apply).await,
+    }
+    .map_err(|e| w.error(e))
 }
 
 /// `GOSHELL_DEMO_TEAMSYNC=1` (build debug saja): pembaruan contoh dari tiga host pertama, tanpa server, untuk menguji
@@ -142,6 +152,7 @@ mod demo {
                 report,
                 applied: apply,
                 changes: Vec::new(),
+                failed_teams: Vec::new(),
             };
         }
         let item = |kind, id: &str, label: &str, change| TeamChangeItem {
@@ -189,6 +200,7 @@ mod demo {
                 api_changed: false,
                 fingerprint: "f1".into(),
             }],
+            failed_teams: Vec::new(),
         }
     }
 }

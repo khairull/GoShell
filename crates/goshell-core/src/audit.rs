@@ -9,6 +9,7 @@ use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -46,6 +47,8 @@ pub struct AuditReport {
 }
 
 struct Sink {
+    /// Milik pemasangan yang mana, lihat [`uninstall`].
+    token: u64,
     dir: PathBuf,
     key: Zeroizing<[u8; 32]>,
     device: String,
@@ -65,12 +68,20 @@ pub(crate) fn device_name() -> String {
 }
 
 /// Aktifkan audit log ke `dir` dengan kunci dari vault. Hapus file lebih tua dari `retention_months`.
-pub(crate) fn install(dir: PathBuf, key: [u8; 32], retention_months: u32) -> Result<(), CoreError> {
+/// Mengembalikan penanda untuk [`uninstall`].
+pub(crate) fn install(
+    dir: PathBuf,
+    key: [u8; 32],
+    retention_months: u32,
+) -> Result<u64, CoreError> {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
     fs::create_dir_all(&dir)?;
     if retention_months > 0 {
         prune(&dir, retention_months);
     }
+    let token = NEXT.fetch_add(1, Ordering::Relaxed);
     *SINK.lock().unwrap() = Some(Sink {
+        token,
         dir,
         key: Zeroizing::new(key),
         device: device_name(),
@@ -78,11 +89,16 @@ pub(crate) fn install(dir: PathBuf, key: [u8; 32], retention_months: u32) -> Res
         #[cfg(test)]
         owner: std::thread::current().id(),
     });
-    Ok(())
+    Ok(token)
 }
 
-pub(crate) fn uninstall() {
-    *SINK.lock().unwrap() = None;
+/// Matikan audit log yang dipasang dengan penanda itu. Vault lama yang baru benar-benar dilepas setelah vault dibuka lagi
+/// (tugasnya masih berjalan saat dikunci) tidak boleh ikut mematikan log vault yang baru.
+pub(crate) fn uninstall(token: u64) {
+    let mut sink = SINK.lock().unwrap();
+    if sink.as_ref().is_some_and(|s| s.token == token) {
+        *sink = None;
+    }
 }
 
 /// Catat satu kejadian. Tidak melakukan apa-apa bila audit belum diaktifkan; kegagalan tulis
@@ -434,12 +450,14 @@ mod tests {
         let _g = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let dir = std::env::temp_dir().join(format!("goshell-audit-{}", uuid::Uuid::new_v4()));
         let key = [9u8; 32];
-        install(dir.clone(), key, 12).unwrap();
+        let token = install(dir.clone(), key, 12).unwrap();
         for i in 0..5 {
             record("db.query", "root@db:5432", &format!("SELECT {i}"), true);
         }
         record("sftp.download", "root@srv:22", &"x".repeat(5000), false);
-        uninstall();
+        uninstall(token + 1000); // penanda lain: log tetap terpasang
+        assert!(SINK.lock().unwrap().is_some());
+        uninstall(token);
         record("tidak.tercatat", "", "", true);
 
         let r = read(&dir, &key, 0, i64::MAX).unwrap();

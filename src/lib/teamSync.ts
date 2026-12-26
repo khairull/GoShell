@@ -3,7 +3,7 @@
 // pencabutan akses tetap berjalan di setiap pengecekan (dikerjakan core `team_sync_run`). Padanan
 // Core/AppModel.Team.cs Windows. Pengaturan per perangkat (localStorage), berlaku untuk semua team.
 import { get, writable } from 'svelte/store';
-import { due, formatSnoozed, normalize, parseSnoozed, type TeamAssetChanges, type TeamSyncResult } from './teamSyncPlan.ts';
+import { due, formatSnoozed, normalize, parseSnoozed, canRetrySoon, syncErrors, type TeamAssetChanges, type TeamSyncResult } from './teamSyncPlan.ts';
 
 const KEY = 'goshell-linux-team-sync';
 
@@ -137,33 +137,53 @@ export function resetTeamSync() {
   teamSync.update(s => ({ ...s, pending: [], recent: null, unseen: false, applying: false, checked: null }));
 }
 
-/** Host/aset ini punya pembaruan team yang belum diterapkan (mengeditnya sekarang bisa menimpa pembaruan itu). */
-export function hasPendingUpdate(recordId: string): boolean {
-  return get(teamSync).pending.some(c => c.items.some(i => i.recordId === recordId));
+/** Team yang pembaruannya mengubah host/aset ini. */
+export function pendingTeams(recordId: string): string[] {
+  return get(teamSync)
+    .pending.filter(c => c.items.some(i => i.recordId === recordId))
+    .map(c => c.teamId);
 }
 
-export function applyTeamResult(r: TeamSyncResult, at = Date.now()) {
+/** Host/aset ini punya pembaruan team yang belum diterapkan (mengeditnya sekarang bisa menimpa pembaruan itu). */
+export function hasPendingUpdate(recordId: string): boolean {
+  return pendingTeams(recordId).length > 0;
+}
+
+/**
+ * `only`: team yang diterapkan bila hanya sebagian; team lain tetap menunggu dan "Nanti"-nya tetap berlaku. Team yang
+ * gagal sebelum datanya terbaca tidak punya laporan baru: yang tadinya menunggu tetap menunggu.
+ */
+export function applyTeamResult(r: TeamSyncResult, at = Date.now(), only: string[] = []) {
   teamSync.update(s => {
-    if (!r.applied) return { ...s, pending: r.changes, checked: at };
-    const next: TeamSyncState = { ...s, pending: [], snoozed: {}, checked: at };
-    if (r.changes.length) {
-      next.recent = { at, changes: r.changes };
+    const applied = r.applied ? r.changes : r.changes.filter(c => only.includes(c.teamId));
+    const kept = s.pending.filter(
+      c => r.failedTeams.includes(c.teamId) && !r.changes.some(x => x.teamId === c.teamId)
+    );
+    const pending = [...r.changes.filter(c => !applied.includes(c)), ...kept];
+    const next: TeamSyncState = { ...s, pending, checked: at };
+    if (applied.length) {
+      next.recent = { at, changes: applied };
       next.unseen = true;
     }
+    if (!r.applied && !only.length) return next;
+    next.snoozed = Object.fromEntries(
+      Object.entries(s.snoozed).filter(([id]) => pending.some(c => c.teamId === id))
+    );
     persist(next);
     return next;
   });
 }
 
-export type TeamRunner = (apply: boolean) => Promise<TeamSyncResult>;
+export type TeamRunner = (apply: boolean, only?: string[]) => Promise<TeamSyncResult>;
 
 let chain: Promise<unknown> = Promise.resolve();
 
 /**
  * Satu putaran sinkron team, satu per satu supaya hasil cek lama tidak menimpa hasil sinkron yang lebih baru.
- * `apply` undefined = ikuti pengaturan (otomatis bila periode dipilih, selain itu tanya dulu).
+ * `apply` undefined = ikuti pengaturan (otomatis bila periode dipilih, selain itu tanya dulu). `only` = terapkan hanya
+ * team ini; diabaikan bila otomatis, karena semua team memang diterapkan.
  */
-export function runTeamSync(runner: TeamRunner, apply?: boolean): Promise<TeamSyncResult> {
+export function runTeamSync(runner: TeamRunner, apply?: boolean, only?: string[]): Promise<TeamSyncResult> {
   const mine = generation;
   const job = chain.then(async () => {
     if (mine !== generation) throw new Error('Vault terkunci');
@@ -171,25 +191,30 @@ export function runTeamSync(runner: TeamRunner, apply?: boolean): Promise<TeamSy
     dirty = false; // simpanan yang terjadi selagi berjalan menandainya lagi
     let r: TeamSyncResult;
     try {
-      r = await runner(apply ?? get(teamSync).minutes > 0);
+      const auto = get(teamSync).minutes > 0;
+      if (auto || !apply) only = undefined;
+      r = await runner(apply ?? auto, only);
     } catch (e) {
       if (mine === generation) dirty ||= unsent;
       throw e;
     }
     // Vault dikunci selagi sinkron berjalan: hasilnya milik vault lama, jangan ditampilkan lagi
-    if (mine === generation) applyTeamResult(r);
+    // Belum semua terkirim: coba lagi pada detak berikutnya, kecuali ada share team yang belum ditemukan. Tiap putaran
+    // memproses semua team, jadi mengulang cepat akan mempercepat hitungan menuju pencabutan akses team itu.
+    if (mine === generation && canRetrySoon(r)) dirty ||= unsent;
+    if (mine === generation) applyTeamResult(r, Date.now(), only);
     return r;
   });
   chain = job.catch(() => {});
   return job;
 }
 
-/** Tombol Sinkronkan di bilah / rincian. */
-export async function teamApplyPending(runner: TeamRunner = appRunner): Promise<TeamSyncResult | null> {
+/** Tombol Sinkronkan di bilah / rincian. `only` = terapkan hanya team ini (undefined = semua). null = sedang berjalan. */
+export async function teamApplyPending(only?: string[], runner: TeamRunner = appRunner): Promise<TeamSyncResult | null> {
   if (get(teamSync).applying) return null;
   teamSync.update(s => ({ ...s, applying: true }));
   try {
-    return await runTeamSync(runner, true);
+    return await runTeamSync(runner, true, only);
   } finally {
     teamSync.update(s => ({ ...s, applying: false }));
   }
@@ -206,16 +231,19 @@ async function finish(r: TeamSyncResult | null, changed: boolean) {
   if (changed) for (const cb of [...dataListeners]) cb();
 }
 
-/** Dipasang App: pemanggil `team_sync_run`, dan tindak lanjut (muat ulang data, pemberitahuan) setelah tiap putaran. */
+/**
+ * Dipasang App: pemanggil `team_sync_run`, dan tindak lanjut (muat ulang data, pemberitahuan) setelah tiap putaran.
+ * Core melaporkan pencabutan akses hanya sekali, jadi `after` harus menampilkannya dari pemanggil mana pun.
+ */
 export function setTeamRunner(runner: TeamRunner | null, after?: AfterRun) {
   appRunner = runner
-    ? async apply => {
+    ? async (apply, only) => {
         const mine = generation;
         let r: TeamSyncResult;
         try {
-          r = await runner(apply);
+          r = await runner(apply, only);
         } catch (e) {
-          // Team sebelum yang gagal mungkin sudah diterapkan. Cukup sekali per rangkaian kegagalan.
+          // Muat ulang untuk berjaga-jaga, cukup sekali per rangkaian kegagalan
           if (mine === generation && !failed) {
             failed = true;
             await finish(null, true);
@@ -236,19 +264,32 @@ export function setTeamRunner(runner: TeamRunner | null, after?: AfterRun) {
  * Kirim perubahan sendiri / usulan ke team sekarang (mis. sesudah membagikan host). Pembaruan aset dari Ketua/Admin
  * mengikuti pengaturan: diterapkan bila otomatis, ditanyakan bila Mati.
  */
-export function syncTeamsNow(apply?: boolean): Promise<TeamSyncResult> {
-  return runTeamSync(appRunner, apply);
+export function syncTeamsNow(apply?: boolean, only?: string[]): Promise<TeamSyncResult> {
+  return runTeamSync(appRunner, apply, only);
+}
+
+/**
+ * Kirim perubahan sendiri yang baru dibuat di sini (berbagi, menarik kembali, peran, keputusan usulan) ke team ini.
+ * false = belum terkirim; galat sungguhan diulang pada detak berikutnya tanpa menunggu periode.
+ */
+export async function sendTeamChanges(teamId: string): Promise<boolean> {
+  dirty = true;
+  try {
+    return !(await syncTeamsNow()).failedTeams.includes(teamId);
+  } catch {
+    return false;
+  }
 }
 
 /**
  * Tombol sync ditekan pengguna: team dicek sekarang juga. Mengembalikan galatnya (null = berhasil), supaya sinkron vault
- * pribadi yang sudah berhasil tidak dilaporkan gagal. Akun Nextcloud yang belum terhubung bukan galat.
+ * pribadi yang sudah berhasil tidak dilaporkan gagal. Galat pada sebagian team juga dikembalikan. Akun Nextcloud yang belum terhubung bukan galat.
  */
 export async function syncTeamsManual(): Promise<unknown> {
   teamManualReset();
   try {
-    await syncTeamsNow();
-    return null;
+    const errors = syncErrors(await syncTeamsNow());
+    return errors.length ? new Error(errors.join('; ')) : null;
   } catch (e) {
     return (e as { code?: string } | null)?.code === 'not_connected' ? null : e;
   }

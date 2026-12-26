@@ -1,6 +1,9 @@
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, LazyLock, Mutex};
+use std::time::{Duration, Instant};
 
 use zeroize::{Zeroize, Zeroizing};
 
@@ -10,7 +13,7 @@ use crate::crypto::{self, Header, Key};
 use crate::keys;
 use crate::model::{
     DbConnection, Host, HostNote, KnownHost, PortForward, Record, SessionLog, Snippet, SshKey,
-    SyncOutcome, VAULT_SCHEMA, VaultData, now_ms,
+    SyncOutcome, VAULT_SCHEMA, VaultData, next_ts, now_ms,
 };
 
 /// Panjang minimal master password.
@@ -29,15 +32,31 @@ struct Secrets {
 pub struct Vault {
     path: PathBuf,
     secrets: Mutex<Secrets>,
+    /// Kunci lain yang masih mungkin dipakai salinan cloud (lihat [`Vault::merge_remote`]). Semuanya disimpan, karena password
+    /// bisa diganti lagi sebelum penyedia yang tertinggal ikut diperbarui.
+    prev_secrets: Mutex<Vec<Secrets>>,
     data: Mutex<VaultData>,
-    audit_dir: Mutex<Option<PathBuf>>,
+    /// Folder audit log yang aktif & penanda pemasangannya.
+    audit_log: Mutex<Option<(PathBuf, u64)>>,
+    missing_share_interval: Mutex<Duration>,
+    /// Berapa lama berkas vault tidak ditulis sebelum dibuka.
+    idle_before_open: Duration,
+    closed: AtomicBool,
+    /// Sinkron & operasi team dikerjakan satu per satu: masing-masing membaca keadaan server, lalu menulis berdasarkan itu.
+    pub(crate) team_ops: tokio::sync::Mutex<()>,
+    /// Team → sidik jari paket keluar yang sudah dipastikan ada di server selama vault ini terbuka.
+    pub(crate) team_outbox: Mutex<HashMap<String, String>>,
+    /// Sama, untuk sinkron vault pribadi & ganti master password.
+    pub(crate) sync_ops: tokio::sync::Mutex<()>,
 }
+
+/// Kapan share folder sebuah team (per berkas vault) terakhir dihitung hilang. Hanya di memori: format vault tidak berubah.
+static MISSING_COUNTED: LazyLock<Mutex<HashMap<(PathBuf, String), Instant>>> =
+    LazyLock::new(Default::default);
 
 impl Drop for Vault {
     fn drop(&mut self) {
-        if self.audit_dir.lock().map(|d| d.is_some()).unwrap_or(false) {
-            audit::uninstall();
-        }
+        self.stop_audit();
     }
 }
 
@@ -105,6 +124,17 @@ impl Vault {
             .map(|_| ())
     }
 
+    /// Aplikasi mengunci vault: objek ini tidak boleh lagi menulis ke berkasnya. Tugas yang masih berjalan (mis. sinkron)
+    /// tetap memegangnya, padahal berkas yang sama bisa sudah dibuka lagi oleh objek lain: tanpa ini tugas lama menimpa
+    /// perubahan yang lebih baru. Penulisan sesudahnya gagal dengan `Cancelled`.
+    pub fn lock(&self) {
+        let _writing = self.data.lock().unwrap(); // tunggu penulisan yang sedang berjalan
+        self.closed.store(true, Ordering::SeqCst);
+        self.stop_audit();
+    }
+
+    /// Cek master password tanpa membuka ulang vault, untuk konfirmasi aksi sensitif (mis. menampilkan
+    /// kata sandi tersimpan). Perbandingan waktu-konstan; hasil gagal dicatat di audit.
     pub fn verify_password(&self, password: String) -> bool {
         if password.is_empty() {
             return false;
@@ -149,6 +179,41 @@ impl Vault {
         Ok(OldSecrets(old))
     }
 
+    /// Dienkripsi dengan kunci vault yang sekarang? (Salt di header selalu acak.)
+    pub(crate) fn uses_current_key(&self, blob: &[u8]) -> bool {
+        crypto::read_header(blob).is_ok_and(|h| h == self.secrets.lock().unwrap().header)
+    }
+
+    /// Isi vault sekarang, dienkripsi dengan kunci lama.
+    pub(crate) fn sealed_with_old(&self, old: &OldSecrets) -> Result<Vec<u8>, CoreError> {
+        let plain = Zeroizing::new(self.read_data(serde_json::to_vec)?);
+        Ok(crypto::seal(&old.0.key, &old.0.header, &plain))
+    }
+
+    /// Batalkan [`Vault::change_password_keep_old`]: vault kembali memakai kunci lama.
+    pub(crate) fn restore_old_key(&self, old: OldSecrets) -> Result<(), CoreError> {
+        let data = self.data.lock().unwrap();
+        let mut sec = self.secrets.lock().unwrap();
+        self.persist_with(&data, &old.0.key, &old.0.header)?;
+        // Salinan berkunci baru yang terlanjur sampai di server (mis. snapshot Drive) tetap bisa dibaca lalu ditulis ulang
+        let new = std::mem::replace(&mut *sec, old.0);
+        drop(sec);
+        self.keep_old_key(OldSecrets(new));
+        audit::record(
+            "vault.password_changed",
+            "",
+            "dibatalkan: salinan cloud gagal diperbarui",
+            false,
+        );
+        Ok(())
+    }
+
+    /// Tahan kunci lama sampai vault dikunci: penyedia yang tertinggal bisa baru ikut sync lagi jauh kemudian (mis. setelah
+    /// login ulang), jadi sync yang berhasil ke penyedia lain bukan tanda bahwa kunci lama tidak diperlukan.
+    pub(crate) fn keep_old_key(&self, old: OldSecrets) {
+        self.prev_secrets.lock().unwrap().push(old.0);
+    }
+
     /// Gabungkan salinan cloud yang masih memakai KUNCI LAMA (perubahan perangkat lain yang masuk saat master
     /// password sedang diganti). Hasil gabungan disimpan dengan kunci baru.
     pub(crate) fn merge_remote_old_key(
@@ -185,9 +250,14 @@ impl Vault {
     /// Tambah host (jika `id` kosong) atau perbarui host yang ada.
     pub fn upsert_host(&self, mut host: Host) -> Result<Host, CoreError> {
         crate::validate::validate_host(host.clone())?;
-        host.updated_at = now_ms();
         host.deleted = false;
         self.mutate(|data| {
+            host.updated_at = next_ts(
+                data.hosts
+                    .iter()
+                    .find(|h| h.id == host.id)
+                    .map_or(0, |h| h.updated_at),
+            );
             if host.id.is_empty() {
                 host.id = uuid::Uuid::new_v4().to_string();
                 data.hosts.push(host.clone());
@@ -210,7 +280,7 @@ impl Vault {
                         if let (Some(sp), Some(hp)) = (slot.proxy.as_mut(), host.proxy.as_ref()) {
                             sp.password = hp.password.clone();
                         }
-                        slot.updated_at = now_ms();
+                        slot.updated_at = host.updated_at;
                         host = slot.clone();
                     }
                     Some((true, false)) => {
@@ -250,17 +320,8 @@ impl Vault {
                 .iter_mut()
                 .find(|h| h.id == id)
                 .ok_or(CoreError::NotFound)?;
-            h.deleted = true;
-            h.updated_at = now_ms();
+            h.touch(true);
             let what = format!("{} ({}@{})", h.label, h.username, h.hostname);
-            // Catatan ikut terhapus bersama host-nya
-            for n in data
-                .host_notes
-                .iter_mut()
-                .filter(|n| n.host_id == id && !n.deleted)
-            {
-                n.touch(true);
-            }
             Ok(what)
         })?;
         audit::record("host.delete", &what, "", true);
@@ -344,7 +405,7 @@ impl Vault {
                     .ok_or(CoreError::NotFound)?;
                 n.text = text;
                 n.pinned = note.pinned;
-                n.updated_at = now;
+                n.touch(false);
                 n.clone()
             };
             d.schema = d.schema.max(crate::model::SCHEMA_HOST_NOTES);
@@ -420,7 +481,7 @@ impl Vault {
                 .find(|k| k.id == id)
                 .ok_or(CoreError::NotFound)?;
             k.label = label;
-            k.updated_at = now_ms();
+            k.touch(false);
             Ok(())
         })
     }
@@ -438,22 +499,20 @@ impl Vault {
                     msg: "Key team hanya dapat dihapus oleh ketua/admin team".into(),
                 });
             }
-            let now = now_ms();
             let k = data
                 .keys
                 .iter_mut()
                 .find(|k| k.id == id)
                 .ok_or(CoreError::NotFound)?;
-            k.deleted = true;
-            k.updated_at = now;
+            k.touch(true);
             let what = (k.label.clone(), k.fingerprint.clone());
             for h in data
                 .hosts
                 .iter_mut()
-                .filter(|h| h.key_id.as_deref() == Some(id.as_str()))
+                .filter(|h| !h.deleted && h.key_id.as_deref() == Some(id.as_str()))
             {
                 h.key_id = None;
-                h.updated_at = now;
+                h.touch(false);
             }
             Ok(what)
         })?;
@@ -475,15 +534,19 @@ impl Vault {
     /// `KeyMismatch` → app meminta master password baru lalu memanggil `adopt_remote`.
     pub fn merge_remote(&self, blob: Vec<u8>) -> Result<SyncOutcome, CoreError> {
         let header = crypto::read_header(&blob)?;
-        let plain = {
-            let sec = self.secrets.lock().unwrap();
-            if header != sec.header {
-                return Err(CoreError::KeyMismatch);
-            }
-            crypto::open(&sec.key, &blob).map_err(|_| CoreError::KeyMismatch)?
+        let open = |s: &Secrets| match header == s.header {
+            true => crypto::open(&s.key, &blob).map(Zeroizing::new).ok(),
+            false => None,
         };
-        let remote: VaultData = serde_json::from_slice(&Zeroizing::new(plain))?;
-        self.merge_data(remote)
+        let current = open(&self.secrets.lock().unwrap());
+        let old_key = current.is_none();
+        // Salinan di penyedia lain yang belum ikut diperbarui saat master password diganti
+        let plain = current
+            .or_else(|| self.prev_secrets.lock().unwrap().iter().find_map(open))
+            .ok_or(CoreError::KeyMismatch)?;
+        let mut out = self.merge_data(serde_json::from_slice(&plain)?)?;
+        out.remote_outdated |= old_key; // harus ditulis ulang dengan kunci yang sekarang
+        Ok(out)
     }
 
     /// Master password diganti di perangkat lain: buka salinan Drive dengan password barunya,
@@ -500,7 +563,9 @@ impl Vault {
         // Commit the file before changing either the live data or its active key.
         let mut sec = self.secrets.lock().unwrap();
         self.persist_with(&staged, &key, &header)?;
-        *sec = Secrets { key, header };
+        let old = std::mem::replace(&mut *sec, Secrets { key, header });
+        drop(sec);
+        self.keep_old_key(OldSecrets(old)); // penyedia lain mungkin masih menyimpan salinan berkunci lama
         *data = staged;
         out.local_changed = true;
         audit::record(
@@ -579,7 +644,9 @@ impl Vault {
         }
         let winner = winner.ok_or(CoreError::WrongPassword)?;
         self.persist_with(&staged, &winner.key, &winner.header)?;
-        *sec = winner;
+        let old = std::mem::replace(&mut *sec, winner);
+        drop(sec);
+        self.keep_old_key(OldSecrets(old));
         *data = staged;
         audit::record(
             "vault.adopt_remote",
@@ -597,10 +664,14 @@ impl Vault {
     }
 
     pub fn set_account_email(&self, email: Option<String>) -> Result<(), CoreError> {
-        self.mutate(|data| {
-            data.account_email = email;
-            Ok(())
-        })
+        // Selalu menulis ulang berkas, juga bila nilainya sama (sama dengan core Windows; dipakai uji kompatibilitas)
+        let mut data = self.data.lock().unwrap();
+        self.ensure_open()?;
+        let mut staged = data.clone();
+        staged.account_email = email;
+        self.persist(&staged)?;
+        *data = staged;
+        Ok(())
     }
 
     /// Data API Client, selalu dalam format kanonik lintas platform (lihat `api_store.rs`). Isi yang ditulis
@@ -616,8 +687,10 @@ impl Vault {
     pub fn set_api_store(&self, json: String) -> Result<(), CoreError> {
         let json = crate::api_store::normalize(&json)?;
         self.mutate(|d| {
-            d.api_store_json = Some(json);
-            d.api_store_updated_at = now_ms();
+            if d.api_store_json.as_ref() != Some(&json) {
+                d.api_store_json = Some(json);
+                d.api_store_updated_at = next_ts(d.api_store_updated_at);
+            }
             Ok(())
         })
     }
@@ -628,8 +701,10 @@ impl Vault {
 
     pub fn set_db_meta(&self, json: String) -> Result<(), CoreError> {
         self.mutate(|d| {
-            d.db_meta_json = Some(json);
-            d.db_meta_updated_at = now_ms();
+            if d.db_meta_json.as_ref() != Some(&json) {
+                d.db_meta_json = Some(json);
+                d.db_meta_updated_at = next_ts(d.db_meta_updated_at);
+            }
             // Fase B schema 4: core schema 3 akan membuang db_meta_* saat menyimpan ulang
             d.schema = d.schema.max(crate::model::SCHEMA_DB_META);
             Ok(())
@@ -647,6 +722,7 @@ pub(crate) fn known_hosts_vault() -> Option<Arc<Vault>> {
         .unwrap()
         .as_ref()
         .and_then(|w| w.upgrade())
+        .filter(|v| v.ensure_open().is_ok())
 }
 
 /// Hasil pencocokan kunci server dengan known_hosts di vault.
@@ -681,6 +757,9 @@ impl Vault {
     /// Jadikan vault ini penyimpanan known_hosts untuk semua koneksi core (SFTP, shell, DB, info server)
     /// selama vault terbuka. Tanpa ini core memakai file known_hosts OpenSSH (perilaku 0.1).
     pub fn enable_known_hosts(self: Arc<Self>) {
+        if self.ensure_open().is_err() {
+            return;
+        }
         *KNOWN_HOSTS_VAULT.lock().unwrap() = Some(Arc::downgrade(&self));
     }
 
@@ -834,10 +913,11 @@ impl Vault {
 }
 
 fn push_known_host(d: &mut VaultData, mut k: KnownHost) {
-    k.touch(false);
     if let Some(old) = d.known_hosts.iter_mut().find(|o| o.id == k.id) {
+        k.updated_at = next_ts(old.updated_at);
         *old = k; // menghidupkan kembali tombstone dengan id sama
     } else {
+        k.touch(false);
         d.known_hosts.push(k);
     }
     // Tingkat fitur, BUKAN `VAULT_SCHEMA` (fase A schema 4: dibaca tapi belum pernah ditulis — doc `VAULT_SCHEMA`).
@@ -917,8 +997,9 @@ impl Vault {
 
     pub fn enable_audit(&self, dir: String, retention_months: u32) -> Result<(), CoreError> {
         let key = self.audit_key()?;
-        audit::install(PathBuf::from(&dir), *key, retention_months)?;
-        *self.audit_dir.lock().unwrap() = Some(dir.into());
+        self.ensure_open()?;
+        let token = audit::install(PathBuf::from(&dir), *key, retention_months)?;
+        *self.audit_log.lock().unwrap() = Some((dir.into(), token));
         audit::record("vault.unlock", &audit::device_name(), "", true);
         Ok(())
     }
@@ -931,13 +1012,14 @@ impl Vault {
     /// Entri audit dalam rentang waktu (epoch ms), beserta hasil verifikasi rantai.
     pub fn audit_entries(&self, from_ms: i64, to_ms: i64) -> Result<AuditReport, CoreError> {
         let dir = self
-            .audit_dir
+            .audit_log
             .lock()
             .unwrap()
-            .clone()
-            .ok_or(CoreError::Invalid {
-                msg: "audit log belum diaktifkan".into(),
-            })?;
+            .as_ref()
+            .map(|(dir, _)| dir.clone());
+        let dir = dir.ok_or(CoreError::Invalid {
+            msg: "audit log belum diaktifkan".into(),
+        })?;
         audit::read(&dir, &*self.audit_key()?, from_ms, to_ms)
     }
 
@@ -1021,6 +1103,7 @@ impl Vault {
                     msg: "Port forwarding team bersifat baca-saja untuk member".into(),
                 });
             }
+            crate::team::check_shared(&forward)?;
             upsert(&mut d.forwards, forward)
         })
     }
@@ -1105,6 +1188,10 @@ impl Vault {
     }
 
     pub fn upsert_database(&self, conn: DbConnection) -> Result<DbConnection, CoreError> {
+        // Nama instance dicari lewat SQL Server Browser (UDP), yang tidak didukung driver: koneksinya pasti gagal
+        if conn.engine == crate::model::DbEngine::Sqlserver && conn.host.contains('\\') {
+            return Err(CoreError::Invalid { msg: "SQL Server: isi nama server dan port instance-nya, tanpa nama instance (SERVER\\INSTANCE)".into() });
+        }
         self.mutate(|d| {
             if !conn.id.is_empty() {
                 if let Some(existing) = d.databases.iter().find(|x| x.id == conn.id) {
@@ -1112,7 +1199,7 @@ impl Vault {
                         if existing.strip_secrets {
                             let slot = d.databases.iter_mut().find(|x| x.id == conn.id).unwrap();
                             slot.password = conn.password.clone();
-                            slot.updated_at = now_ms();
+                            slot.touch(false);
                             return Ok(slot.clone());
                         }
                         return Err(CoreError::Invalid {
@@ -1121,6 +1208,7 @@ impl Vault {
                     }
                 }
             }
+            crate::team::check_shared(&conn)?;
             upsert(&mut d.databases, conn)
         })
     }
@@ -1165,15 +1253,17 @@ has_deleted!(Snippet, PortForward, SessionLog, DbConnection);
 
 /// Tambah (id kosong) atau ganti record.
 fn upsert<T: Record>(list: &mut Vec<T>, mut item: T) -> Result<T, CoreError> {
-    item.touch(false);
     if item.id().is_empty() {
         item.set_id(uuid::Uuid::new_v4().to_string());
+        item.touch(false);
         list.push(item.clone());
     } else {
         let slot = list
             .iter_mut()
             .find(|x| x.id() == item.id())
             .ok_or(CoreError::NotFound)?;
+        item.set_ts(slot.ts());
+        item.touch(false);
         *slot = item.clone();
     }
     Ok(item)
@@ -1187,12 +1277,37 @@ fn remove<T: Record>(list: &mut [T], id: &str) -> Result<(), CoreError> {
     Ok(())
 }
 
+/// Catatan ikut terhapus bersama host-nya, lewat jalur apa pun host itu dihapus: pengguna sendiri, Ketua, pembubaran
+/// team, pencabutan akses, atau sinkron dari perangkat lain. Host yang belum dikenal di sini tidak dianggap terhapus.
+/// Mengembalikan `true` bila ada catatan yang dihapus.
+fn delete_notes_of_deleted_hosts(d: &mut VaultData) -> bool {
+    if d.host_notes.iter().all(|n| n.deleted) {
+        return false;
+    }
+    let gone: std::collections::HashSet<&str> = d
+        .hosts
+        .iter()
+        .filter(|h| h.deleted)
+        .map(|h| h.id.as_str())
+        .collect();
+    let mut changed = false;
+    for n in d
+        .host_notes
+        .iter_mut()
+        .filter(|n| !n.deleted && gone.contains(n.host_id.as_str()))
+    {
+        n.touch(true);
+        changed = true;
+    }
+    changed
+}
+
 /// Record yang sudah dihapus (tombstone) tetap disimpan & disinkron agar penghapusan menyebar ke perangkat
 /// lain — tetapi rahasianya tidak perlu ikut: kosongkan password, private key, passphrase, env, isi snippet,
 /// isi catatan host.
 /// Mengembalikan `true` bila ada yang dibersihkan.
 fn scrub_tombstones(d: &mut VaultData) -> bool {
-    let mut changed = false;
+    let mut changed = delete_notes_of_deleted_hosts(d);
     let mut clear = |s: &mut Option<String>| {
         if let Some(mut v) = s.take() {
             v.zeroize();
@@ -1247,13 +1362,6 @@ fn scrub_tombstones(d: &mut VaultData) -> bool {
 }
 
 impl Vault {
-    /// Detach this workspace's audit sink before a new vault is opened.
-    pub fn disable_audit(&self) {
-        if self.audit_dir.lock().unwrap().take().is_some() {
-            audit::uninstall();
-        }
-    }
-
     pub(crate) fn read_data<R>(&self, f: impl FnOnce(&VaultData) -> R) -> R {
         let data = self.data.lock().unwrap();
         f(&data)
@@ -1265,12 +1373,35 @@ impl Vault {
         f: impl FnOnce(&mut VaultData) -> Result<R, CoreError>,
     ) -> Result<R, CoreError> {
         let mut data = self.data.lock().unwrap();
+        self.ensure_open()?;
         let mut staged = data.clone();
         let out = f(&mut staged)?;
         scrub_tombstones(&mut staged);
-        self.persist(&staged)?;
-        *data = staged;
+        if staged != *data {
+            self.persist(&staged)?;
+            *data = staged;
+        }
         Ok(out)
+    }
+
+    /// `Cancelled` bila aplikasi sudah mengunci vault ini (lihat [`Vault::lock`]).
+    pub(crate) fn ensure_open(&self) -> Result<(), CoreError> {
+        if self.closed.load(Ordering::SeqCst) {
+            Err(CoreError::Cancelled)
+        } else {
+            Ok(())
+        }
+    }
+
+    fn stop_audit(&self) {
+        if let Some((_, token)) = self
+            .audit_log
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+        {
+            audit::uninstall(token);
+        }
     }
 
     fn push_key(&self, key: SshKey) -> Result<SshKey, CoreError> {
@@ -1293,11 +1424,44 @@ impl Vault {
 
     fn new(path: PathBuf, key: Key, header: Header, data: VaultData) -> Self {
         Self {
+            idle_before_open: fs::metadata(&path)
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| t.elapsed().ok())
+                .unwrap_or_default(),
             path,
             secrets: Mutex::new(Secrets { key, header }),
+            prev_secrets: Mutex::default(),
             data: Mutex::new(data),
-            audit_dir: Mutex::new(None),
+            audit_log: Mutex::new(None),
+            missing_share_interval: Mutex::new(crate::team::MISSING_SHARE_INTERVAL),
+            closed: AtomicBool::new(false),
+            team_ops: Default::default(),
+            team_outbox: Default::default(),
+            sync_ops: Default::default(),
         }
+    }
+
+    /// Bolehkah share team yang hilang dihitung pada putaran ini? `count` = hitungan yang tersimpan di vault. Hitungan
+    /// terakhir ikut tertulis di berkas vault, jadi setelah aplikasi dibuka lagi umur berkas itulah patokannya: hitungan
+    /// tidak dipercepat dengan membuka-tutup aplikasi, dan juga tidak macet bila aplikasi selalu hanya dibuka sebentar.
+    pub(crate) fn missing_share_due(&self, team_id: &str, count: u32) -> bool {
+        let interval = *self.missing_share_interval.lock().unwrap();
+        let mut counted = MISSING_COUNTED.lock().unwrap();
+        let key = (self.path.clone(), team_id.to_string());
+        let last = counted.get(&key).map(|at| at.elapsed());
+        let due =
+            count == 0 || interval.is_zero() || last.unwrap_or(self.idle_before_open) >= interval;
+        if due || last.is_none() {
+            counted.insert(key, Instant::now());
+        }
+        due
+    }
+
+    /// Khusus tes: jeda antarhitungan share yang hilang.
+    #[doc(hidden)]
+    pub fn set_missing_share_interval(&self, interval: Duration) {
+        *self.missing_share_interval.lock().unwrap() = interval;
     }
 
     fn open_with(
@@ -1357,6 +1521,7 @@ impl Vault {
     }
 
     fn persist_with(&self, data: &VaultData, key: &Key, header: &Header) -> Result<(), CoreError> {
+        self.ensure_open()?;
         if let Some(dir) = self.path.parent() {
             fs::create_dir_all(dir)?;
             #[cfg(unix)]
@@ -1465,7 +1630,7 @@ fn merge_into(data: &mut VaultData, remote: VaultData) -> SyncOutcome {
         merge_records(&mut data.databases, remote.databases),
         merge_records(&mut data.known_hosts, remote.known_hosts),
         merge_records(&mut data.host_notes, remote.host_notes),
-        merge_records(&mut data.teams, remote.teams),
+        crate::team::merge_teams(&mut data.teams, remote.teams),
     ];
     let mut api_changed = false;
     let mut remote_api_outdated = false;
@@ -1483,7 +1648,8 @@ fn merge_into(data: &mut VaultData, remote: VaultData) -> SyncOutcome {
     } else if data.db_meta_updated_at > remote.db_meta_updated_at {
         remote_api_outdated = true;
     }
-    let scrubbed = scrub_tombstones(data);
+    let notes_deleted = delete_notes_of_deleted_hosts(data); // remote masih menyimpannya: harus diunggah
+    let scrubbed = scrub_tombstones(data) || notes_deleted;
     SyncOutcome {
         local_changed: results.iter().any(|r| r.0)
             || scrubbed
@@ -1492,6 +1658,7 @@ fn merge_into(data: &mut VaultData, remote: VaultData) -> SyncOutcome {
             || identity_changed
             || api_changed,
         remote_outdated: results.iter().any(|r| r.1)
+            || notes_deleted
             || remote_older_schema
             || remote_needs_identity
             || remote_api_outdated,
@@ -2398,6 +2565,81 @@ pub(crate) mod tests {
         fs::remove_file(pb).ok();
     }
 
+    /// Host dihapus di perangkat lain (atau oleh team) selagi catatannya ditulis di sini: catatan ikut hilang di semua
+    /// perangkat, dan sinkron berhenti sesudahnya.
+    #[test]
+    fn catatan_host_ikut_hilang_saat_host_dihapus_dari_tempat_lain() {
+        let (pa, pb) = (tmp_path("catatan-hilang-a"), tmp_path("catatan-hilang-b"));
+        let pw = "rahasia-panjang-1";
+        let a = Vault::create(pa.clone(), pw.into()).unwrap();
+        let (h, lain) = (
+            a.upsert_host(sample()).unwrap(),
+            a.upsert_host(sample()).unwrap(),
+        );
+        fs::copy(&pa, &pb).unwrap();
+        let b = Vault::unlock(pb.clone(), pw.into()).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(3));
+        a.delete_host(h.id.clone()).unwrap();
+        b.save_host_note(catatan(&h.id, "rahasia server")).unwrap();
+        b.save_host_note(catatan(&lain.id, "tetap")).unwrap();
+        b.save_host_note(catatan(&h.id, "jam terlalu cepat"))
+            .unwrap();
+        b.mutate(|d| {
+            d.host_notes[2].updated_at = now_ms() + 3_600_000;
+            Ok(())
+        })
+        .unwrap();
+        let kirim = b.encrypted_blob().unwrap();
+        let o = a.merge_remote(kirim).unwrap();
+        assert!(
+            o.local_changed && o.remote_outdated,
+            "penghapusan catatan harus diunggah: {o:?}"
+        );
+        let o = b.merge_remote(a.encrypted_blob().unwrap()).unwrap();
+        assert!(o.local_changed, "{o:?}");
+        for v in [&a, &b] {
+            assert_eq!(v.host_note_counts(), [(lain.id.clone(), 1)].into());
+            assert!(v.read_data(|d| {
+                d.host_notes
+                    .iter()
+                    .filter(|n| n.host_id == h.id)
+                    .all(|n| n.deleted && n.text.is_empty())
+            }));
+        }
+        for (x, y) in [(&a, &b), (&b, &a), (&a, &b)] {
+            let o = x.merge_remote(y.encrypted_blob().unwrap()).unwrap();
+            assert!(
+                !o.local_changed && !o.remote_outdated,
+                "harus tenang: {o:?}"
+            );
+        }
+
+        // Jalur team: host ditandai terhapus langsung di data (merge_team_items, purge_team_local, team_dissolve)
+        a.mutate(|d| {
+            d.hosts
+                .iter_mut()
+                .find(|x| x.id == lain.id)
+                .unwrap()
+                .touch(true);
+            Ok(())
+        })
+        .unwrap();
+        assert!(a.host_note_counts().is_empty());
+
+        // Host yang tidak dikenal bukan host yang terhapus
+        a.mutate(|d| {
+            d.host_notes.push(HostNote {
+                id: "n-x".into(),
+                ..catatan("belum-ada", "x")
+            });
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(a.host_note_counts().len(), 1);
+        fs::remove_file(pa).ok();
+        fs::remove_file(pb).ok();
+    }
+
     // ------------------------------------------------------------------ schema 4 fase B (doc `VAULT_SCHEMA`)
 
     /// Batas tulis operasi yang TIDAK menyentuh field schema 4 (`db_meta_*`, field Team sinkron dua arah): tetap 3.
@@ -2670,6 +2912,133 @@ pub(crate) mod tests {
             fs::remove_file(&path).ok();
             fs::remove_file(&kh).ok();
         }
+    }
+
+    /// Setelah `lock()`, tugas latar yang masih memegang vault ini tidak boleh menulis apa pun lagi.
+    #[test]
+    fn vault_yang_dikunci_tidak_menulis_lagi() {
+        let path = tmp_path("kunci");
+        let v = Vault::create(path.clone(), "rahasia123".into()).unwrap();
+        let h = v.upsert_host(sample()).unwrap();
+        let isi = fs::read(&path).unwrap();
+        v.lock();
+        let batal =
+            |r: Result<(), CoreError>| assert!(matches!(r, Err(CoreError::Cancelled)), "{r:?}");
+        batal(v.upsert_host(sample()).map(drop));
+        batal(v.delete_host(h.id));
+        batal(v.mutate(|d| {
+            d.logs.clear();
+            Ok(())
+        }));
+        batal(v.change_password("rahasia123".into(), "rahasia456".into()));
+        batal(
+            v.merge_remote(v.encrypted_blob().unwrap())
+                .map(drop)
+                .and_then(|_| {
+                    v.mutate(|d| {
+                        d.schema += 1;
+                        Ok(())
+                    })
+                }),
+        );
+        assert_eq!(fs::read(&path).unwrap(), isi);
+        v.lock(); // dua kali tidak apa-apa
+        fs::remove_file(&path).ok();
+    }
+
+    /// Perubahan yang tidak mengubah apa pun tidak menulis ulang berkas: waktu berkas dipakai sebagai patokan umur.
+    #[test]
+    fn mutate_tanpa_perubahan_tidak_menulis() {
+        let path = tmp_path("sama");
+        let v = Vault::create(path.clone(), "rahasia123".into()).unwrap();
+        let isi = fs::read(&path).unwrap();
+        v.mutate(|_| Ok(())).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), isi);
+        v.mutate(|d| {
+            d.schema += 1;
+            Ok(())
+        })
+        .unwrap();
+        assert_ne!(fs::read(&path).unwrap(), isi);
+        fs::remove_file(&path).ok();
+    }
+
+    /// Hitungan "share hilang" setelah aplikasi dibuka lagi memakai umur berkas vault.
+    #[test]
+    fn hitungan_share_hilang_setelah_aplikasi_dibuka_lagi() {
+        let asal = tmp_path("hilang");
+        drop(Vault::create(asal.clone(), "rahasia123".into()).unwrap());
+        // Setiap "aplikasi dibuka lagi" memakai salinan berkas: hitungan di memori melekat pada path-nya
+        let buka = |umur: u64| {
+            let path = tmp_path("hilang-lagi");
+            fs::copy(&asal, &path).unwrap();
+            let at = std::time::SystemTime::now() - Duration::from_secs(umur);
+            fs::File::options()
+                .write(true)
+                .open(&path)
+                .unwrap()
+                .set_modified(at)
+                .unwrap();
+            let v = Vault::unlock(path.clone(), "rahasia123".into()).unwrap();
+            fs::remove_file(path).ok();
+            v
+        };
+        let v = buka(60);
+        assert!(
+            !v.missing_share_due("t1", 1),
+            "vault baru saja ditulis: belum waktunya"
+        );
+        assert!(!v.missing_share_due("t1", 1));
+        assert!(
+            v.missing_share_due("t2", 0),
+            "hitungan pertama tidak perlu menunggu"
+        );
+        assert!(
+            !v.missing_share_due("t2", 1),
+            "hitungan berikutnya menunggu jeda"
+        );
+        let v = buka(3600);
+        assert!(
+            v.missing_share_due("t1", 2),
+            "aplikasi lama tidak dibuka: hitungan tidak boleh macet"
+        );
+        assert!(!v.missing_share_due("t1", 3));
+        fs::remove_file(&asal).ok();
+    }
+
+    #[test]
+    fn host_database_yang_pasti_gagal_ditolak() {
+        let path = tmp_path("db-host");
+        let v = Vault::create(path.clone(), "rahasia123".into()).unwrap();
+        let conn = |engine: &str, host: &str, team: Option<&str>| -> DbConnection {
+            serde_json::from_value(serde_json::json!({
+                "id": "", "label": "X", "engine": engine, "host": host, "port": 1433, "username": "sa", "password": null,
+                "database": "", "file_path": "", "tls": false, "ssh_host_id": null, "color": "#000000", "team_id": team,
+                "updated_at": 0, "deleted": false
+            }))
+            .unwrap()
+        };
+        let e = v
+            .upsert_database(conn("sqlserver", "SRV\\SQLEXPRESS", None))
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("port"), "{e}");
+        v.upsert_database(conn("sqlserver", "10.0.0.5", None))
+            .unwrap();
+        // Item team divalidasi seperti di sisi penerima; item pribadi tidak dibatasi
+        v.upsert_database(conn("postgres", "/var/run/postgresql", None))
+            .unwrap();
+        assert!(
+            v.upsert_database(conn("postgres", "db server", Some("t1")))
+                .is_err()
+        );
+        v.upsert_database(conn(
+            "mongodb",
+            "mongodb+srv://app:p%40ss@klaster.contoh.net/app?w=majority",
+            Some("t1"),
+        ))
+        .unwrap();
+        fs::remove_file(&path).ok();
     }
 }
 

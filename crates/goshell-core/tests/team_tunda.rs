@@ -182,6 +182,9 @@ async fn team_tunda_tanpa_kehilangan_data() {
         vault("member2"),
         vault("member3"),
     );
+    for v in [&anggota, &lain] {
+        v.set_missing_share_interval(std::time::Duration::ZERO); // pencabutan diuji tanpa jeda
+    }
 
     let team = ketua
         .clone()
@@ -354,12 +357,158 @@ async fn team_tunda_tanpa_kehilangan_data() {
     assert!(before == (snap("data.goshell"), snap("member.goshell")));
 
     // 6. Pencabutan akses tetap berjalan walau aset ditunda
+    // Diuji tanpa menunggu jeda antarhitungan share yang hilang
+    lain.set_missing_share_interval(std::time::Duration::ZERO);
+    anggota.set_missing_share_interval(std::time::Duration::ZERO);
     let mut revoked = Vec::new();
     for _ in 0..3 {
         revoked = sync(&lain, &xa, false).await.report.revoked_teams;
     }
     assert_eq!(revoked, ["Tim"]);
     assert!(lain.teams().is_empty() && !has_host(&lain, "Log"));
+
+    // 7. Dua team: hanya yang dipilih yang diterapkan, dan team yang gagal tidak mengganggu team lain
+    let before: Vec<PathBuf> = snap("data.goshell").into_iter().map(|(p, _)| p).collect();
+    let team2 = ketua
+        .clone()
+        .team_create("Tim Dua".into(), ka.clone())
+        .await
+        .unwrap()
+        .id;
+    add_host(&ketua, &team2, "Dua", "10.0.0.5");
+    sync(&ketua, &ka, true).await;
+    for (v, a) in [(&admin, &aa), (&anggota, &ma)] {
+        let inv = ketua
+            .clone()
+            .team_invite(team2.clone(), a.login_name.clone(), ka.clone())
+            .await
+            .unwrap();
+        v.clone()
+            .team_join(inv.invite_code, a.clone())
+            .await
+            .unwrap();
+    }
+    sync(&ketua, &ka, true).await;
+    for (v, a) in [(&admin, &aa), (&anggota, &ma)] {
+        sync(v, a, true).await;
+        assert!(has_host(v, "Log") && has_host(v, "Dua"));
+    }
+    // Hanya team yang dipilih yang diterapkan; team lain tetap menunggu dan tetap dilaporkan
+    add_host(&ketua, &team, "Satu-baru", "10.0.0.6");
+    add_host(&ketua, &team2, "Dua-baru", "10.0.0.7");
+    sync(&ketua, &ka, true).await;
+    let r = anggota
+        .clone()
+        .team_sync_apply_only(ma.clone(), vec![team2.clone()])
+        .await
+        .unwrap();
+    assert!(!r.applied && r.report.local_changed);
+    assert_eq!(summary(&r), ["+Dua-baru", "+Satu-baru"]);
+    assert!(has_host(&anggota, "Dua-baru") && !has_host(&anggota, "Satu-baru"));
+    assert_eq!(summary(&sync(&anggota, &ma, false).await), ["+Satu-baru"]);
+    sync(&anggota, &ma, true).await;
+    assert!(has_host(&anggota, "Satu-baru"));
+
+    // Team pertama rusak: team kedua (sesudahnya) tetap jalan, yang gagal dilaporkan, tidak ada data yang hilang
+    let berkas = |baru: bool| {
+        snap("data.goshell")
+            .into_iter()
+            .find(|(p, _)| before.contains(p) != baru)
+            .unwrap()
+    };
+    add_host(&ketua, &team2, "Dua-lagi", "10.0.0.8");
+    sync(&ketua, &ka, true).await;
+    let (f1, isi1) = berkas(false);
+    std::fs::write(&f1, b"rusak").unwrap();
+    let r = sync(&anggota, &ma, true).await;
+    assert_eq!(r.failed_teams, [team.clone()]);
+    assert!(
+        r.report
+            .warnings
+            .iter()
+            .any(|w| w.starts_with("Team Tim: ")),
+        "{:?}",
+        r.report.warnings
+    );
+    assert_eq!(summary(&r), ["+Dua-lagi"]);
+    assert!(has_host(&anggota, "Dua-lagi") && has_host(&anggota, "Satu-baru"));
+    // Keduanya rusak: tidak ada yang bisa dilaporkan → galat
+    let (f2, isi2) = berkas(true);
+    std::fs::write(&f2, b"rusak").unwrap();
+    assert!(
+        anggota
+            .clone()
+            .team_sync_run(ma.clone(), true)
+            .await
+            .is_err()
+    );
+    std::fs::write(&f1, isi1).unwrap();
+    std::fs::write(&f2, isi2).unwrap();
+    assert!(sync(&anggota, &ma, true).await.failed_teams.is_empty());
+
+    // Aset sudah diterapkan, lalu unggahan usulan gagal: pembaruannya tetap dilaporkan supaya tidak terus dianggap menunggu
+    add_host(&ketua, &team2, "Dua-akhir", "10.0.0.9");
+    sync(&ketua, &ka, true).await;
+    let usul = anggota.upsert_host(host("Usul", "10.0.0.10")).unwrap();
+    anggota
+        .team_set_record_scope(
+            TeamRecordKind::Host,
+            usul.id,
+            None,
+            Some(team2.clone()),
+            false,
+        )
+        .unwrap();
+    let outbox: Vec<PathBuf> = snap("join.json")
+        .into_iter()
+        .filter(|(p, _)| {
+            p.to_string_lossy()
+                .contains(&format!("goshell-out-{}", &team2[..8]))
+        })
+        .map(|(p, _)| p.with_file_name("member.goshell"))
+        .collect();
+    assert!(!outbox.is_empty());
+    for p in &outbox {
+        std::fs::create_dir(p).unwrap(); // PUT ke jalur berupa folder ditolak
+    }
+    let r = sync(&anggota, &ma, true).await;
+    assert_eq!(
+        (summary(&r), &r.failed_teams),
+        (vec!["+Dua-akhir".to_string()], &vec![team2.clone()]),
+        "{r:?}"
+    );
+    assert!(has_host(&anggota, "Dua-akhir"));
+    for p in &outbox {
+        std::fs::remove_dir(p).unwrap();
+    }
+    assert!(sync(&anggota, &ma, true).await.failed_teams.is_empty());
+
+    // Akses ke team pertama dicabut selagi team kedua gagal: pencabutan tetap dilaporkan, tepat sekali
+    ketua
+        .clone()
+        .team_remove_member(team.clone(), "member2".into(), ka.clone())
+        .await
+        .unwrap();
+    let (f2, isi2) = berkas(true);
+    std::fs::write(&f2, b"rusak").unwrap();
+    let mut r = sync(&anggota, &ma, false).await;
+    for _ in 0..2 {
+        assert!(r.report.revoked_teams.is_empty() && has_host(&anggota, "Log"));
+        assert_eq!(
+            r.failed_teams,
+            [team.clone(), team2.clone()],
+            "share yang belum ditemukan bukan sinkron yang berhasil"
+        );
+        r = sync(&anggota, &ma, false).await;
+    }
+    assert_eq!(
+        (r.report.revoked_teams, r.failed_teams),
+        (vec!["Tim".to_string()], vec![team2.clone()])
+    );
+    assert!(!has_host(&anggota, "Log") && has_host(&anggota, "Dua"));
+    std::fs::write(&f2, isi2).unwrap();
+    let r = sync(&anggota, &ma, false).await;
+    assert!(r.report.revoked_teams.is_empty() && r.failed_teams.is_empty());
 
     drop((ketua, admin, anggota, lain));
     std::fs::remove_dir_all(dir).ok();

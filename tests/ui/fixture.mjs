@@ -31,8 +31,23 @@ export function installFixture() {
         case 'db_save':{const c={...args.connection,id:args.connection.id||'db-one',has_password:!!args.connection.password};delete c.password;dbList=[...dbList.filter(x=>x.id!==c.id),c];return c;}
         case 'db_delete':dbList=dbList.filter(x=>x.id!==args.id);return;
         case 'db_connect':return 'db-session';
+        case 'db_databases':return fixture.databases??['app'];
+        case 'db_use_database':if(fixture.useDatabaseFails)throw {code:'core',message:'database tidak ditemukan'};return true;
+        case 'db_tables_in':if(args.database===fixture.slowDatabase)await new Promise(r=>fixture.releaseTables=r);return structuredClone(fixture.tables)??[{schema:'public',name:'hosts',is_view:false}];
+        case 'db_columns':return {columns:['Kolom','Tipe','Null','Kunci','Default','Ekstra'],rows:[['id','integer','NO','PRI',null,''],['name','text','YES','',null,'']],affected:null,elapsed_ms:1,truncated:false};
+        case 'db_run_atomic':return {affected:args.statements.map(()=>1),in_transaction:false};
+        case 'db_foreign_keys':return [];
+        case 'db_table_ddl':return 'CREATE TABLE hosts (id integer);';
+        case 'db_meta_load':return fixture.dbMeta??null;
+        case 'db_meta_save':fixture.dbMeta=args.json;return;
+        case 'team_members':case 'team_proposals':return [];
+        case 'teams_list':return structuredClone(fixture.teams??[]);
         case 'db_tables':return [{schema:'public',name:'hosts',is_view:false}];
-        case 'db_preview':return {sql:'SELECT * FROM public.hosts LIMIT 200;',result:{columns:['id','name'],rows:[['1','fixture']],affected:null,elapsed_ms:2,truncated:false}};
+        case 'api_store_load':return fixture.apiStore??'{"Requests":[],"Environments":[],"ActiveEnvId":null,"History":[]}';
+        case 'api_store_save':if(fixture.apiSaveFails)throw {code:'core',message:'penyimpanan penuh'};fixture.apiStore=args.jsonText;return;
+        case 'db_preview':if(fixture.previewFails)throw {code:'core',message:'tabel tidak terbaca'};if(fixture.tables)return {sql:'SELECT 1',result:{columns:['id','name'],rows:[['1','isi '+args.table]],affected:null,elapsed_ms:2,truncated:false}};return {sql:'SELECT * FROM public.hosts LIMIT 200;',result:{columns:['id','name'],rows:[['1',fixture.cellText??'fixture']],affected:null,elapsed_ms:2,truncated:false}};
+        case 'db_dump_ddl':return {create:'CREATE TABLE hosts',after:'',data:true};
+        case 'db_run_literals':return {columns:['id','name'],rows:[],affected:null,elapsed_ms:2,truncated:false};
         case 'db_run':return {columns:['result'],rows:[['1']],affected:null,elapsed_ms:2,truncated:false};
         case 'db_disconnect':return;
         case 'forwards_list':return {rules:structuredClone(rules),running:[...running]};
@@ -44,10 +59,10 @@ export function installFixture() {
         case 'connections_list':return structuredClone(profiles);
         case 'connection_save':{const p={...args.profile,id:args.profile.id||'extra-one'};profiles=[...profiles.filter(x=>x.id!==p.id),p];return p;}
         case 'connection_delete':profiles=profiles.filter(p=>p.id!==args.id);return;
-        case 'serial_ports':return ['COM12'];
+        case 'serial_ports':return ['/dev/ttyUSB0'];
         case 'terminal_break':return;
         case 'x11_settings':return {...x11};case 'x11_save':x11={display:args.display,hasCookie:!!args.newCookie||x11.hasCookie};return;
-        case 'google_settings':return {...google};case 'google_configure':google={clientId:args.clientId,hasSecret:!!args.clientSecret||google.hasSecret,connected:false};return;
+        case 'google_settings':return {...google,ready:!!google.clientId};case 'google_configure':google={clientId:args.clientId,hasSecret:!!args.clientSecret||google.hasSecret,connected:false};return;
         case 'google_import':return false;
         case 'google_login':fixture.googleLogin='pending';return {url:'https://accounts.google.com/o/oauth2/v2/auth?dummy-ui-fixture'};
         case 'google_login_status':if(fixture.googleLogin==='complete')google.connected=true;return {state:fixture.googleLogin||'idle'};
@@ -58,7 +73,7 @@ export function installFixture() {
         case 'update_settings':return {...updates};case 'update_configure':updates={url:args.urlValue,publicKey:args.publicKey,autoHours:args.autoHours};proposal={state:'idle'};return;
         case 'update_check':if(args.automatic)return {available:false};if(!updates.url)return {available:false,configured:false};proposal={id:'update-one',version:'0.4.1',notes:'Isolated update fixture',state:'available',done:0,total:2048};return {available:true,id:'update-one',version:'0.4.1'};
         case 'update_status':return {...proposal};case 'update_download':proposal={...proposal,state:'ready',done:2048};return;
-        case 'update_cancel':proposal.state='error';return;case 'update_install':return;case 'release_config_export':return true;
+        case 'update_cancel':proposal.state='error';return;case 'update_install':return {installed:true};case 'release_config_export':return true;
         case 'transfer_jobs':return structuredClone(fixture.transferJobs);
         case 'transfer_enqueue':{const id='job-'+(++jobNumber);fixture.transferJobs.push({id,hostId:'fixture-api',upload:args.upload,folder:args.folder,file:args.upload?(args.source||'dummy-file'):args.remote,state:'queued',done:0,total:20});saveJobs();return id;}
         case 'transfer_run':{const j=fixture.transferJobs.find(j=>j.id===args.id);pausedJobs.delete(j.id);j.state='running';j.done=10;saveJobs();if(fixture.holdTransfers)await new Promise(resolve=>fixture.transferResolvers.push(resolve));if(pausedJobs.has(j.id)){j.state='paused';saveJobs();throw {code:'cancelled',message:'dummy pause'};}j.done=20;j.state='done';saveJobs();return;}
@@ -83,14 +98,16 @@ export function installFixture() {
         case 'monitor_close':return;
         case 'local_choose':return {id:'local-fixture',path:'C:\\dummy',files:[{name:'local-folder',path:'C:\\dummy\\local-folder',isDir:true,isSymlink:false,size:0,modified:0,permissions:0}]};
         case 'sftp_upload':case 'sftp_download':args.output.onmessage({id:args.transferId,done:10,total:20,file:args.folder?'dummy-folder':'dummy-file'});if(fixture.holdTransfers)await new Promise(resolve=>fixture.transferResolvers.push(resolve));args.output.onmessage({id:args.transferId,done:20,total:20,file:args.folder?'dummy-folder':'dummy-file'});return true;
-        case 'transfer_cancel':fixture.transferResolvers.shift()?.();return;
+        case 'transfer_cancel':fixture.relayCancel?.();fixture.transferResolvers.shift()?.();return;
         case 'cloud_status':return {connected:!!fixture.cloudConnected||google.connected,nextcloudConnected:!!fixture.cloudConnected,server:'https://cloud.example.test',login:'dummy'};
+        case 'vault_change_password':return fixture.passwordResult??{localChanged:false,notPushed:[],helloFailed:false};
         case 'cloud_sync':if(fixture.cloudFailure)throw {code:'cloud_key',message:'Dummy vault password mismatch'};return {changed:false,pushed:1};
         case 'logs_list':return [];
         case 'host_duplicate':{const h={...hostList.find(x=>x.id===args.id),id:'copy-fixture',label:'Copied host'};hostList.push(h);return h;}
         case 'app_status': return {version:'0.4.0',vaultExists:fixture.vaultExists,unlocked:fixture.unlocked,dataDir:'UI fixture / isolated test data',platform:'x86_64'};
         case 'vault_open': fixture.vaultExists = true; fixture.unlocked = true; return;
         case 'vault_lock': fixture.unlocked = false; return;
+        case 'fixture_change_host': hostList=hostList.map(h=>h.id===args.id?{...h,...args.change}:h);return;
         case 'hosts_list': return structuredClone(hostList);
         case 'keys_list': return structuredClone(keyList);
         case 'known_hosts_list': return keyTrusted ? [{id:'trusted',host:'192.0.2.10',port:22,algorithm:'ssh-ed25519',fingerprint:'SHA256:ui-fixture-public-fingerprint',added_at:0}] : [];
@@ -119,8 +136,11 @@ export function installFixture() {
         case 'database_close': return;
         case 'vault_backup': return 'fixture-backup.goshell';
         case 'sftp_open': return {id:'sftp-fixture',home:'/home/fixture'};
-        case 'sftp_list': return [{name:'documents',path:'/home/fixture/documents',isDir:true,isSymlink:false,size:0,modified:0,permissions:493},{name:'readme.txt',path:'/home/fixture/readme.txt',isDir:false,isSymlink:false,size:128,modified:0,permissions:420}];
+        case 'sftp_list': return [{name:'documents',path:'/home/fixture/documents',isDir:true,isSymlink:false,size:0,modified:0,permissions:493},{name:'readme.txt',path:'/home/fixture/readme.txt',isDir:false,isSymlink:false,size:128,modified:0,permissions:420},{name:'catatan.txt',path:'/home/fixture/catatan.txt',isDir:false,isSymlink:false,size:128,modified:0,permissions:420}];
         case 'sftp_close': return;
+        case 'sftp_relay_transfer':{const ev=n=>args.output.onmessage({id:args.transferId,done:n,total:20,file:'x'});ev(5);await new Promise((ok,no)=>{fixture.relayDone=ok;fixture.relayCancel=()=>no({code:'cancelled',message:'dibatalkan'});});return true;}
+        case 'sftp_read_text': if(fixture.sftpDead)throw {code:'core',message:'sambungan putus'};return fixture.fileText??'isi awal';
+        case 'sftp_write_text': if(fixture.sftpDead)throw {code:'core',message:'sambungan putus'};fixture.fileText=args.content;return;
         case 'plugin:event|listen': { const id = listeners.length + 1; listeners.push({ id, event: args.event, handler: args.handler }); return id; }
         case 'plugin:event|unlisten': return;
         case 'agent_catalog': return structuredClone(fixture.agentCatalog);

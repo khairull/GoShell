@@ -1,6 +1,6 @@
 <script lang="ts">
   import { isMac, mod } from '../lib/platform';
-  import { onMount } from 'svelte';
+  import { onDestroy, onMount, untrack } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   import {
     Send,
@@ -16,6 +16,8 @@
     Check,
   } from '@lucide/svelte';
   import { bytes, errorText } from '../lib/types';
+  import { drafts } from '../lib/drafts';
+  import { mergeEdit } from '../lib/mergeEdit';
   import {
     type ApiReq,
     type ApiCollection,
@@ -23,12 +25,15 @@
     type HistoryItem,
     type KvRow,
     type Raw,
+    type UiApiStore,
     blankRequest,
     buildUrl,
     collectionFromLegacy,
     historyEntryFor,
     parseApiStore,
     requestFromHistory,
+    mergeApiStores,
+    requestView,
     serializeApiStore,
     MAX_HISTORY,
   } from '../lib/apiStore';
@@ -65,6 +70,10 @@
 
   let activeColId = $state('');
   let current = $state<ApiReq>({ ...blankRequest(), url: 'https://httpbin.org/get' });
+  const copyOf = (r: ApiReq): ApiReq => JSON.parse(JSON.stringify(r));
+  const sameRequest = (a: ApiReq, b: ApiReq) => JSON.stringify(requestView(a)) === JSON.stringify(requestView(b));
+  /** Isi `current` saat dibuka: pembanding untuk mengenali yang diubah di sini. */
+  let opened: ApiReq = untrack(() => copyOf(current));
   let verifyTls = $state(true);
   let sending = $state(false);
   let response = $state<ApiResp | null>(null);
@@ -99,9 +108,15 @@
     });
   }
 
+  /** Isi vault saat terakhir dibaca/ditulis di sini: pembanding untuk mengenali perubahan dari perangkat lain. */
+  let baseline = '';
+  /** Koleksi draf yang dipulihkan, dicari menurut nama setelah data termuat. */
+  let draftCollection = '';
+
   async function loadStore() {
     try {
       const raw = await invoke<string>('api_store_load');
+      baseline = raw;
       // Core Rust (Vault::api_store) selalu mengembalikan format kanonik; format lama Linux ≤ 0.8.2 sudah dimigrasi di sana.
       const parsed = parseApiStore(raw);
       collections = parsed.collections;
@@ -110,19 +125,69 @@
       rootRaw = parsed.rootRaw;
       activeEnvId = environments.some(e => e.id === parsed.activeEnvId)
         ? parsed.activeEnvId
-        : (environments[0]?.id ?? '');
+        : '';
+      const unsaved = drafts.apiStore;
+      if (unsaved) {
+        // Penyimpanan terakhir gagal: lanjutkan dari isinya, lalu simpan lagi (digabung dengan isi vault sekarang)
+        drafts.apiStore = null;
+        ({ collections, environments, history, activeEnvId, rootRaw } = unsaved.store);
+        baseline = unsaved.baseline;
+        void persistStore();
+      }
+      if (draftCollection && !activeColId) {
+        // Koleksi kosong tidak tersimpan di vault, jadi bisa hilang saat dimuat ulang
+        const col =
+          collections.find(c => c.requests.some(r => r.id === current.id)) ??
+          collections.find(c => c.name === draftCollection) ?? { id: crypto.randomUUID(), name: draftCollection, requests: [] };
+        if (!collections.some(c => c.id === col.id)) collections = [...collections, col];
+        activeColId = col.id;
+      }
+      draftCollection = '';
     } catch (e) {
       onerror(errorText(e));
     }
   }
 
-  async function persistStore() {
+  let saving = Promise.resolve(true);
+  /** `false` = gagal disimpan (galatnya sudah ditampilkan). */
+  function persistStore(change?: () => void): Promise<boolean> {
+    return (saving = saving.then(() => writeStore(change)));
+  }
+
+  /** `change` dijalankan setelah isi vault terbaru digabung, supaya tidak menimpa perubahan perangkat lain. */
+  async function writeStore(change?: () => void) {
     try {
       // Selalu tulis format kanonik lintas platform; menulis format lain akan menghapus data Windows saat sinkron.
+      const latest = await invoke<string>('api_store_load');
+      if (latest !== baseline) {
+        const m = mergeApiStores(
+          parseApiStore(baseline),
+          $state.snapshot({ collections, environments, history, activeEnvId, rootRaw }) as UiApiStore,
+          parseApiStore(latest)
+        );
+        ({ collections, environments, history, activeEnvId, rootRaw } = m);
+        baseline = latest;
+        // Request yang terbuka tetapi belum disentuh ikut diperbarui
+        const fresh = holding(current.id, activeColId)?.requests.find(r => r.id === current.id);
+        if (fresh && sameRequest(current, opened)) {
+          current = copyOf(fresh);
+          opened = copyOf(fresh);
+        }
+      }
+      change?.();
       const payload = serializeApiStore({ collections, environments, history, activeEnvId, rootRaw });
       await invoke('api_store_save', { jsonText: payload });
+      drafts.apiStore = null;
+      baseline = await invoke<string>('api_store_load');
+      return true;
     } catch (e) {
+      // Tetap ada saat pindah halaman atau vault dikunci
+      drafts.apiStore = {
+        baseline,
+        store: $state.snapshot({ collections, environments, history, activeEnvId, rootRaw }) as UiApiStore,
+      };
       onerror(errorText(e));
+      return false;
     }
   }
 
@@ -148,33 +213,61 @@
     void persistStore();
   }
 
+  /** Koleksi yang memuat request `id`. Data lama bisa punya id kembar, jadi koleksi yang sedang dibuka didahulukan. */
+  function holding(id: string, cid: string, name = collections.find(c => c.id === cid)?.name) {
+    const all = collections.filter(c => c.requests.some(r => r.id === id));
+    return all.find(c => c.id === cid) ?? all.find(c => c.name === name) ?? all[0];
+  }
+
   function saveCurrentToCollection() {
     if (!collections.length) createCollection();
-    const cid = activeColId || collections[0].id;
+    const target =
+      collections.find(c => c.id === activeColId) ??
+      collections.find(c => c.requests.some(r => r.id === current.id)) ??
+      collections[0];
+    const { id: cid, name } = target;
     activeColId = cid;
-    const copy: ApiReq = JSON.parse(JSON.stringify(current));
-    collections = collections.map(col => {
-      if (col.id !== cid) return col;
-      const idx = col.requests.findIndex(r => r.id === copy.id);
-      const nextReqs =
-        idx >= 0
-          ? col.requests.map((r, i) => (i === idx ? copy : r))
-          : [...col.requests, copy];
-      return { ...col, requests: nextReqs };
+    // Disimpan ke koleksi lain = salinan baru; dua request tidak boleh ber-id sama
+    if (!target.requests.some(r => r.id === current.id) && collections.some(c => c.requests.some(r => r.id === current.id))) {
+      current.id = crypto.randomUUID();
+    }
+    const mine = copyOf(current);
+    const original = opened;
+    let saved = mine;
+    void persistStore(() => {
+      // Perangkat lain bisa sudah memindahkan request ini atau mengganti nama koleksinya: ikuti tempatnya sekarang
+      const col =
+        holding(mine.id, cid, name) ??
+        collections.find(c => c.id === cid) ??
+        collections.find(c => c.name === name);
+      if (col && activeColId === cid) activeColId = col.id;
+      const there = col?.requests.find(r => r.id === mine.id);
+      // Hanya yang diubah di sini yang menimpa isi terbaru
+      if (there) saved = mergeEdit(original, mine, copyOf(there));
+      if (!col) collections = [...collections, { id: cid, name, requests: [saved] }];
+      else
+        collections = collections.map(c =>
+          c !== col ? c : { ...c, requests: there ? c.requests.map(r => (r === there ? saved : r)) : [...c.requests, saved] }
+        );
+    }).then(ok => {
+      if (!ok) return;
+      if (JSON.stringify(current) === JSON.stringify(mine)) current = copyOf(saved);
+      if (current.id === saved.id) opened = copyOf(saved);
+      onsuccess(`Request "${saved.name}" disimpan ke Vault.`);
     });
-    void persistStore();
-    onsuccess(`Request "${copy.name}" disimpan ke Vault.`);
   }
 
   function selectRequest(colId: string, req: ApiReq) {
     activeColId = colId;
-    current = JSON.parse(JSON.stringify(req));
+    current = copyOf(req);
+    opened = copyOf(req);
     response = null;
   }
 
   function newBlankRequest(colId?: string) {
     if (colId) activeColId = colId;
     current = blankRequest();
+    opened = copyOf(current);
     response = null;
   }
 
@@ -193,8 +286,7 @@
       const col = collectionFromLegacy(rawCol);
       collections = [...collections, col];
       activeColId = col.id;
-      await persistStore();
-      onsuccess(`Koleksi "${col.name}" (${col.requests.length} request) berhasil diimpor.`);
+      if (await persistStore()) onsuccess(`Koleksi "${col.name}" (${col.requests.length} request) berhasil diimpor.`);
     } catch (e) {
       onerror(errorText(e));
     }
@@ -295,6 +387,23 @@
 
   onMount(() => {
     void loadStore();
+    if (drafts.api) {
+      draftCollection = drafts.api.collection;
+      current = drafts.api.request as ApiReq;
+      opened = drafts.api.original as ApiReq;
+      drafts.api = null;
+    }
+  });
+  // Pindah halaman atau vault dikunci: request yang sedang disusun tidak hilang
+  onDestroy(() => {
+    // Dibandingkan dengan isi vault, bukan daftar di layar: penyimpanan bisa saja gagal
+    const inVault = parseApiStore(baseline).collections.flatMap(c => c.requests).find(r => r.id === current.id);
+    if (!sameRequest(current, opened) && !(inVault && sameRequest(current, inVault)))
+      drafts.api = {
+        collection: collections.find(c => c.id === activeColId)?.name ?? '',
+        request: copyOf(current),
+        original: opened,
+      };
   });
 </script>
 
@@ -366,7 +475,7 @@
                 <Trash2 size={13} />
               </button>
             </div>
-            {#each col.requests as req (req.id)}
+            {#each col.requests as req, n (`${req.id}#${n}`)}
               <button
                 class="api-req-item"
                 class:active={current.id === req.id}

@@ -621,15 +621,23 @@ async fn authenticate(mut h: Handle<Client>, t: &SshTarget) -> Result<Handle<Cli
                             prompt: unanswered[0].prompt.clone(),
                         });
                     };
-                    let supplied = broker
-                        .request(AuthRequest {
-                            host: format!("{}:{}", t.hostname, t.port),
-                            username: user.clone(),
-                            name,
-                            instructions,
-                            prompts: unanswered,
-                        })
-                        .await?;
+                    let question = broker.request(AuthRequest {
+                        host: format!("{}:{}", t.hostname, t.port),
+                        username: user.clone(),
+                        name,
+                        instructions,
+                        prompts: unanswered,
+                    });
+                    // Pertanyaan ikut ditutup begitu server memutus koneksinya (mis. batas waktu login)
+                    let ended = async {
+                        while !h.is_closed() {
+                            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+                        }
+                    };
+                    let supplied = tokio::select! {
+                        r = question => r?,
+                        _ = ended => return Err(ssh_err("Server memutus koneksi sebelum dijawab")),
+                    };
                     if supplied.len() != indices.len() || supplied.iter().any(|s| s.len() > 8192) {
                         return Err(ssh_err("Jawaban autentikasi tidak valid"));
                     }

@@ -6,7 +6,9 @@
 //!   dan direct-tcpip (tunnel/ProxyJump) ke 127.0.0.1.
 //! - Mode jahat: folder `/jebakan` berisi entri bernama `..\..\pwned.txt`, `/abs/pwned.txt`, `C:pwned.txt`.
 //!
-//! Dipakai oleh `tests/ssh_server.rs` dan `examples/uji_sshd.rs`.
+//! SFTP bisa juga dilayani sistem file di memori (`memfs`) atau program `sftp-server` sungguhan.
+//!
+//! Dipakai oleh `tests/ssh_server.rs`, `tests/sftp_aman.rs`, dan `examples/uji_sshd.rs`.
 
 #![allow(dead_code)]
 
@@ -26,12 +28,14 @@ use russh_sftp::protocol::{
 };
 use tokio::net::TcpListener;
 
+use super::memfs;
+
 pub const USER: &str = "uji";
 pub const PASSWORD: &str = "UjiPassword123";
 pub const OTP_USER: &str = "otp";
 pub const MULTI_USER: &str = "key-or-password-plus-otp";
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct Opts {
     /// Folder lokal yang menjadi "/" di SFTP.
     pub root: PathBuf,
@@ -41,6 +45,12 @@ pub struct Opts {
     pub authorized: Option<PublicKey>,
     /// Tambahkan entri berbahaya di folder `/jebakan`.
     pub malicious: bool,
+    /// Layani SFTP dari sistem file di memori, bukan dari `root`.
+    pub mem: Option<memfs::Bersama>,
+    /// Layani SFTP dengan menjalankan program ini (mis. `sftp-server` OpenSSH di WSL).
+    pub program: Option<Vec<String>>,
+    /// Server tanpa subsistem SFTP.
+    pub tanpa_sftp: bool,
 }
 
 pub fn host_key(seed: u8) -> PrivateKey {
@@ -403,6 +413,36 @@ impl russh::server::Handler for Conn {
         session: &mut Session,
     ) -> Result<(), Self::Error> {
         match (name, self.channels.remove(&channel)) {
+            ("sftp", _) if self.opts.tanpa_sftp => session.channel_failure(channel),
+            ("sftp", Some(ch)) if self.opts.program.is_some() => {
+                session.channel_success(channel)?;
+                let argv = self.opts.program.clone().unwrap();
+                let anak = tokio::process::Command::new(&argv[0])
+                    .args(&argv[1..])
+                    .stdin(std::process::Stdio::piped())
+                    .stdout(std::process::Stdio::piped())
+                    .kill_on_drop(true)
+                    .spawn()
+                    .expect("program sftp-server");
+                tokio::spawn(async move {
+                    let mut anak = anak; // ikut hidup selama kanalnya, bukan hanya pipanya
+                    let mut pipa =
+                        tokio::io::join(anak.stdout.take().unwrap(), anak.stdin.take().unwrap());
+                    let _ = tokio::io::copy_bidirectional(&mut ch.into_stream(), &mut pipa).await;
+                    let _ = anak.kill().await;
+                });
+                Ok(())
+            }
+            ("sftp", Some(ch)) if self.opts.mem.is_some() => {
+                session.channel_success(channel)?;
+                let fs = self.opts.mem.clone().unwrap();
+                let (mut sini, sana) = tokio::io::duplex(1 << 20);
+                let salin = tokio::spawn(async move {
+                    let _ = tokio::io::copy_bidirectional(&mut ch.into_stream(), &mut sini).await;
+                });
+                russh_sftp::server::run(sana, memfs::MemSftp::baru(fs, salin.abort_handle())).await;
+                Ok(())
+            }
             ("sftp", Some(ch)) => {
                 session.channel_success(channel)?;
                 let fs = SftpFs {
@@ -535,9 +575,18 @@ impl russh_sftp::server::Handler for SftpFs {
     async fn setstat(
         &mut self,
         id: u32,
-        _path: String,
-        _attrs: FileAttributes,
+        path: String,
+        attrs: FileAttributes,
     ) -> Result<Status, Self::Error> {
+        let path = self.local(&path)?;
+        #[cfg(unix)]
+        if let Some(mode) = attrs.permissions {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(path, fs::Permissions::from_mode(mode & 0o7777))
+                .map_err(io_code)?;
+        }
+        #[cfg(not(unix))]
+        let _ = (path, attrs);
         Ok(ok(id))
     }
 
@@ -597,7 +646,7 @@ impl russh_sftp::server::Handler for SftpFs {
             .write(pflags.contains(OpenFlags::WRITE) || pflags.contains(OpenFlags::APPEND))
             .append(pflags.contains(OpenFlags::APPEND))
             .create(pflags.contains(OpenFlags::CREATE))
-            .create_new(pflags.contains(OpenFlags::EXCLUDE))
+            .create_new(pflags.contains(OpenFlags::CREATE) && pflags.contains(OpenFlags::EXCLUDE))
             .truncate(pflags.contains(OpenFlags::TRUNCATE))
             .open(path)
             .map_err(io_code)?;

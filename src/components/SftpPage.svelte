@@ -2,6 +2,7 @@
   import { isMac, mod, shortcut } from '../lib/platform';
   import { onMount, onDestroy } from 'svelte';
   import { Channel, invoke } from '@tauri-apps/api/core';
+  import { keepEol } from '../lib/eol';
   import {
     Play,
     Pause,
@@ -27,6 +28,7 @@
   import Modal from './Modal.svelte';
   import type { ApiError, FileEntry, Host, Transfer, TransferEvent } from '../lib/types';
   import { bytes, errorText } from '../lib/types';
+  import { drafts, type SftpDraft } from '../lib/drafts';
 
   let {
     hosts,
@@ -44,6 +46,8 @@
 
   let hostId = $state('');
   let sessionId = $state('');
+  /** Host milik `sessionId`; pilihan di daftar (`hostId`) bisa sudah diganti tanpa menyambung ulang. */
+  let sessionHost = $state('');
   let path = $state('/');
   let pathInput = $state('/');
   let files = $state<FileEntry[]>([]);
@@ -69,6 +73,8 @@
   let leftSelected = $state<FileEntry | null>(null);
   let leftBusy = $state(false);
   let relayBusy = $state(false);
+  /** Transfer antar server tidak ada di antrean tersimpan, jadi dicatat terpisah. */
+  let relays = $state<Transfer[]>([]);
 
   async function disconnectLeft() {
     if (!leftSessionId) return;
@@ -135,16 +141,6 @@
     if (!leftSessionId || !sessionId || relayBusy) return;
     const item = direction === 'left-to-right' ? leftSelected : selected;
     if (!item || item.isSymlink) return;
-    const targetList = direction === 'left-to-right' ? files : leftFiles;
-    if (
-      targetList.some(f => f.name === item.name) &&
-      !(await confirm(
-        'Timpa item yang sudah ada?',
-        `"${item.name}" sudah ada di server tujuan. Lanjutkan dan timpa?`
-      ))
-    ) {
-      return;
-    }
     const sourceSessionId = direction === 'left-to-right' ? leftSessionId : sessionId;
     const targetSessionId = direction === 'left-to-right' ? sessionId : leftSessionId;
     const targetDir = direction === 'left-to-right' ? path : leftPath;
@@ -152,7 +148,7 @@
     const label = `${item.name} (${direction === 'left-to-right' ? 'Kiri → Kanan' : 'Kanan → Kiri'})`;
 
     relayBusy = true;
-    transfers = [
+    relays = [
       {
         id: tid,
         file: label,
@@ -161,12 +157,12 @@
         folder: item.isDir,
         state: 'running',
       },
-      ...transfers,
+      ...relays,
     ];
 
     const channel = new Channel<TransferEvent>();
     channel.onmessage = ev => {
-      transfers = transfers.map(t =>
+      relays = relays.map(t =>
         t.id === tid ? { ...t, done: ev.done, total: Math.max(1, ev.total || t.total), file: label } : t
       );
     };
@@ -181,14 +177,15 @@
         transferId: tid,
         output: channel,
       });
-      transfers = transfers.map(t => (t.id === tid ? { ...t, state: 'done', done: t.total } : t));
+      relays = relays.map(t => (t.id === tid ? { ...t, state: 'done', done: t.total } : t));
       onsuccess(`Transfer antar server selesai: ${item.name}`);
       if (direction === 'left-to-right') await list(path);
       else await listLeft(leftPath);
     } catch (e) {
       const msg = errorText(e);
-      transfers = transfers.map(t => (t.id === tid ? { ...t, state: 'error', error: msg } : t));
-      onerror(msg);
+      const stopped = (e as ApiError).code === 'cancelled';
+      relays = relays.map(t => (t.id === tid ? { ...t, state: 'error', error: stopped ? 'Dibatalkan' : msg } : t));
+      if (!stopped) onerror(msg);
     } finally {
       relayBusy = false;
     }
@@ -199,7 +196,14 @@
   let textEditorContent = $state('');
   let textEditorInitial = $state('');
   let textEditorBusy = $state(false);
-  const textEditorDirty = $derived(textEditorContent !== textEditorInitial);
+  let textEditorHost = $state('');
+  /** Penyimpanan terakhir gagal, mis. karena sambungan putus. */
+  let textEditorFailed = $state(false);
+  /** Suntingan yang terpotong penguncian vault. */
+  let keptDrafts = $state.raw<SftpDraft[]>(drafts.sftp);
+  /** Isi yang ditulis ke server: kotak teks mengubah CRLF menjadi LF. */
+  const textEditorResult = $derived(keepEol(textEditorInitial, textEditorContent));
+  const textEditorDirty = $derived(textEditorResult !== textEditorInitial);
   const canEditSelected = $derived(
     !!sessionId && !!selected && !selected.isDir && !selected.isSymlink && selected.size <= 1024 * 1024
   );
@@ -210,12 +214,18 @@
       onerror('Editor teks bawaan dibatasi maksimal 1 MiB. Unduh berkas untuk ukuran lebih besar.');
       return;
     }
+    const kept = keptDrafts.find(d => d.hostId === sessionHost && d.path === file.path);
+    if (kept) return openKeptDraft(kept);
+    const host = sessionHost;
     textEditorBusy = true;
     try {
       const content = await invoke<string>('sftp_read_text', { sessionId, path: file.path });
+      if (textEditorPath !== null) return;
       textEditorPath = file.path;
+      textEditorHost = host;
       textEditorContent = content;
       textEditorInitial = content;
+      textEditorFailed = false;
     } catch (e) {
       onerror(errorText(e));
     } finally {
@@ -223,19 +233,50 @@
     }
   }
 
+  function openKeptDraft(d: SftpDraft) {
+    textEditorPath = d.path;
+    textEditorHost = d.hostId;
+    textEditorContent = d.content;
+    textEditorInitial = d.initial;
+    textEditorFailed = false;
+    keptDrafts = drafts.sftp = keptDrafts.filter(x => x !== d);
+  }
+
+  async function dropKeptDraft(d: SftpDraft) {
+    if (!(await confirm('Buang suntingan?', `Suntingan ${d.path} yang belum disimpan akan dibuang.`))) return;
+    keptDrafts = drafts.sftp = keptDrafts.filter(x => x !== d);
+  }
+
   async function saveTextEditor() {
-    if (!sessionId || !textEditorPath || textEditorBusy) return;
+    if (!textEditorPath || textEditorBusy) return;
+    if (!sessionId || sessionHost !== textEditorHost) {
+      onerror(`Hubungkan dulu SFTP ke ${hosts.find(h => h.id === textEditorHost)?.label ?? 'server asal berkas ini'}, lalu simpan lagi.`);
+      return;
+    }
     textEditorBusy = true;
     try {
-      await invoke('sftp_write_text', {
-        sessionId,
-        path: textEditorPath,
-        content: textEditorContent,
-      });
-      textEditorInitial = textEditorContent;
+      // Berkas bisa diubah orang lain selagi editor terbuka: jangan ditimpa diam-diam
+      const now = await invoke<string>('sftp_read_text', { sessionId, path: textEditorPath }).catch(() => null);
+      textEditorFailed = now === null;
+      if (
+        now !== textEditorInitial &&
+        now !== textEditorResult &&
+        !(await confirm(
+          now === null ? 'Berkas di server tidak bisa dibaca' : 'Berkas di server sudah berubah',
+          now === null
+            ? `${textEditorPath} mungkin sudah dihapus atau diganti, atau sambungannya putus. Tetap coba simpan? Bila batal, suntingan Anda tetap ada walau editor ditutup.`
+            : `${textEditorPath} diubah di server sejak Anda membukanya. Menyimpan akan menimpa perubahan itu.`
+        ))
+      )
+        return;
+      const content = textEditorResult;
+      await invoke('sftp_write_text', { sessionId, path: textEditorPath, content });
+      textEditorInitial = content;
+      textEditorFailed = false;
       onsuccess(`Berkas disimpan ke server: ${textEditorPath}`);
       await list(path);
     } catch (e) {
+      textEditorFailed = true;
       onerror(errorText(e));
     } finally {
       textEditorBusy = false;
@@ -243,6 +284,13 @@
   }
 
   async function closeTextEditor() {
+    if (textEditorPath !== null && textEditorDirty && (textEditorFailed || !sessionId || sessionHost !== textEditorHost)) {
+      // Belum bisa disimpan ke server asalnya: simpan dulu di sini, jangan dibuang
+      keptDrafts = drafts.sftp = [...keptDrafts, { hostId: textEditorHost, path: textEditorPath, content: textEditorContent, initial: textEditorInitial }];
+      textEditorPath = null;
+      textEditorContent = textEditorInitial = '';
+      return;
+    }
     if (
       textEditorDirty &&
       !(await confirm(
@@ -345,12 +393,14 @@
         await invoke('sftp_close', { sessionId });
         sessionId = '';
       }
-      const session = await invoke<{ id: string; home: string }>('sftp_open', { hostId });
+      const target = hostId;
+      const session = await invoke<{ id: string; home: string }>('sftp_open', { hostId: target });
       if (destroyed) {
         await invoke('sftp_close', { sessionId: session.id });
         return;
       }
       sessionId = session.id;
+      sessionHost = target;
       await list(session.home);
     } catch (e) {
       if ((e as ApiError).code === 'unknown_host' && (await requestTrust(e as ApiError))) {
@@ -556,6 +606,8 @@
 
   onDestroy(() => {
     destroyed = true;
+    if (textEditorPath !== null && textEditorDirty)
+      drafts.sftp = [...keptDrafts, { hostId: textEditorHost, path: textEditorPath, content: textEditorContent, initial: textEditorInitial }];
     clearInterval(jobsTimer);
     autoDrain = false;
     if (sessionId) void invoke('sftp_close', { sessionId }).catch(() => {});
@@ -581,16 +633,26 @@
   </select>
   <button
     class="button primary"
-    disabled={!hostId || busy || transfers.some(t => ['running', 'queued'].includes(t.state))}
+    disabled={!hostId || busy || relayBusy || transfers.some(t => ['running', 'queued'].includes(t.state))}
     onclick={connect}
   >
     {busy ? 'Menghubungkan…' : sessionId ? 'Ganti koneksi' : 'Hubungkan'}<ArrowUpRight size={15} />
   </button>
   {#if sessionId}
-    <button class="button secondary" onclick={disconnect}>Putuskan SFTP</button>
+    <button class="button secondary" disabled={relayBusy} onclick={disconnect}>Putuskan SFTP</button>
   {/if}
 </div>
 
+{#if textEditorPath === null}
+  {#each keptDrafts as d (d)}
+    <div class="notice">
+      <span style="flex:1">Suntingan belum disimpan: <strong>{d.path}</strong> di {hosts.find(h => h.id === d.hostId)?.label ?? 'host yang sudah dihapus'}</span>
+      {#if !sessionId || sessionHost !== d.hostId}<small class="muted">Hubungkan SFTP ke host ini untuk melanjutkan</small>{/if}
+      <button class="button small primary" disabled={textEditorBusy || !sessionId || sessionHost !== d.hostId} onclick={() => openKeptDraft(d)}>Lanjutkan</button>
+      <button class="button small secondary" onclick={() => void dropKeptDraft(d)}>Buang</button>
+    </div>
+  {/each}
+{/if}
 {#if preparing}<div class="notice">Menyiapkan rencana transfer dan memeriksa sumber…</div>{/if}
 
 <div class="sftp-panels">
@@ -850,7 +912,24 @@
   <p class="settings-about">
     Antrean tersimpan pada perangkat ini. Lanjutkan setelah aplikasi dibuka kembali; sumber dan prefix parsial diperiksa sebelum resume. Tujuan yang sudah ada tidak ditimpa.
   </p>
-  {#if !transfers.length}<div class="transfer-empty">Transfer Anda akan muncul di sini.</div>{/if}
+  {#each relays as t (t.id)}
+    <div class="transfer-row">
+      <ArrowDownUp size={17} />
+      <div class="transfer-info">
+        <strong>{t.file}</strong>
+        <div class="progress-track"><div style={`width:${t.total ? Math.min(100, (t.done / t.total) * 100) : 0}%`}></div></div>
+        <span>{bytes(t.done)} / {bytes(t.total)}{t.error ? ` · ${t.error}` : ''}</span>
+      </div>
+      {#if t.state === 'running'}
+        <span class="badge neutral">Berjalan</span>
+        <button class="icon-button danger-text" aria-label="Batalkan transfer antar server" onclick={() => void invoke('transfer_cancel', { id: t.id }).catch(e => onerror(errorText(e)))}><Trash2 size={15} /></button>
+      {:else}
+        <span class={`badge ${t.state === 'done' ? 'success' : 'neutral'}`}>{t.state === 'done' ? 'Selesai' : 'Tidak selesai'}</span>
+        <button class="icon-button danger-text" aria-label="Hapus riwayat transfer antar server" onclick={() => (relays = relays.filter(x => x.id !== t.id))}><Trash2 size={15} /></button>
+      {/if}
+    </div>
+  {/each}
+  {#if !transfers.length && !relays.length}<div class="transfer-empty">Transfer Anda akan muncul di sini.</div>{/if}
   {#each transfers as t (t.id)}
     <div class="transfer-row">
       <File size={17} />

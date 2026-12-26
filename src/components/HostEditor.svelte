@@ -6,10 +6,23 @@
   import { untrack, onDestroy } from 'svelte';
   import type { Auth, Host, HostDraft, Key } from '../lib/types';
   import { errorText, getRevealDurationMs } from '../lib/types';
+  import { mergeEdit } from '../lib/mergeEdit';
+  import { drafts } from '../lib/drafts';
 
   let { host, hosts, keys, onsave, onclose, onconnect }: { host: Host | null; hosts: Host[]; keys: Key[]; onsave: (draft: HostDraft) => Promise<Host>; onclose: () => void; onconnect:(host:Host)=>void } = $props();
 
-  const initial = untrack(() => host);
+  // Suntingan yang terpotong penguncian vault dilanjutkan; `base` = data host saat editor pertama dibuka
+  const held = untrack(() => (drafts.host && drafts.host.base?.id === host?.id ? drafts.host : null));
+  const base = untrack(() => (held ? held.base : host));
+  const kept = held?.draft ?? null;
+  drafts.host = null;
+  const initial = kept ? ({ ...base, ...kept, ...kept.advanced } as unknown as Host) : base;
+  /** Kosong = bukan penutupan biasa: halaman dibuang karena vault dikunci. */
+  let finished = false;
+  function close() {
+    finished = true;
+    onclose();
+  }
 
   let label = $state(initial?.label ?? '');
 
@@ -75,6 +88,11 @@
   }
 
   onDestroy(() => {
+    if (!finished) {
+      const { password: _, ...draft } = collect();
+      if (draft.advanced?.proxy) delete draft.advanced.proxy.password;
+      if (held || JSON.stringify(draft) !== opened) drafts.host = { base, draft };
+    }
     clearTimeout(revealTimer);
     revealMaster = '';
   });
@@ -98,21 +116,46 @@
 
   const colors = ['#3FD0B4','#5B9CF5','#9D7CF2','#F2A65A','#F0616D','#8BD450','#E879C6','#94A3B8'];
 
+  function collect(): HostDraft {
+    return { id: base?.id, label, hostname, port: Number(port), username, group: group || null,
+
+        tags: tags.split(',').map(t => t.trim()).filter(Boolean), color, auth,
+
+        ...(passwordChanged || !host ? { password } : {}), keyId: keyId || null, jumpHostId: jumpHostId || null,
+
+        advanced:{agentForwarding,x11Forwarding,env:env.split('\n').filter(s=>s.trim()).map(s=>{const i=s.indexOf('=');return {name:i<0?s:s.slice(0,i),value:i<0?'':s.slice(i+1)};}),startupSnippet:startupSnippet||null,terminalTheme:terminalTheme||null,os:os||null,proxy:proxyKind==='none'?null:{kind:proxyKind as 'socks5'|'http',host:proxyHost,port:Number(proxyPort),username:proxyUser||null,...(proxyChanged?{password:proxyPassword}:{})}} };
+  }
+
+  /** Isian yang sama seperti `collect`, dari data host di vault. */
+  function fromHost(h: Host): HostDraft {
+    return { id: h.id, label: h.label, hostname: h.hostname, port: h.port, username: h.username, group: h.group || null,
+      tags: h.tags, color: h.color, auth: h.auth, keyId: h.keyId || null, jumpHostId: h.jumpHostId || null,
+      advanced: { agentForwarding: h.agentForwarding ?? false, x11Forwarding: h.x11Forwarding ?? false,
+        env: (h.env ?? []).map(({ name, value }) => ({ name, value })), startupSnippet: h.startupSnippet || null,
+        terminalTheme: h.terminalTheme || null, os: h.os || null,
+        proxy: h.proxy ? { kind: h.proxy.kind, host: h.proxy.host, port: h.proxy.port, username: h.proxy.username || null } : null } };
+  }
+  const opened = untrack(() => JSON.stringify((({ password: _, ...d }) => d)(collect())));
+
+  /** Host bisa berubah lewat sinkron selagi editor terbuka: hanya field yang diubah di sini yang ditimpa. */
+  async function merged(): Promise<HostDraft> {
+    const mine = collect();
+    if (!base) return mine;
+    const latest = (await invoke<Host[]>('hosts_list')).find(h => h.id === base.id);
+    if (!latest) throw new Error('Host ini sudah dihapus dari perangkat lain.');
+    const [a, c] = [fromHost(base), fromHost(latest)];
+    return { ...mergeEdit(a, mine, c), advanced: mergeEdit(a.advanced!, mine.advanced!, c.advanced!) };
+  }
+
   async function save(e: SubmitEvent) {
 
     e.preventDefault(); saving = true; error = '';
 
     try {
 
-      const saved=await onsave({ id: host?.id, label, hostname, port: Number(port), username, group: group || null,
+      const saved = await onsave(await merged());
 
-        tags: tags.split(',').map(t => t.trim()).filter(Boolean), color, auth,
-
-        ...(passwordChanged || !host ? { password } : {}), keyId: keyId || null, jumpHostId: jumpHostId || null,
-
-        advanced:{agentForwarding,x11Forwarding,env:env.split('\n').filter(s=>s.trim()).map(s=>{const i=s.indexOf('=');return {name:i<0?s:s.slice(0,i),value:i<0?'':s.slice(i+1)};}),startupSnippet:startupSnippet||null,terminalTheme:terminalTheme||null,os:os||null,proxy:proxyKind==='none'?null:{kind:proxyKind as 'socks5'|'http',host:proxyHost,port:Number(proxyPort),username:proxyUser||null,...(proxyChanged?{password:proxyPassword}:{})}} });
-
-      password = ''; onclose(); if((e.submitter as HTMLButtonElement)?.value==='connect')onconnect(saved);
+      password = ''; close(); if((e.submitter as HTMLButtonElement)?.value==='connect')onconnect(saved);
 
     } catch(e) { error = typeof e === 'object' && e && 'message' in e ? String(e.message) : String(e); }
 
@@ -124,9 +167,9 @@
 
 
 
-<svelte:window onkeydown={e=>{if(e.key==='Escape'){e.preventDefault();onclose();}if(mod(e)&&e.key.toLowerCase()==='s'){e.preventDefault();form.requestSubmit();}if(mod(e)&&e.key==='Enter'){e.preventDefault();form.requestSubmit(form.querySelector('[value="connect"]') as HTMLButtonElement);}}}/>
+<svelte:window onkeydown={e=>{if(e.key==='Escape'){e.preventDefault();close();}if(mod(e)&&e.key.toLowerCase()==='s'){e.preventDefault();form.requestSubmit();}if(mod(e)&&e.key==='Enter'){e.preventDefault();form.requestSubmit(form.querySelector('[value="connect"]') as HTMLButtonElement);}}}/>
 
-<div class="host-inspector" role="dialog" tabindex="-1" aria-label={host?'Edit host':'Host Baru'} aria-modal="false"><div class="inspector-heading"><div><h2>{host?'Edit host':'Host Baru'}</h2><p>Vault pribadi</p></div><button class="icon-button" aria-label="Tutup editor host" onclick={onclose}><X size={18}/></button></div>
+<div class="host-inspector" role="dialog" tabindex="-1" aria-label={host?'Edit host':'Host Baru'} aria-modal="false"><div class="inspector-heading"><div><h2>{host?'Edit host':'Host Baru'}</h2><p>Vault pribadi</p></div><button class="icon-button" aria-label="Tutup editor host" onclick={close}><X size={18}/></button></div>
 
   <form bind:this={form} onsubmit={save}>
 

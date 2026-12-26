@@ -6,28 +6,83 @@ Seluruh perubahan penting untuk **GoShell Linux** (`id.my.elkhair.goshell`) dica
 
 ## [Belum dirilis]
 
-### Ditambah — Sinkron Team: tanya dulu (`team.rs`, `teamSync.ts`, `TeamSyncBar.svelte`)
-- Bawaan "Mati (tanya dulu)": perubahan host, key, dan snippet dari Ketua/Admin diberitahukan lewat bilah dan tanda di menu
-  Team, lalu diterapkan setelah disetujui. Mode otomatis berkala bisa dipilih di Pengaturan. Perubahan sendiri dan
-  pencabutan akses tetap berjalan otomatis.
-- Mengedit host yang punya pembaruan team tertunda menawarkan "Sinkronkan dulu".
+## [0.9.0-macos] — 2026-12-26
 
-### Ditambah — Catatan per host, tahap 1 (`model.rs`, `vault.rs`)
-- Catatan per host dari perangkat lain dibaca dan dipertahankan saat sinkron (schema 5). Belum ada antarmuka untuk
-  menulisnya. Catatan bersifat pribadi: tidak masuk bundel Team dan tidak terbaca agen AI.
+### Baru — Sinkron Team: tanya dulu (`team.rs`, `lib/teamSync.ts`, `TeamSync*.svelte`)
+- Bawaannya Mati: perubahan dari team tidak langsung diterapkan. Bilah pemberitahuan dan tanda di menu Team muncul;
+  tombol Lihat menampilkan rinciannya, Nanti menyembunyikan bilah. Periode otomatis bisa dipilih di halaman Team.
+- Mengedit host yang punya pembaruan tertunda menawarkan "Sinkronkan dulu" (hanya team yang mengubah host itu) atau
+  "Tetap edit".
+- Perubahan sendiri yang gagal terkirim (berbagi, kembalikan ke pribadi, peran, keputusan usulan) dicoba lagi otomatis,
+  dan pesannya mengatakan bila belum terkirim.
+- Tiap team disinkronkan terpisah: satu team yang gagal tidak menghentikan team lain, dan pemberitahuan akses team
+  dicabut tetap muncul.
+- Folder team yang hilang di server dihitung paling banyak sekali per 10 menit. Data team baru dihapus dari perangkat
+  setelah foldernya hilang sekitar 20 menit atau lebih, bukan karena beberapa kali menyimpan saat server terganggu.
+- Padanan Windows `74282ef` dan `74a134e`.
 
-### Diperbaiki — Balasan otomatis terminal tidak lagi dianggap ketikan (`terminal_reply.rs`, `hub.rs`, `sessions.rs`)
-- Laporan fokus, posisi kursor, dan sejenisnya tetap dikirim ke server, tetapi tidak lagi mengambil alih tab agen AI,
-  memicu penjaga sudo, masuk riwayat, atau ikut tersiar saat broadcast.
+### Baru — Catatan per host, tahap 1 (`model.rs`, `vault.rs`)
+- Core membaca dan mempertahankan catatan host dari perangkat lain (schema 5). Belum ada antarmuka yang menulisnya.
+  Catatan bersifat pribadi: tidak masuk bundel Team dan tidak terbaca agen AI.
+- Catatan ikut terhapus setiap kali host-nya terhapus, termasuk lewat team atau sinkron dari perangkat lain.
 
-### Diperbaiki — Kata sandi di prompt terminal tidak lagi masuk riwayat perintah (`TerminalPane.svelte`, `inputHistory.ts`)
-- Jawaban prompt kata sandi, passphrase, atau OTP (sudo, ssh, git, dan sejenisnya) tidak lagi tampil di panel Riwayat
-  Perintah, termasuk yang dikirim dari panel CLI. Dulu tanda prompt sudo sudah dikosongkan sebelum riwayat dicatat, dan
-  prompt kata sandi biasa tidak diperiksa sama sekali. Padanan perbaikan Linux `be334e5`.
+### Diperbaiki — Terminal (`terminal_reply.rs`, `lib/inputHistory.ts`, `TerminalPane.svelte`)
+- Perintah panel CLI dan snippet saat broadcast sampai tepat sekali di setiap tab (dulu berulang sebanyak jumlah tab).
+- Jawaban prompt kata sandi, passphrase, atau OTP tidak lagi masuk riwayat perintah tab.
+- Balasan otomatis terminal (laporan fokus, posisi kursor, warna) tidak lagi dihitung sebagai ketikan pengguna, sehingga
+  tab agen AI tidak dianggap diambil alih saat berpindah jendela.
+- Layar yang ditinggalkan sesi terputus (termasuk vim atau htop) tidak tertimpa sesi penggantinya. Sambung ulang otomatis
+  hanya untuk gangguan koneksi; login yang ditolak tidak diulang.
+- Dialog OTP tertutup sendiri bila sesinya sudah berakhir.
 
-### Diperbaiki — Perintah broadcast terkirim berulang (`TerminalPane.svelte`)
-- Perintah, tombol pintas, dan snippet dari panel CLI atau bilah Broadcast kini sampai tepat sekali di setiap tab. Dulu setiap
-  tab penerima menyiarkannya lagi, sehingga dengan 2 tab perintah berjalan 2 kali di tiap server, dengan 3 tab 3 kali.
+### Diperbaiki — Suntingan & perubahan dari perangkat lain (`lib/mergeEdit.ts`, `lib/drafts.ts`)
+- Editor host, koneksi database, snippet, tunnel, dan API Client hanya menimpa isian yang Anda ubah; perubahan yang masuk
+  lewat sinkron selagi editor terbuka tetap dipertahankan. Kueri tersimpan dan riwayat SQL digabung, bukan ditimpa.
+- Suntingan yang belum disimpan (host, database, tunnel, snippet, berkas SFTP, SQL, request API) tidak hilang saat vault
+  dikunci. Password host dan database tidak ikut disimpan, dan semuanya hanya di memori.
+- Editor teks SFTP bertanya dulu bila berkas di server berubah sejak dibuka.
+
+### Diperbaiki — Database (`db.rs`, `databases.rs`, `DatabaseWorkspace.svelte`)
+- Editan dan impor tabel disimpan utuh atau tidak sama sekali.
+- Perintah berhenti bila gagal pindah database, dan PostgreSQL disambungkan ulang ke database yang dipilih, sehingga
+  perintah tidak lagi bisa mengenai database lain.
+- Dump SQL memakai DDL dan literal dari server; nilai dikutip menurut aturan tiap engine. Kolom generated/computed
+  dilewati dan nilai kolom identity dipertahankan, sehingga hasilnya bisa dipulihkan.
+- Primary key kini benar-benar dikenali: tabel dengan kolom JSON, BLOB, atau FLOAT bisa disunting dan dihapus barisnya.
+  Sel biner yang ditampilkan tidak utuh tidak bisa disunting. Angka untuk kolom BIT MySQL/MariaDB tersimpan benar.
+- Baris tabel yang tabnya ditutup atau gagal dimuat tidak tertinggal di bawah nama tabel lain; editan yang belum disimpan
+  ditanyakan dulu sebelum dibuang.
+- Perintah simpan utuh, dump, DDL, dan relasi masuk daftar izin aplikasi (`desktop-api.toml`); sebelumnya ditolak di
+  aplikasi asli. `tests/permissions.test.mjs` menjaganya.
+- Tabel di schema bernama `main` atau `default` tidak lagi tertukar dengan tabel senama di schema lain saat disunting,
+  diimpor, difilter, atau di-dump. Kunci yang tidak ikut tampil di hasil tidak dipakai untuk mencari baris.
+- Tambah kolom di SQL Server berhasil.
+- Menyunting sel berisi beberapa baris tidak lagi menggabungkan barisnya. Dump SQL selalu memakai filter yang sama dengan
+  baris di layar. Kolom SQLite tanpa tipe bisa disunting dan difilter lagi, dan angkanya tetap tersimpan sebagai angka.
+- Perintah satu sesi berjalan bergiliran. Pindah database di PostgreSQL tidak membatalkan transaksi yang masih terbuka.
+
+### Diperbaiki — SFTP, vault, Team, API Client
+- Transfer langsung antarserver (berkas dan folder) kini berhasil; dulu selalu gagal karena jalur tujuannya salah.
+- Transfer antarserver tetap terlihat, bisa dibatalkan, membawa izin berkas asal, dan berhenti sebelum mengunduh bila
+  nama itu sudah ada di tujuan. Folder dengan nama yang hanya beda huruf besar/kecil ditolak dengan pesan jelas bila
+  disk Mac tidak bisa menyimpan keduanya.
+- Unggah dan unduh mempertahankan izin berkas: kunci rahasia tidak menjadi terbaca pengguna lain dan skrip tetap bisa
+  dijalankan. Folder yang diunggah tidak lagi tertutup untuk pengguna lain (dulu selalu 0700).
+- Editor teks SFTP mempertahankan akhir baris berkas (CRLF tidak lagi berubah menjadi LF).
+- Suntingan berkas tetap disimpan sebagai draf bila sambungan putus dan editornya ditutup.
+- Suntingan berkas yang belum disimpan hanya bisa dilanjutkan setelah tersambung ke host asalnya, dan tidak terbuang bila
+  sambungannya hilang. Beberapa suntingan sekaligus tetap tersimpan.
+- Log sesi yang masih terbuka diberi waktu selesai saat vault dikunci.
+- Unggahan ditulis ke berkas sementara lalu diganti nama: berkas lama tetap utuh bila transfer putus.
+- Ganti master password dibatalkan utuh di semua penyedia cloud bila salah satu unggahan gagal, atau disusulkan pada
+  sinkron berikutnya. Selama ada salinan cloud yang masih memakai password lama, peringatan tetap tampil dan sinkronnya
+  dicoba lagi tiap 30 detik.
+- Master password yang diganti beberapa kali selama satu cloud tertinggal tidak lagi membuat sinkron ke cloud itu macet.
+- Data API Client yang gagal disimpan tidak hilang saat pindah halaman; penyimpanannya diulang saat halaman dibuka lagi.
+- Hanya Ketua yang bisa mengundang anggota team. Penggabungan perubahan team diperbarui mengikuti core Windows.
+- Header rahasia dan isi request API Client tidak ikut dikirim bila server mengalihkan ke host lain. Menyimpan request
+  hanya menimpa bagian yang diubah, dan mengikuti koleksi yang diganti nama di perangkat lain.
+- Padanan Windows `74a134e..fc28c3d`.
 
 ### Diperbaiki — Antarmuka tidak memakai regex lookbehind (`highlight.js`)
 - WebKit bawaan macOS 12 dan 13.0–13.2 (sebelum Safari 16.4) menolak lookbehind saat modul dimuat, sehingga tampilan

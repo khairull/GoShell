@@ -108,7 +108,63 @@ pub(super) fn scan_local(
     }
     Ok(())
 }
+/// Izin folder lokal untuk salinannya di server; Windows tidak punya, jadi dipakai izin folder biasa.
+pub(super) fn folder_mode(_path: &Path) -> Result<u32, CoreError> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        Ok(std::fs::symlink_metadata(_path)?.permissions().mode() & 0o777 | 0o700)
+    }
+    #[cfg(not(unix))]
+    Ok(0o755)
+}
+/// Dua nama yang hanya beda huruf besar/kecil akan saling menimpa di disk yang tidak membedakannya (bawaan macOS).
+/// `dir` = folder lokal tempat isi `plan` akan ditulis.
+pub(super) fn reject_name_clash(plan: &Plan, dir: &Path) -> Result<(), CoreError> {
+    let mut seen = std::collections::HashSet::new();
+    let mut names = plan
+        .dirs
+        .iter()
+        .chain(plan.files.iter().map(|(rel, _)| rel));
+    let Some(rel) = names.find(|rel| !seen.insert(rel.to_lowercase())) else {
+        return Ok(());
+    };
+    let probe = dir.join(format!(".goshell-{}.a", uuid::Uuid::new_v4()));
+    std::fs::create_dir(&probe)?;
+    let same = probe.with_extension("A").try_exists().unwrap_or(true);
+    std::fs::remove_dir(&probe)?;
+    if same {
+        return Err(name_clash(rel));
+    }
+    Ok(())
+}
+fn name_clash(rel: &str) -> CoreError {
+    invalid(&format!(
+        "\"{rel}\" bentrok dengan nama lain yang hampir sama (beda huruf besar/kecil); disk komputer ini tidak bisa menyimpan keduanya. Tidak ada yang disalin"
+    ))
+}
 impl SftpClient {
+    /// Folder lokal dengan izin folder `remote` (dikurangi umask), supaya folder tertutup tidak menjadi terbuka.
+    pub(super) async fn create_local_dir(
+        &self,
+        remote: &str,
+        path: &Path,
+    ) -> Result<(), CoreError> {
+        let _mode = self
+            .sftp
+            .symlink_metadata(remote.to_string())
+            .await
+            .map_err(err)?
+            .permissions;
+        #[cfg_attr(not(unix), allow(unused_mut))]
+        let mut builder = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(
+            &mut builder,
+            _mode.unwrap_or(0o755) & 0o777 | 0o700,
+        );
+        Ok(builder.create(path)?)
+    }
     pub(super) async fn scan_remote(
         &self,
         root: &str,
@@ -241,6 +297,13 @@ impl SftpClient {
                     "Nama tujuan dibuat oleh proses lain; unggahan tidak digabung",
                 ));
             }
+            // Subfolder lebih dulu: selama itu semuanya masih tertutup oleh folder induknya (0700)
+            for rel in plan.dirs.iter().rev() {
+                let _ = self
+                    .set_mode(&join(&staging, rel), folder_mode(&root.join(rel))?)
+                    .await;
+            }
+            let _ = self.set_mode(&staging, folder_mode(&root)?).await;
             self.sftp
                 .rename(staging.clone(), target.clone())
                 .await
@@ -293,8 +356,9 @@ impl SftpClient {
         self.scan_remote(&remote, "", 0, &mut plan, p.as_ref())
             .await?;
         cancelled(p.as_ref())?;
+        reject_name_clash(&plan, &parent)?;
         let staging = parent.join(format!(".goshell-{}.part", uuid::Uuid::new_v4()));
-        std::fs::create_dir(&staging)?;
+        self.create_local_dir(&remote, &staging).await?;
         struct Cleanup(PathBuf);
         impl Drop for Cleanup {
             fn drop(&mut self) {
@@ -305,11 +369,16 @@ impl SftpClient {
         let result = async {
             for rel in &plan.dirs {
                 cancelled(p.as_ref())?;
-                std::fs::create_dir(staging.join(rel))?;
+                self.create_local_dir(&join(&remote, rel), &staging.join(rel))
+                    .await?;
             }
             let mut done = 0;
             for (rel, size) in &plan.files {
                 cancelled(p.as_ref())?;
+                // Nama yang dianggap sama oleh disk (mis. beda bentuk Unicode) tidak boleh menimpa yang sudah diunduh
+                if staging.join(rel).try_exists()? {
+                    return Err(name_clash(rel));
+                }
                 self.download_file(
                     join(&remote, rel),
                     staging.join(rel).to_string_lossy().into(),
@@ -349,6 +418,26 @@ mod tests {
         fn is_cancelled(&self) -> bool {
             false
         }
+    }
+    /// Jalankan juga dengan TMPDIR di disk yang tidak membedakan huruf besar/kecil.
+    #[test]
+    fn names_that_clash_are_rejected_only_where_the_disk_merges_them() {
+        let root = std::env::temp_dir().join(format!("goshell-clash-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&root).unwrap();
+        std::fs::write(root.join("x"), b"").unwrap();
+        let merges = root.join("X").exists();
+        let plan = |names: &[&str]| {
+            let mut p = Plan::default();
+            for n in names {
+                p.add(n.to_string(), Some(1)).unwrap();
+            }
+            p
+        };
+        assert!(reject_name_clash(&plan(&["a/Makefile", "b/makefile"]), &root).is_ok());
+        let r = reject_name_clash(&plan(&["a/Makefile", "a/makefile"]), &root);
+        assert_eq!(r.is_err(), merges, "{r:?}");
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 1);
+        std::fs::remove_dir_all(root).unwrap();
     }
     #[test]
     fn local_plan_keeps_empty_directories_and_limits_depth() {

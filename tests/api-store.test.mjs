@@ -7,6 +7,8 @@ import {
   requestFromHistory,
   buildUrl,
   collectionFromLegacy,
+  mergeApiStores,
+  blankRequest,
 } from '../src/lib/apiStore.ts';
 
 /** Semua nilai di `expected` harus ada utuh di `actual` (field tambahan berisi nilai bawaan boleh). */
@@ -123,4 +125,38 @@ test('hasil impor Postman (bentuk lama) dilengkapi field model terbaru', () => {
   const col = collectionFromLegacy({ id: 'p', name: 'Postman', requests: [{ id: 'q', name: 'A', method: 'GET', url: 'https://a', headers: [], bodyMode: 'json', body: '{}', authType: 'none' }] });
   assert.deepEqual(col.requests[0].params, []);
   assert.equal(col.requests[0].apiKeyIn, 'header');
+});
+
+test('mergeApiStores keeps requests changed on another device while the page was open', () => {
+  const store = (requests, extra = {}) =>
+    parseApiStore(JSON.stringify({ Requests: requests, Environments: [], ActiveEnvId: '', History: [], ...extra }));
+  const req = (Id, Url, Collection = 'Umum') => ({ Id, Name: Id, Method: 'GET', Url, Collection });
+  const base = store([req('a', '1'), req('b', '1'), req('c', '1')]);
+  const mine = store([req('a', 'sini'), req('b', '1'), req('c', '1')]);
+  const theirs = store([req('a', '1'), req('b', 'sana'), req('d', 'baru', 'Lain')], { Baru: 7 });
+  const m = mergeApiStores(base, mine, theirs);
+  const flat = Object.fromEntries(m.collections.flatMap(c => c.requests.map(r => [r.id, `${c.name}:${r.url}`])));
+  assert.deepEqual(flat, { a: 'Umum:sini', b: 'Umum:sana', d: 'Lain:baru' });
+  assert.equal(JSON.parse(serializeApiStore(m)).Baru, 7);
+});
+
+test('a request already saved here follows later changes from another device', () => {
+  const r = { ...blankRequest(), id: 'r1', name: 'A', url: 'https://a' };
+  const store = (requests, environments = []) => ({ collections: [{ id: 'c', name: 'Umum', requests }], environments, history: [], activeEnvId: '', rootRaw: {} });
+  const mine = store([r], [{ id: 'e1', name: 'Env', vars: [{ key: 'k', value: 'v', enabled: true }] }]);
+  const saved = serializeApiStore(mine);
+  const remote = JSON.parse(saved);
+  remote.Requests[0].Url = 'https://sana';
+  remote.Requests[0].Assertions = [{ Kind: 'status' }];
+  remote.Environments[0].Variables[0].Value = 'sana';
+  const merged = JSON.parse(serializeApiStore(mergeApiStores(parseApiStore(saved), mine, parseApiStore(JSON.stringify(remote)))));
+  assert.equal(merged.Requests[0].Url, 'https://sana');
+  assert.deepEqual(merged.Requests[0].Assertions, [{ Kind: 'status' }]);
+  assert.equal(merged.Environments[0].Variables[0].Value, 'sana');
+  const gone = mergeApiStores(parseApiStore(saved), mine, parseApiStore(JSON.stringify({ ...remote, Requests: [], Environments: [] })));
+  assert.equal(gone.collections.flatMap(c => c.requests).length, 0);
+  assert.equal(gone.environments.length, 0);
+  // Diubah di sini setelah disimpan: tetap menang
+  const edited = store([{ ...r, url: 'https://sini' }]);
+  assert.equal(mergeApiStores(parseApiStore(saved), edited, parseApiStore(JSON.stringify(remote))).collections[0].requests[0].url, 'https://sini');
 });

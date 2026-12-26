@@ -15,7 +15,7 @@ use std::time::Duration;
 use reqwest::{Method, StatusCode, Url};
 
 use crate::CoreError;
-use crate::vault::Vault;
+use crate::vault::{OldSecrets, Vault};
 
 #[path = "drive.rs"]
 mod drive;
@@ -252,11 +252,22 @@ pub struct NextcloudUserProfile {
     pub email: String,
 }
 
-pub async fn nextcloud_user_profile(
-    account: NextcloudAccount,
-) -> Result<NextcloudUserProfile, CoreError> {
+/// Nama yang dikenal server untuk akun ini: user ID dan email.
+pub(crate) async fn nextcloud_user_names(
+    account: &NextcloudAccount,
+) -> Result<Vec<String>, CoreError> {
+    let data = nc_user(account).await?;
+    Ok(["id", "email"]
+        .iter()
+        .filter_map(|k| data[*k].as_str())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect())
+}
+
+async fn nc_user(account: &NextcloudAccount) -> Result<serde_json::Value, CoreError> {
     let url = format!("{}/ocs/v2.php/cloud/user?format=json", account.server);
-    let r = nc_req(&account, Method::GET, url)?
+    let r = nc_req(account, Method::GET, url)?
         .header("OCS-APIRequest", "true")
         .send()
         .await
@@ -272,9 +283,16 @@ pub async fn nextcloud_user_profile(
             r.status().as_u16()
         )));
     }
-    let v: serde_json::Value =
+    let mut v: serde_json::Value =
         serde_json::from_slice(&r.bytes().await.map_err(cloud_err)?).unwrap_or_default();
-    let data = &v["ocs"]["data"];
+    Ok(v["ocs"]["data"].take())
+}
+
+/// Ambil nama lengkap (`display-name`) dan email akun Nextcloud saat ini lewat OCS User API.
+pub async fn nextcloud_user_profile(
+    account: NextcloudAccount,
+) -> Result<NextcloudUserProfile, CoreError> {
+    let data = nc_user(&account).await?;
     let display_name = data["display-name"]
         .as_str()
         .or_else(|| data["displayname"].as_str())
@@ -545,6 +563,7 @@ impl Vault {
         self: Arc<Self>,
         providers: Vec<CloudProvider>,
     ) -> Result<SyncReport, CoreError> {
+        let _ops = self.sync_ops.lock().await;
         match self.sync_once(&providers).await {
             Err(CoreError::SyncConflict) => self.sync_once(&providers).await,
             other => other,
@@ -558,6 +577,8 @@ impl Vault {
     ///    langkah 1–3 (412), salinan terbaru diunduh, digabung memakai kunci LAMA, lalu diunggah ulang (maks. 3×).
     /// Tidak ada perubahan perangkat lain yang tertimpa diam-diam. (Google Drive menambahkan snapshot baru tanpa menimpa snapshot lain.)
     /// `KeyMismatch` di langkah 1 = password sudah diganti di perangkat lain → ganti dibatalkan.
+    /// Gagal di langkah 3 → semuanya dikembalikan ke password lama. Hanya bila itu pun gagal, password baru tetap dipakai dan
+    /// `pushed` tidak memuat penyedia yang tertinggal; sync berikutnya memperbaruinya.
     pub async fn change_password_synced(
         self: Arc<Self>,
         old_password: String,
@@ -579,6 +600,7 @@ impl Vault {
         providers: Vec<CloudProvider>,
         between: impl std::future::Future<Output = ()>,
     ) -> Result<SyncReport, CoreError> {
+        let _ops = self.sync_ops.lock().await;
         // 1. Gabung semua salinan dengan kunci lama, catat handle/ETag yang terlihat
         let mut local_changed = false;
         let mut seen: Vec<Option<Remote>> = Vec::new();
@@ -596,51 +618,128 @@ impl Vault {
         between.await;
         // 3. Unggah dengan If-Match; konflik → gabung salinan terbaru (kunci lama) lalu ulangi
         let mut pushed = Vec::new();
-        for (p, mut remote) in providers.iter().zip(seen) {
-            let mut attempts = 0;
-            loop {
-                match p.upload(self.encrypted_blob()?, remote.as_ref()).await {
+        for (i, (p, remote)) in providers.iter().zip(seen).enumerate() {
+            match self.push_rekeyed(p, remote, &old).await {
+                Ok(changed) => {
+                    local_changed |= changed;
+                    pushed.push(p.name().to_string());
+                }
+                // Jawabannya hilang di jalan, tetapi unggahannya sudah sampai: penyedia ini selesai
+                Err(_) if self.already_rekeyed(p).await => pushed.push(p.name().to_string()),
+                Err(e) => match self.push_old_key(&providers[..i], &old).await {
                     Ok(()) => {
+                        // Drive: snapshot berkunci baru bisa sudah masuk walau vault.goshell gagal. Usahakan ditutup
+                        // sekarang; bila tidak bisa, sinkron berikutnya yang menulis ulang (lihat `restore_old_key`).
+                        if matches!(p, CloudProvider::GoogleDrive { .. }) {
+                            let _ = self.push_old_key(std::slice::from_ref(p), &old).await;
+                        }
+                        self.restore_old_key(old)?;
+                        return Err(e);
+                    }
+                    Err(_) => {
                         crate::audit::record(
                             "sync.push",
                             &p.label(),
-                            &format!("{}: vault dengan kunci baru", p.name()),
-                            true,
+                            &format!("{}: vault dengan kunci baru: {e}", p.name()),
+                            false,
                         );
-                        pushed.push(p.name().to_string());
+                        self.keep_old_key(old);
                         break;
                     }
-                    Err(CoreError::SyncConflict) if attempts < 3 => {
-                        attempts += 1;
-                        remote = p.find().await?;
-                        if let Some(r) = &remote {
-                            for blob in p.download_all(r).await? {
-                                let out = match self.merge_remote_old_key(&old, blob.clone()) {
-                                    // Salinan sudah berkunci baru (mis. unggahan sebelumnya sempat masuk) → gabung biasa
-                                    Err(CoreError::KeyMismatch) => self.merge_remote(blob)?,
-                                    other => other?,
-                                };
-                                local_changed |= out.local_changed;
-                                crate::audit::record(
-                                    "sync.pull",
-                                    &p.label(),
-                                    &format!(
-                                        "{}: perubahan perangkat lain digabung saat ganti password",
-                                        p.name()
-                                    ),
-                                    true,
-                                );
-                            }
-                        }
-                    }
-                    Err(e) => return Err(e),
-                }
+                },
             }
         }
         Ok(SyncReport {
             local_changed,
             pushed,
         })
+    }
+
+    /// Unggah vault berkunci baru ke satu penyedia. Mengembalikan apakah ada perubahan perangkat lain yang ikut digabung.
+    async fn push_rekeyed(
+        &self,
+        p: &CloudProvider,
+        mut remote: Option<Remote>,
+        old: &OldSecrets,
+    ) -> Result<bool, CoreError> {
+        let mut changed = false;
+        let mut attempts = 0;
+        loop {
+            match p.upload(self.encrypted_blob()?, remote.as_ref()).await {
+                Ok(()) => {
+                    crate::audit::record(
+                        "sync.push",
+                        &p.label(),
+                        &format!("{}: vault dengan kunci baru", p.name()),
+                        true,
+                    );
+                    return Ok(changed);
+                }
+                Err(CoreError::SyncConflict) if attempts < 3 => {
+                    attempts += 1;
+                    remote = p.find().await?;
+                    if let Some(r) = &remote {
+                        for blob in p.download_all(r).await? {
+                            let out = match self.merge_remote_old_key(old, blob.clone()) {
+                                // Salinan sudah berkunci baru (mis. unggahan sebelumnya sempat masuk) → gabung biasa
+                                Err(CoreError::KeyMismatch) => self.merge_remote(blob)?,
+                                other => other?,
+                            };
+                            changed |= out.local_changed;
+                            crate::audit::record(
+                                "sync.pull",
+                                &p.label(),
+                                &format!(
+                                    "{}: perubahan perangkat lain digabung saat ganti password",
+                                    p.name()
+                                ),
+                                true,
+                            );
+                        }
+                    }
+                }
+                Err(e) => return Err(e),
+            }
+        }
+    }
+
+    /// Apakah semua salinan di penyedia ini sudah memakai kunci yang sekarang? `false` juga bila tidak bisa diperiksa.
+    async fn already_rekeyed(&self, p: &CloudProvider) -> bool {
+        let remote = match p.find().await {
+            Ok(Some(r)) => r,
+            _ => return false,
+        };
+        // Drive: snapshot baru sudah masuk, tetapi vault.goshell (dibaca Windows/Android) mungkin belum
+        if matches!(&remote, Remote::Drive { heads } if !heads.iter().any(|h| h.legacy)) {
+            return false;
+        }
+        p.download_all(&remote)
+            .await
+            .is_ok_and(|all| all.iter().all(|b| self.uses_current_key(b)))
+    }
+
+    /// Ganti password batal: penyedia yang terlanjur menerima kunci baru diberi lagi salinan berkunci lama. Kalau tidak,
+    /// salinan di tiap penyedia memakai password yang berbeda.
+    async fn push_old_key(
+        &self,
+        providers: &[CloudProvider],
+        old: &OldSecrets,
+    ) -> Result<(), CoreError> {
+        for p in providers {
+            let remote = p.find().await?;
+            p.upload(self.sealed_with_old(old)?, remote.as_ref())
+                .await?;
+            crate::audit::record(
+                "sync.push",
+                &p.label(),
+                &format!(
+                    "{}: vault dengan kunci lama (ganti password dibatalkan)",
+                    p.name()
+                ),
+                true,
+            );
+        }
+        Ok(())
     }
 }
 

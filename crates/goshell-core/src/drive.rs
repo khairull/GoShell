@@ -293,6 +293,9 @@ mod wire_tests {
 
     struct Mock {
         server: tokio::task::JoinHandle<()>,
+        store: Arc<Mutex<Vec<(Value, Vec<u8>)>>>,
+        /// Tulisan (POST/PATCH) yang masih diterima; sesudahnya server menjawab 503.
+        writes_left: Arc<std::sync::atomic::AtomicUsize>,
     }
     impl Drop for Mock {
         fn drop(&mut self) {
@@ -506,12 +509,15 @@ mod wire_tests {
         ));
         let store = Arc::new(Mutex::new(Vec::<(Value, Vec<u8>)>::new()));
         let backend = store.clone();
+        let writes_left = Arc::new(std::sync::atomic::AtomicUsize::new(usize::MAX));
+        let writes = writes_left.clone();
         // Jam modifiedTime tiruan yang selalu naik (juga setelah DELETE/PATCH)
         let clock = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let server = tokio::spawn(async move {
             while let Ok((mut tcp, _)) = listener.accept().await {
                 let backend = backend.clone();
                 let clock = clock.clone();
+                let writes = writes.clone();
                 tokio::spawn(async move {
                     let mut req = vec![];
                     let mut b = [0u8; 8192];
@@ -546,7 +552,14 @@ mod wire_tests {
                     let method = headers.split_whitespace().next().unwrap();
                     let mut status = "200 OK";
                     let mut body = vec![];
-                    if method == "POST" {
+                    use std::sync::atomic::Ordering::SeqCst;
+                    let refused = matches!(method, "POST" | "PATCH")
+                        && writes
+                            .try_update(SeqCst, SeqCst, |n| n.checked_sub(1))
+                            .is_err();
+                    if refused {
+                        status = "503 Service Unavailable";
+                    } else if method == "POST" {
                         assert!(path.starts_with("/upload/drive/v3/files?"));
                         let data = &req[header..];
                         let start = data.windows(4).position(|b| b == b"\r\n\r\n").unwrap() + 4;
@@ -622,7 +635,276 @@ mod wire_tests {
                 });
             }
         });
-        Mock { server }
+        Mock {
+            server,
+            store,
+            writes_left,
+        }
+    }
+
+    use crate::{sync::CloudProvider, team_uji::Uji, vault::Vault};
+    const PW: &str = "rahasia-panjang-1";
+
+    struct Folder(std::path::PathBuf);
+    impl Folder {
+        fn new(tag: &str) -> Self {
+            let d =
+                std::env::temp_dir().join(format!("goshell-drive-{tag}-{}", uuid::Uuid::new_v4()));
+            std::fs::create_dir_all(&d).unwrap();
+            Self(d)
+        }
+        fn p(&self, name: &str) -> String {
+            self.0.join(name).to_string_lossy().into_owned()
+        }
+        fn clone_vault(&self, from: &str, to: &str, pw: &str) -> Arc<Vault> {
+            std::fs::copy(self.p(from), self.p(to)).unwrap();
+            Vault::unlock(self.p(to), pw.into()).unwrap()
+        }
+    }
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            std::fs::remove_dir_all(&self.0).ok();
+        }
+    }
+    impl Mock {
+        /// Isi `vault.goshell` (yang dibaca Windows/Android); hanya boleh ada satu.
+        fn vault_goshell(&self) -> Vec<u8> {
+            let store = self.store.lock().unwrap();
+            let v: Vec<_> = store
+                .iter()
+                .filter(|(n, _)| n["name"] == "vault.goshell")
+                .collect();
+            assert_eq!(v.len(), 1);
+            v[0].1.clone()
+        }
+    }
+    fn drive_provider() -> Vec<CloudProvider> {
+        vec![CloudProvider::GoogleDrive {
+            access_token: "dummy-token".into(),
+        }]
+    }
+    fn host(label: &str) -> crate::model::Host {
+        crate::model::Host {
+            label: label.into(),
+            ..crate::vault::tests::sample()
+        }
+    }
+    fn labels(v: &Vault) -> Vec<String> {
+        let mut l: Vec<String> = v.hosts().into_iter().map(|h| h.label).collect();
+        l.sort();
+        l
+    }
+
+    const PW2: &str = "password-baru-2";
+
+    /// Vault yang salinannya sudah ada di Drive dan Nextcloud tiruan.
+    async fn di_dua_penyedia(dir: &Folder, u: &Uji) -> (Arc<Vault>, Vec<CloudProvider>) {
+        let mut account = u.akun("uji");
+        account.app_password = "app-pw-uji".into();
+        let mut providers = drive_provider();
+        providers.push(CloudProvider::Nextcloud { account });
+        let v = Vault::create(dir.p("v.goshell"), PW.into()).unwrap();
+        v.upsert_host(host("satu")).unwrap();
+        assert_eq!(
+            v.clone()
+                .sync(providers.clone())
+                .await
+                .unwrap()
+                .pushed
+                .len(),
+            2
+        );
+        (v, providers)
+    }
+
+    /// Password mana yang membuka tiap salinan: berkas lokal, Drive, Nextcloud.
+    fn terbuka_dengan(dir: &Folder, mock: &Mock, u: &Uji) -> [&'static str; 3] {
+        let salinan = [
+            std::fs::read(dir.p("v.goshell")).unwrap(),
+            mock.vault_goshell(),
+            u.berkas_vault(),
+        ];
+        salinan.map(|b| {
+            let cocok = |pw: &str| crypto_open(pw, &b);
+            match (cocok(PW), cocok(PW2)) {
+                (true, false) => "lama",
+                (false, true) => "baru",
+                x => panic!("{x:?}"),
+            }
+        })
+    }
+
+    fn crypto_open(pw: &str, blob: &[u8]) -> bool {
+        let key =
+            crate::crypto::derive_key(pw, &crate::crypto::read_header(blob).unwrap()).unwrap();
+        crate::crypto::open(&key, blob).is_ok()
+    }
+
+    /// Penyedia kedua gagal saat ganti password: semuanya kembali ke password lama, lalu bisa dicoba lagi.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn ganti_password_yang_gagal_tidak_meninggalkan_password_berbeda() {
+        let _serial = SERIAL.lock().await;
+        let Some(u) = Uji::mulai("pw-gagal").await else {
+            return;
+        };
+        let (mock, dir) = (mock_drive().await, Folder::new("pw-gagal"));
+        let (v, providers) = di_dua_penyedia(&dir, &u).await;
+        u.ganggu(&[("PUT ", 503, "")]);
+        assert!(
+            v.clone()
+                .change_password_synced(PW.into(), PW2.into(), providers.clone())
+                .await
+                .is_err()
+        );
+        assert_eq!(terbuka_dengan(&dir, &mock, &u), ["lama"; 3]);
+        assert!(v.verify_password(PW.into()) && !v.verify_password(PW2.into()));
+        u.pulih();
+        assert!(
+            v.clone()
+                .sync(providers.clone())
+                .await
+                .unwrap()
+                .pushed
+                .is_empty(),
+            "tidak ada yang tertinggal"
+        );
+        v.clone()
+            .change_password_synced(PW.into(), PW2.into(), providers.clone())
+            .await
+            .unwrap();
+        assert_eq!(terbuka_dengan(&dir, &mock, &u), ["baru"; 3]);
+    }
+
+    /// (Drive di Linux: dua tulisan per unggahan, snapshot lalu vault.goshell.)
+    /// Pembatalannya pun gagal: password baru dipakai, dan salinan yang tertinggal disusulkan pada sinkron berikutnya
+    /// beserta perubahan perangkat lain yang masih memakai password lama.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn ganti_password_dengan_penyedia_yang_tertinggal() {
+        let _serial = SERIAL.lock().await;
+        let Some(u) = Uji::mulai("pw-tertinggal").await else {
+            return;
+        };
+        let (mock, dir) = (mock_drive().await, Folder::new("pw-tertinggal"));
+        let (v, providers) = di_dua_penyedia(&dir, &u).await;
+        let lain = dir.clone_vault("v.goshell", "lain.goshell", PW);
+        u.ganggu(&[("PUT ", 503, "")]);
+        mock.writes_left
+            .store(2, std::sync::atomic::Ordering::SeqCst);
+        let r = v
+            .clone()
+            .change_password_synced(PW.into(), PW2.into(), providers.clone())
+            .await
+            .unwrap();
+        assert_eq!(
+            r.pushed,
+            ["Google Drive"],
+            "aplikasi harus tahu Nextcloud belum ikut berganti"
+        );
+        assert_eq!(terbuka_dengan(&dir, &mock, &u), ["baru", "baru", "lama"]);
+        u.pulih();
+        mock.writes_left
+            .store(usize::MAX, std::sync::atomic::Ordering::SeqCst);
+        lain.upsert_host(host("dua")).unwrap();
+        lain.clone().sync(providers[1..].to_vec()).await.unwrap();
+        v.clone().sync(providers.clone()).await.unwrap();
+        assert_eq!(terbuka_dengan(&dir, &mock, &u), ["baru"; 3]);
+        assert_eq!(labels(&v), ["dua", "satu"]);
+    }
+
+    /// Password diganti dua kali selama satu penyedia tertinggal: salinannya masih berkunci pertama dan tetap harus terbaca.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn ganti_password_dua_kali_dengan_penyedia_yang_tertinggal() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let _serial = SERIAL.lock().await;
+        let Some(u) = Uji::mulai("pw-dua-kali").await else {
+            return;
+        };
+        let (mock, dir) = (mock_drive().await, Folder::new("pw-dua-kali"));
+        let (v, providers) = di_dua_penyedia(&dir, &u).await;
+        let lain = dir.clone_vault("v.goshell", "lain.goshell", PW);
+        u.ganggu(&[("PUT ", 503, "")]);
+        for (dari, ke) in [(PW, "password-sela-1"), ("password-sela-1", PW2)] {
+            mock.writes_left.store(2, SeqCst);
+            let r = v
+                .clone()
+                .change_password_synced(dari.into(), ke.into(), providers.clone())
+                .await
+                .unwrap();
+            assert_eq!(r.pushed, ["Google Drive"]);
+        }
+        assert_eq!(terbuka_dengan(&dir, &mock, &u), ["baru", "baru", "lama"]);
+        u.pulih();
+        mock.writes_left.store(usize::MAX, SeqCst);
+        lain.upsert_host(host("dua")).unwrap();
+        lain.clone().sync(providers[1..].to_vec()).await.unwrap();
+        v.clone().sync(providers.clone()).await.unwrap();
+        assert_eq!(terbuka_dengan(&dir, &mock, &u), ["baru"; 3]);
+        assert_eq!(labels(&v), ["dua", "satu"]);
+    }
+
+    /// Ganti password dibatalkan, tetapi salinan berkunci baru terlanjur sampai di server: tetap terbaca, lalu ditulis ulang.
+    #[test]
+    fn salinan_berkunci_baru_terbaca_setelah_pembatalan() {
+        let dir = Folder::new("pw-batal");
+        let v = Vault::create(dir.p("v.goshell"), PW.into()).unwrap();
+        let old = v
+            .change_password_keep_old(PW.into(), PW2.into())
+            .unwrap();
+        let terlanjur = v.encrypted_blob().unwrap();
+        v.restore_old_key(old).unwrap();
+        assert!(v.verify_password(PW.into()));
+        assert!(v.merge_remote(terlanjur).unwrap().remote_outdated);
+    }
+
+    /// Unggahan sampai di server tetapi jawabannya hilang: ganti password tetap dianggap berhasil.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn ganti_password_yang_jawabannya_hilang() {
+        let _serial = SERIAL.lock().await;
+        let Some(u) = Uji::mulai("pw-hilang").await else {
+            return;
+        };
+        let (mock, dir) = (mock_drive().await, Folder::new("pw-hilang"));
+        let (v, providers) = di_dua_penyedia(&dir, &u).await;
+        u.hilangkan_jawaban("PUT ");
+        let r = v
+            .clone()
+            .change_password_synced(PW.into(), PW2.into(), providers.clone())
+            .await
+            .unwrap();
+        assert_eq!(r.pushed.len(), 2, "{r:?}");
+        assert_eq!(terbuka_dengan(&dir, &mock, &u), ["baru"; 3]);
+    }
+
+    /// Snapshot berkunci baru sudah masuk ke Drive tetapi `vault.goshell` gagal ditimpa: ganti password dibatalkan, dan
+    /// sinkron berikutnya menutup snapshot itu dengan salinan berkunci lama sehingga perangkat lain tetap bisa membuka.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn ganti_password_yang_berhenti_di_tengah_unggahan_drive() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let _serial = SERIAL.lock().await;
+        let (mock, dir) = (mock_drive().await, Folder::new("pw-tengah"));
+        let v = Vault::create(dir.p("v.goshell"), PW.into()).unwrap();
+        v.upsert_host(host("satu")).unwrap();
+        v.clone().sync(drive_provider()).await.unwrap();
+        let lain = dir.clone_vault("v.goshell", "lain.goshell", PW);
+        mock.writes_left.store(1, SeqCst);
+        assert!(
+            v.clone()
+                .change_password_synced(PW.into(), PW2.into(), drive_provider())
+                .await
+                .is_err()
+        );
+        assert!(v.verify_password(PW.into()));
+        assert!(crypto_open(PW, &mock.vault_goshell()));
+        mock.writes_left.store(usize::MAX, SeqCst);
+        v.clone().sync(drive_provider()).await.unwrap();
+        for h in find("dummy-token").await.unwrap() {
+            let blob = download("dummy-token", &h).await.unwrap();
+            assert!(crypto_open(PW, &blob), "{h:?}");
+        }
+        lain.upsert_host(host("dua")).unwrap();
+        lain.clone().sync(drive_provider()).await.unwrap();
+        v.clone().sync(drive_provider()).await.unwrap();
+        assert_eq!(labels(&v), ["dua", "satu"]);
     }
 }
 #[cfg(test)]

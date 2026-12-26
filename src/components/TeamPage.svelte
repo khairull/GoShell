@@ -32,7 +32,16 @@
   } from '../lib/types';
   import { errorText } from '../lib/types';
   import TeamSyncSetting from './TeamSyncSetting.svelte';
-  import { forgetTeam, onTeamData, syncTeamsNow, teamManualReset, teamSync } from '../lib/teamSync';
+  import {
+    forgetTeam,
+    markTeamDirty,
+    onTeamData,
+    sendTeamChanges,
+    syncTeamsNow,
+    teamManualReset,
+    teamSync,
+  } from '../lib/teamSync';
+  import { sentText, teamFailure } from '../lib/teamSyncPlan';
   import { teamSummaryText } from '../lib/teamSyncPlan';
 
   let {
@@ -446,10 +455,10 @@
         memberLogin: m.login,
         role,
       });
-      await syncTeamsNow().catch(() => {});
-      markSynced();
+      const sent = await sendTeamChanges(activeTeam.id);
+      if (sent) markSynced();
       await loadTeamDetail(activeTeam.id);
-      onsuccess(`Peran ${m.displayName || m.login} diperbarui ke ${role.toUpperCase()}.`);
+      onsuccess(sentText(`Peran ${m.displayName || m.login} diperbarui ke ${role.toUpperCase()}.`, sent));
     } catch (e) {
       onerror(errorText(e));
     }
@@ -499,14 +508,17 @@
         proposedTeamId: shareToTeam && !canManage ? activeTeam.id : null,
         stripSecrets,
       });
-      await syncTeamsNow().catch(() => {});
-      markSynced();
+      const sent = await sendTeamChanges(activeTeam.id);
+      if (sent) markSynced();
       await onrefreshvault();
       await loadAll();
       onsuccess(
-        shareToTeam
-          ? 'Item dibagikan/diusulkan ke team dan disinkronkan.'
-          : 'Item dikembalikan ke pribadi dan disinkronkan.'
+        sentText(
+          shareToTeam
+            ? 'Item dibagikan/diusulkan ke team dan disinkronkan.'
+            : 'Item dikembalikan ke pribadi dan disinkronkan.',
+          sent
+        )
       );
     } catch (e) {
       onerror(errorText(e));
@@ -531,12 +543,13 @@
       }
       const n = selectedAssetKeys.length;
       selectedAssetKeys = [];
-      await syncTeamsNow().catch(() => {});
-      markSynced();
+      const sent = await sendTeamChanges(activeTeam.id);
+      if (sent) markSynced();
       await onrefreshvault();
       await loadAll();
-      onsuccess(shareToTeam ? `${n} aset diperbarui ke Team.` : `${n} aset dikembalikan ke pribadi.`);
+      onsuccess(sentText(shareToTeam ? `${n} aset diperbarui ke Team.` : `${n} aset dikembalikan ke pribadi.`, sent));
     } catch (e) {
+      markTeamDirty(); // sebagian mungkin sudah telanjur diubah
       onerror(errorText(e));
     } finally {
       busy = false;
@@ -564,16 +577,20 @@
       }
       pickerSelected = [];
       dialog = null;
-      await syncTeamsNow().catch(() => {});
-      markSynced();
+      const sent = await sendTeamChanges(activeTeam.id);
+      if (sent) markSynced();
       await onrefreshvault();
       await loadAll();
       onsuccess(
-        canManage
-          ? `${count} aset ditambahkan ke team "${activeTeam.name}" dan disinkronkan.`
-          : `${count} aset diusulkan ke team "${activeTeam.name}" dan disinkronkan.`
+        sentText(
+          canManage
+            ? `${count} aset ditambahkan ke team "${activeTeam.name}" dan disinkronkan.`
+            : `${count} aset diusulkan ke team "${activeTeam.name}" dan disinkronkan.`,
+          sent
+        )
       );
     } catch (e) {
+      markTeamDirty(); // sebagian mungkin sudah telanjur diubah
       onerror(errorText(e));
     } finally {
       busy = false;
@@ -618,14 +635,17 @@
         decision,
         stripSecrets,
       });
-      await syncTeamsNow().catch(() => {});
-      markSynced();
+      const sent = await sendTeamChanges(activeTeam.id);
+      if (sent) markSynced();
       await onrefreshvault();
       await loadTeamDetail(activeTeam.id);
       onsuccess(
-        decision === 'integrated'
-          ? 'Usulan diintegrasikan ke aset team.'
-          : 'Usulan ditandai tetap milik anggota.'
+        sentText(
+          decision === 'integrated'
+            ? 'Usulan diintegrasikan ke aset team.'
+            : 'Usulan ditandai tetap milik anggota.',
+          sent
+        )
       );
     } catch (e) {
       onerror(errorText(e));
@@ -656,12 +676,13 @@
           stripSecrets: false,
         });
       }
-      await syncTeamsNow().catch(() => {});
-      markSynced();
+      const sent = await sendTeamChanges(activeTeam.id);
+      if (sent) markSynced();
       await onrefreshvault();
       await loadTeamDetail(activeTeam.id);
-      onsuccess(`${pendingProposalsList.length} usulan diintegrasikan dan disinkronkan.`);
+      onsuccess(sentText(`${pendingProposalsList.length} usulan diintegrasikan dan disinkronkan.`, sent));
     } catch (e) {
+      markTeamDirty(); // sebagian mungkin sudah telanjur diubah
       onerror(errorText(e));
     } finally {
       busy = false;
@@ -682,7 +703,10 @@
       try {
         const teamId = activeTeam.id;
         // Pembaruan Admin yang belum diterapkan akan hilang bersama folder team: ambil dulu
-        if ($teamSync.pending.some(c => c.teamId === teamId)) await syncTeamsNow(true);
+        if ($teamSync.pending.some(c => c.teamId === teamId)) {
+          const failure = teamFailure(await syncTeamsNow(true, [teamId]), teams, [teamId]);
+          if (failure) throw new Error(failure);
+        }
         await invoke('team_dissolve', { teamId, deleteAssets: false });
         forgetTeam(teamId);
         selectedTeamId = '';
@@ -769,7 +793,7 @@
     <div class="large-icon"><Users size={30} /></div>
     <h2>Belum Ada Team Aktif</h2>
     <p>
-      Terhubung sebagai <strong>{cloudLogin}</strong> ({cloudServer}). Buat team baru sebagai Ketua atau masukkan kode undangan dari Ketua/Admin.
+      Terhubung sebagai <strong>{cloudLogin}</strong> ({cloudServer}). Buat team baru sebagai Ketua atau masukkan kode undangan dari Ketua.
     </p>
     <div class="row-actions">
       <button class="button secondary" onclick={() => (dialog = 'join')}>Masukkan Kode Undangan</button>
@@ -838,7 +862,7 @@
             >
               <Plus size={14} /> {canManage ? 'Tambah Aset' : 'Usulkan Aset'}
             </button>
-            {#if canManage}
+            {#if activeTeam.role === 'master'}
               <button
                 class="button small secondary"
                 onclick={() => {
@@ -1212,7 +1236,7 @@
                       <td><span class="badge neutral">Menunggu Gabung</span></td>
                       <td>
                         <div class="row-actions">
-                          {#if canManage}
+                          {#if activeTeam.role === 'master'}
                             <button
                               class="button small secondary"
                               disabled={busy}
@@ -1220,6 +1244,8 @@
                             >
                               <KeyRound size={13} /> Kode Baru
                             </button>
+                          {/if}
+                          {#if canManage}
                             <button
                               class="icon-button danger-text"
                               aria-label="Batalkan undangan"
@@ -1378,7 +1404,7 @@
 {#if dialog === 'join'}
   <Modal
     title="Gabung ke Team"
-    subtitle="Masukkan kode undangan terenkripsi yang diberikan oleh Ketua atau Admin Team."
+    subtitle="Masukkan kode undangan terenkripsi yang diberikan oleh Ketua Team."
     onclose={() => (dialog = null)}
   >
     <form onsubmit={joinTeam}>

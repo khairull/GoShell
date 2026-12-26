@@ -1,6 +1,7 @@
 <script lang="ts">
   import { mod } from '../lib/platform';
-  import { syncTeamsNow } from '../lib/teamSync';
+  import { markTeamDirty, sendTeamChanges } from '../lib/teamSync';
+  import { sentText } from '../lib/teamSyncPlan';
   import { onMount, onDestroy } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   import {
@@ -155,14 +156,18 @@
       const tname = selectedShareTeam.name;
       shareHosts = [];
       selected = [];
-      await syncTeamsNow().catch(() => {});
+      const sent = await sendTeamChanges(selectedShareTeam.id);
       await onrefresh?.();
       onsuccess?.(
-        canManageShareTeam
-          ? `${n} host ditambahkan ke team "${tname}" dan disinkronkan.`
-          : `${n} host diusulkan ke team "${tname}" dan disinkronkan.`
+        sentText(
+          canManageShareTeam
+            ? `${n} host ditambahkan ke team "${tname}" dan disinkronkan.`
+            : `${n} host diusulkan ke team "${tname}" dan disinkronkan.`,
+          sent
+        )
       );
     } catch (err) {
+      markTeamDirty(); // sebagian host mungkin sudah telanjur ditandai
       onerror?.(errorText(err));
     } finally {
       shareBusy = false;
@@ -179,8 +184,9 @@
         proposedTeamId: null,
         stripSecrets: false,
       });
+      const sent = await sendTeamChanges(host.teamId ?? host.proposedTeamId ?? '');
       await onrefresh?.();
-      onsuccess?.(`Host "${host.label || host.hostname}" dikembalikan ke pribadi.`);
+      onsuccess?.(sentText(`Host "${host.label || host.hostname}" dikembalikan ke pribadi.`, sent));
     } catch (err) {
       onerror?.(errorText(err));
     }

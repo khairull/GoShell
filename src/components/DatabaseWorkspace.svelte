@@ -1,6 +1,6 @@
 <script lang="ts">
   import { mod, shortcut } from '../lib/platform';
-  import { markTeamDirty, onTeamData, syncTeamsNow } from '../lib/teamSync';
+  import { markTeamDirty, onTeamData, sendTeamChanges } from '../lib/teamSync';
   import { onMount, onDestroy } from 'svelte';
   import { invoke } from '@tauri-apps/api/core';
   import {
@@ -43,6 +43,9 @@
   import type { Host, ApiError, TeamSummary } from '../lib/types';
   import { toJsonRows, toMarkdownTable, toSqlInsert, toTsv } from '../lib/dbExport';
   import { dedupeDbConnsByIdentity } from '../lib/multiTeam';
+  import { drafts } from '../lib/drafts';
+  import { keepEol } from '../lib/eol';
+  import { mergeEdit, mergeEntries } from '../lib/mergeEdit';
   import {
     buildAddColumnSql,
     buildCreateIndexSql,
@@ -55,11 +58,14 @@
     buildUpdateSql,
     detectFullTableScan,
     findPrimaryKeyColumns,
+    isBinaryCell,
+    parseStructureMeta,
     formatSql,
     parseCsvOrJsonImport,
     tryPrettyJson,
     type ColumnMeta,
     type FilterOp,
+    type FilterClause,
   } from '../lib/dbStudio';
   import { parseExternalDbConnections, type ImportedDbConn } from '../lib/dbImporters';
 
@@ -124,6 +130,8 @@
     viewMode: 'overview' | 'browse' | 'structure' | 'sql';
     sql: string;
     result: Result | null;
+    /** Tabel asal `result` (lihat `structureKey`); kosong = hasil kueri, tidak bisa disunting. */
+    resultOf: string;
     structure: Result | null;
     structureExtra: StructureExtra | null;
     offset: number;
@@ -134,6 +142,8 @@
     filterOp: FilterOp;
     filterVal: string;
     filterApplied: boolean;
+    /** Filter yang dipakai memuat baris di layar (isian filter bisa sudah diubah tetapi belum diterapkan). */
+    loadedFilter: FilterClause | null;
     sortCol: number;
     sortAsc: boolean;
     selectedRowIdx: number;
@@ -181,6 +191,7 @@
 
   let connections = $state<Conn[]>([]);
   let editing = $state<Conn | null>(null);
+  let editingOriginal: Conn | null = null;
   let uriModal = $state(false);
   let uriInput = $state('');
   let uriLabel = $state('');
@@ -212,6 +223,7 @@
   }
 
   function add() {
+    editingOriginal = null;
     editing = {
       id: '',
       label: '',
@@ -237,7 +249,14 @@
     if (!editing) return;
     saving = true;
     try {
-      await invoke('db_save', { connection: editing });
+      let connection = $state.snapshot(editing) as Conn;
+      if (connection.id && editingOriginal) {
+        // Koneksi bisa berubah lewat sinkron selagi formulir terbuka: hanya yang diubah di sini yang ditimpa
+        const latest = (await invoke<Conn[]>('db_connections')).find(c => c.id === connection.id);
+        if (!latest) throw new Error('Koneksi ini sudah dihapus dari perangkat lain.');
+        connection = mergeEdit(editingOriginal, connection, { ...latest, password: undefined });
+      }
+      await invoke('db_save', { connection });
       markTeamDirty();
       editing = null;
       await refresh();
@@ -282,8 +301,9 @@
       selectedTable: null,
       openTables: [],
       viewMode: 'overview',
-      sql: c.engine === 'mongodb' ? '{"ping":1}' : c.engine === 'redis' ? 'PING' : 'SELECT 1;',
+      sql: drafts.sql.get(c.id) ?? (c.engine === 'mongodb' ? '{"ping":1}' : c.engine === 'redis' ? 'PING' : 'SELECT 1;'),
       result: null,
+      resultOf: '',
       structure: null,
       structureExtra: null,
       offset: 0,
@@ -294,6 +314,7 @@
       filterOp: '=',
       filterVal: '',
       filterApplied: false,
+      loadedFilter: null,
       sortCol: -1,
       sortAsc: true,
       selectedRowIdx: -1,
@@ -339,6 +360,10 @@
         return;
       }
       const dbs = await invoke<string[]>('db_databases', { sessionId: sid }).catch(() => [] as string[]);
+      if (destroyed || !workspaces.some(x => x.id === wsId)) {
+        await invoke('db_disconnect', { sessionId: sid });
+        return;
+      }
       const list = dbs.length ? dbs : [ws.conn.database || 'default'];
       const userDbs = list.filter(d => !SYSTEM_DBS.has(d.toLowerCase()));
       const initialDb =
@@ -377,13 +402,11 @@
       if (!w.loadingDbs.includes(dbName)) w.loadingDbs = [...w.loadingDbs, dbName];
     });
     try {
-      const switched = await invoke<boolean>('db_use_database', {
-        sessionId: ws.sessionId,
-        database: dbName,
-      }).catch(() => false);
-      const list = switched
-        ? await invoke<Table[]>('db_tables_in', { sessionId: ws.sessionId, database: dbName })
-        : await invoke<Table[]>('db_tables', { sessionId: ws.sessionId });
+      const list = await onDb(ws.sessionId, dbName, switched =>
+        switched
+          ? invoke<Table[]>('db_tables_in', { sessionId: ws.sessionId, database: dbName })
+          : invoke<Table[]>('db_tables', { sessionId: ws.sessionId })
+      );
       patchWs(wsId, w => {
         w.dbTables = { ...w.dbTables, [dbName]: list };
       });
@@ -411,7 +434,16 @@
     }
   }
 
+  async function showServer(wsId: string) {
+    if (!(await discardOk(wsId))) return;
+    patchWs(wsId, w => {
+      w.selectedTable = null;
+      w.viewMode = 'overview';
+    });
+  }
+
   async function selectDatabase(wsId: string, dbName: string, expand = true) {
+    if (!(await discardOk(wsId))) return;
     patchWs(wsId, w => {
       w.selectedDb = dbName;
       w.selectedTable = null;
@@ -459,31 +491,55 @@
     }));
   }
 
-  async function saveVaultDbMeta(next: VaultDbMeta) {
+  function parseMeta(raw: string | null): VaultDbMeta {
+    const parsed = raw ? JSON.parse(raw) : {};
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Metadata database di vault tidak terbaca.');
+    return {
+      ...parsed,
+      Version: parsed.Version ?? 1,
+      Diagrams: parsed.Diagrams ?? {},
+      SavedQueries: parsed.SavedQueries ?? {},
+      QueryHistory: parsed.QueryHistory ?? {},
+    };
+  }
+
+  let metaChain = Promise.resolve();
+  /** Perangkat lain bisa mengubah metadata lewat sinkron: perubahan di sini digabung ke isi vault, bukan menimpanya. */
+  function saveVaultDbMeta(next: VaultDbMeta) {
+    const base = $state.snapshot(vaultDbMeta) as VaultDbMeta;
     vaultDbMeta = next;
     syncSavedListFromMeta(next);
-    try {
-      await invoke('db_meta_save', { json: JSON.stringify(next) });
-    } catch {}
+    metaChain = metaChain.then(async () => {
+      try {
+        const theirs = parseMeta(await invoke<string | null>('db_meta_load'));
+        const merged: VaultDbMeta = {
+          ...theirs,
+          SavedQueries: mergeEntries(base.SavedQueries ?? {}, next.SavedQueries ?? {}, theirs.SavedQueries!),
+          QueryHistory: mergeEntries(base.QueryHistory ?? {}, next.QueryHistory ?? {}, theirs.QueryHistory!, (a, b) =>
+            [...new Set([...a, ...b])].slice(0, 30)
+          ),
+        };
+        await invoke('db_meta_save', { json: JSON.stringify(merged) });
+        if (vaultDbMeta === next || JSON.stringify(vaultDbMeta) === JSON.stringify(next)) {
+          vaultDbMeta = merged;
+          syncSavedListFromMeta(merged);
+        }
+      } catch (e) {
+        if (!destroyed) onerror(errorText(e));
+      }
+    });
   }
 
   async function loadSavedQueries() {
     let meta: VaultDbMeta = { Version: 1, Diagrams: {}, SavedQueries: {}, QueryHistory: {} };
     try {
       const raw = await invoke<string | null>('db_meta_load');
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (parsed && typeof parsed === 'object') {
-          meta = {
-            ...parsed,
-            Version: parsed.Version ?? 1,
-            Diagrams: parsed.Diagrams ?? {},
-            SavedQueries: parsed.SavedQueries ?? {},
-            QueryHistory: parsed.QueryHistory ?? {},
-          };
-        }
-      }
-    } catch {}
+      meta = parseMeta(raw);
+    } catch (e) {
+      // Tidak terbaca: jangan lanjut ke migrasi, yang akan menimpanya
+      onerror(errorText(e));
+      return;
+    }
     // Migrasi sekali dari localStorage lama (plaintext) ke Vault terenkripsi
     try {
       const legacyRaw = localStorage.getItem(SAVED_Q_KEY);
@@ -509,14 +565,10 @@
   function submitSaveQuery(e: SubmitEvent) {
     e.preventDefault();
     if (!saveQueryModal || !saveQueryModal.name.trim() || !saveQueryModal.sql.trim()) return;
-    const next: VaultDbMeta = {
+    void saveVaultDbMeta({
       ...vaultDbMeta,
-      SavedQueries: {
-        ...(vaultDbMeta.SavedQueries ?? {}),
-        [saveQueryModal.name.trim()]: saveQueryModal.sql.trim(),
-      },
-    };
-    void saveVaultDbMeta(next);
+      SavedQueries: { ...vaultDbMeta.SavedQueries, [saveQueryModal.name.trim()]: saveQueryModal.sql.trim() },
+    });
     saveQueryModal = null;
   }
 
@@ -540,6 +592,34 @@
     });
   }
 
+  const dbTurns = new Map<string, Promise<unknown>>();
+  /** Naik tiap kali pengguna membatalkan: yang masih menunggu giliran tidak jadi dijalankan. */
+  const dbCancels = new Map<string, number>();
+  /**
+   * Pindah ke `database` lalu jalankan `work`, bergiliran per sesi: menelusuri pohon di tengah pembacaan tidak boleh
+   * memindahkan perintah berikutnya ke database lain. Gagal pindah = `work` tidak dijalankan. Jangan disarangkan.
+   */
+  function onDb<T>(sessionId: string, database: string | null, work: (switched: boolean) => Promise<T>): Promise<T> {
+    const cancels = dbCancels.get(sessionId);
+    const check = () => {
+      if (dbCancels.get(sessionId) !== cancels) throw new Error('Kueri dibatalkan');
+    };
+    const turn = (dbTurns.get(sessionId) ?? Promise.resolve()).then(async () => {
+      check();
+      const switched = database ? await invoke<boolean>('db_use_database', { sessionId, database }) : false;
+      check();
+      return work(switched);
+    });
+    dbTurns.set(sessionId, turn.catch(() => {}));
+    return turn;
+  }
+
+  /** Semua pernyataan tersimpan, atau tidak satu pun; tiap pernyataan harus mengenai tepat satu baris. */
+  async function runAtomic(sessionId: string, statements: string[], oneRow: boolean) {
+    const r = await invoke<{ affected: number[]; in_transaction: boolean }>('db_run_atomic', { sessionId, statements, oneRow });
+    if (r.in_transaction) onerror('Perubahan masuk ke transaksi yang sedang Anda buka; jalankan COMMIT agar tersimpan.');
+  }
+
   function structureKey(db: string | null, table: Table | null): string {
     return `${db ?? ''}\u0000${table?.schema ?? ''}\u0000${table?.name ?? ''}`;
   }
@@ -547,6 +627,7 @@
   async function cancelActiveQuery(wsId: string) {
     const ws = workspaces.find(x => x.id === wsId);
     if (!ws?.sessionId) return;
+    dbCancels.set(ws.sessionId, (dbCancels.get(ws.sessionId) ?? 0) + 1);
     await invoke('db_cancel', { sessionId: ws.sessionId }).catch(() => {});
   }
 
@@ -622,18 +703,19 @@
       return;
     importDataModal = { ...importDataModal, busy: true };
     try {
-      await invoke('db_use_database', { sessionId: ws.sessionId, database: importDataModal.db }).catch(() => {});
       const schema = importDataModal.table.schema || importDataModal.db;
+      const structure = parseStructureMeta(ws.structure);
+      const statements: string[] = [];
       for (const r of parsed.rows) {
         const vals: Record<string, string | null> = {};
         parsed.columns.forEach((c, i) => {
           vals[c] = r[i] === null ? 'NULL' : r[i];
         });
-        const sql = buildInsertSql(ws.conn.engine, schema, importDataModal.table.name, vals);
-        if (sql) await invoke<Result>('db_run', { sessionId: ws.sessionId, sql });
+        const sql = buildInsertSql(ws.conn.engine, schema, importDataModal.table.name, vals, structure);
+        if (sql) statements.push(sql);
       }
-      const targetDb = importDataModal.db;
-      const targetTable = importDataModal.table;
+      const { db: targetDb, table: targetTable } = importDataModal;
+      await onDb(ws.sessionId, targetDb, () => runAtomic(ws.sessionId, statements, true));
       importDataModal = null;
       await openTable(ws.id, targetDb, targetTable, 'browse', 0, false);
     } catch (err) {
@@ -680,10 +762,8 @@
     if (!(await confirm('Tambahkan kolom baru?', sql))) return;
     addColModal = { ...addColModal, busy: true };
     try {
-      await invoke('db_use_database', { sessionId: ws.sessionId, database: addColModal.db }).catch(() => {});
-      await invoke<Result>('db_run', { sessionId: ws.sessionId, sql });
-      const targetDb = addColModal.db;
-      const targetTable = addColModal.table;
+      const { db: targetDb, table: targetTable } = addColModal;
+      await onDb(ws.sessionId, targetDb, () => invoke<Result>('db_run', { sessionId: ws.sessionId, sql }));
       addColModal = null;
       await openTable(ws.id, targetDb, targetTable, 'structure');
     } catch (err) {
@@ -716,8 +796,7 @@
     if (!(await confirm('Buat index baru?', sql))) return;
     addIdxModal = { ...addIdxModal, busy: true };
     try {
-      await invoke('db_use_database', { sessionId: ws.sessionId, database: addIdxModal.db }).catch(() => {});
-      await invoke<Result>('db_run', { sessionId: ws.sessionId, sql });
+      await onDb(ws.sessionId, addIdxModal.db, () => invoke<Result>('db_run', { sessionId: ws.sessionId, sql }));
       addIdxModal = null;
     } catch (err) {
       onerror(errorText(err));
@@ -731,15 +810,17 @@
     const raw = ws.sql.trim().replace(/;+\s*$/, '');
     if (!raw) return;
     const explainSql = /^\s*EXPLAIN\b/i.test(raw) ? raw : `EXPLAIN ${raw};`;
+    if (!(await discardOk(wsId, false)) || ws.busy) return;
     patchWs(wsId, w => (w.busy = true));
     try {
-      if (ws.selectedDb) {
-        await invoke('db_use_database', { sessionId: ws.sessionId, database: ws.selectedDb }).catch(() => {});
-      }
-      const res = await invoke<Result>('db_run', { sessionId: ws.sessionId, sql: explainSql });
+      const res = await onDb(ws.sessionId, ws.selectedDb, () => invoke<Result>('db_run', { sessionId: ws.sessionId, sql: explainSql }));
       const warn = detectFullTableScan(res.columns, res.rows);
       patchWs(wsId, w => {
         w.result = res;
+        w.resultOf = '';
+        w.pendingEdits = {};
+        w.pendingDeletes = [];
+        w.editingCell = null;
         w.explainWarning = warn;
         w.sortCol = -1;
         w.resultFilter = '';
@@ -752,53 +833,72 @@
   }
 
   async function copySqlDump(ws: WorkspaceTab) {
-    if (!ws.result || !ws.selectedTable) return;
-    const meta = parseStructureMeta(ws.structure);
-    const dump = buildSqlDump(
-      ws.conn.engine,
-      ws.selectedTable.schema || ws.selectedDb,
-      ws.selectedTable.name,
-      meta,
-      ws.result.columns,
-      filteredSortedRows(ws)
-    );
-    await copyCellValue(dump);
+    if (!ws.result || !ws.selectedTable || !ws.selectedDb || ws.busy) return;
+    const { engine } = ws.conn;
+    const table = ws.selectedTable;
+    const schema = table.schema || ws.selectedDb;
+    const filter = ws.loadedFilter;
+    patchWs(ws.id, w => (w.busy = true));
+    try {
+      const { ddl, rows, structure } = await onDb(ws.sessionId, ws.selectedDb, async () => {
+        const ddl = await invoke<{ create: string; after: string; data: boolean }>('db_dump_ddl', {
+          sessionId: ws.sessionId,
+          schema,
+          table: table.name,
+        });
+        // Nilai diambil ulang sebagai literal SQL dari server, supaya data biner tidak rusak
+        const rows = ddl.data
+          ? await invoke<Result>('db_run_literals', {
+              sessionId: ws.sessionId,
+              sql: buildFilterSelectSql(engine, schema, table.name, filter, ws.pageSize, ws.offset),
+            })
+          : { columns: [], rows: [] };
+        const structure = rows.rows.length
+          ? parseStructureMeta(await invoke<Result>('db_columns', { sessionId: ws.sessionId, schema, table: table.name }))
+          : [];
+        return { ddl, rows, structure };
+      });
+      await copyCellValue(buildSqlDump(engine, schema, table.name, ddl, rows.columns, rows.rows, structure));
+    } catch (e) {
+      onerror(errorText(e));
+    } finally {
+      patchWs(ws.id, w => (w.busy = false));
+    }
   }
 
-  function parseStructureMeta(st: Result | null): ColumnMeta[] {
-    if (!st || !st.rows.length) return [];
-    const idx = (names: string[]) =>
-      st.columns.findIndex(c => names.some(n => c.toLowerCase().includes(n)));
-    const nameI = Math.max(0, idx(['field', 'column_name', 'name', 'kolom']));
-    const typeI = idx(['type', 'data_type', 'tipe']);
-    const nullI = idx(['null', 'nullable']);
-    const keyI = idx(['key', 'pk', 'primary']);
-    const defI = idx(['default']);
-    const extI = idx(['extra']);
-    return st.rows.map(r => ({
-      name: r[nameI] ?? '',
-      data_type: typeI >= 0 ? (r[typeI] ?? '') : '',
-      nullable: nullI >= 0 ? !/^(no|0|false)$/i.test(r[nullI] ?? '') : true,
-      key: keyI >= 0 ? (r[keyI] ?? '') : '',
-      default_val: defI >= 0 ? r[defI] : null,
-      extra: extI >= 0 ? (r[extI] ?? '') : '',
-    }));
+
+  /** Perubahan sel yang belum disimpan tidak dibuang tanpa bertanya. `drop` = langsung dibuang bila disetujui. */
+  async function discardOk(wsId: string, drop = true): Promise<boolean> {
+    const ws = workspaces.find(x => x.id === wsId);
+    const n = ws ? pendingChangeCount(ws) : 0;
+    if (!n) return true;
+    if (!(await confirm('Buang perubahan yang belum disimpan?', `${n} perubahan${ws?.selectedTable ? ` di tabel "${ws.selectedTable.name}"` : ''} belum disimpan ke database.`)))
+      return false;
+    if (drop) discardPendingChanges(wsId);
+    return true;
   }
 
-  function closeOpenTableTab(wsId: string, db: string, tableName: string) {
+  async function closeOpenTableTab(wsId: string, db: string, table: Table) {
+    const ws = workspaces.find(x => x.id === wsId);
+    if (!ws) return;
+    const key = structureKey(db, table);
+    const active = structureKey(ws.selectedDb, ws.selectedTable) === key;
+    if (active && (ws.busy || !(await discardOk(wsId)) || ws.busy)) return;
     patchWs(wsId, w => {
-      w.openTables = w.openTables.filter(t => !(t.db === db && t.table.name === tableName));
-      if (w.selectedDb === db && w.selectedTable?.name === tableName) {
-        const next = w.openTables[w.openTables.length - 1];
-        if (next) {
-          w.selectedDb = next.db;
-          w.selectedTable = next.table;
-        } else {
-          w.selectedTable = null;
-          w.viewMode = 'overview';
-        }
+      w.openTables = w.openTables.filter(t => structureKey(t.db, t.table) !== key);
+      if (!active) return;
+      w.selectedTable = null;
+      // Baris tabel yang ditutup tidak boleh tertinggal di bawah nama tabel lain
+      if (w.resultOf) {
+        w.result = null;
+        w.resultOf = '';
       }
+      w.structure = null;
     });
+    if (!active || ws.viewMode === 'sql' || ws.viewMode === 'overview') return;
+    const next = ws.openTables[ws.openTables.length - 1];
+    if (next) await openTable(wsId, next.db, next.table);
+    else patchWs(wsId, w => (w.viewMode = 'overview'));
   }
 
   async function openTable(
@@ -810,8 +910,9 @@
     keepFilter = false
   ) {
     const ws = workspaces.find(x => x.id === wsId);
-    if (!ws || !ws.sessionId || ws.busy) return;
-    const switchedTable = ws.selectedDb !== dbName || ws.selectedTable?.name !== table.name;
+    if (!ws || !ws.sessionId || ws.busy || !(await discardOk(wsId)) || ws.busy) return;
+    const key = structureKey(dbName, table);
+    const switchedTable = structureKey(ws.selectedDb, ws.selectedTable) !== key;
     patchWs(wsId, w => {
       w.busy = true;
       w.selectedDb = dbName;
@@ -821,7 +922,13 @@
       w.pendingEdits = {};
       w.pendingDeletes = [];
       w.selectedRowIdx = -1;
-      if (!w.openTables.some(t => t.db === dbName && t.table.name === table.name)) {
+      // Gagal memuat tidak boleh menyisakan baris tabel lain untuk disunting
+      if (w.resultOf !== key) {
+        w.result = null;
+        w.resultOf = '';
+      }
+      if (switchedTable) w.structure = null;
+      if (!w.openTables.some(t => structureKey(t.db, t.table) === key)) {
         w.openTables = [...w.openTables, { db: dbName, table }];
       }
       if (switchedTable && !keepFilter) {
@@ -832,77 +939,82 @@
       }
     });
     try {
-      await invoke('db_use_database', { sessionId: ws.sessionId, database: dbName }).catch(() => {});
-      const schema = table.schema || dbName;
-      if (mode === 'structure') {
-        const st = await invoke<Result>('db_columns', {
-          sessionId: ws.sessionId,
-          schema,
-          table: table.name,
-        });
-        // DDL asli (MySQL/MariaDB, SQLite) & relasi FK; kegagalan tidak menghalangi tampilan struktur
-        const ddl = await invoke<string | null>('db_table_ddl', {
-          sessionId: ws.sessionId,
-          schema,
-          table: table.name,
-        }).catch(() => null);
-        const rels = await invoke<Relation[]>('db_foreign_keys', {
-          sessionId: ws.sessionId,
-          database: dbName,
-        }).catch(() => [] as Relation[]);
-        patchWs(wsId, w => {
-          w.structure = st;
-          w.structureExtra = {
-            key: structureKey(dbName, table),
-            ddl,
-            relations: rels.filter(r => r.from_table === table.name || r.to_table === table.name),
-          };
-        });
-      } else {
-        const latestWs = workspaces.find(x => x.id === wsId) ?? ws;
-        const useFilter = keepFilter && latestWs.filterApplied && latestWs.filterCol;
-        const isRelational = !['redis', 'mongodb'].includes(latestWs.conn.engine.toLowerCase());
-        let sqlUsed = '';
-        let res: Result;
-        if (isRelational && (useFilter || latestWs.pageSize !== 200)) {
-          sqlUsed = buildFilterSelectSql(
-            latestWs.conn.engine,
-            schema,
-            table.name,
-            useFilter
-              ? { column: latestWs.filterCol, op: latestWs.filterOp, value: latestWs.filterVal }
-              : null,
-            latestWs.pageSize,
-            nextOffset
-          );
-          res = await invoke<Result>('db_run', { sessionId: ws.sessionId, sql: sqlUsed });
-        } else {
-          const r = await invoke<{ sql: string; result: Result }>('db_preview', {
+      await onDb(ws.sessionId, dbName, async () => {
+        const schema = table.schema || dbName;
+        if (mode === 'structure') {
+          const st = await invoke<Result>('db_columns', {
             sessionId: ws.sessionId,
             schema,
             table: table.name,
-            offset: nextOffset,
           });
-          sqlUsed = r.sql;
-          res = r.result;
+          // DDL dari katalog server & relasi FK; kegagalan tidak menghalangi tampilan struktur
+          const ddl = await invoke<string>('db_table_ddl', {
+            sessionId: ws.sessionId,
+            schema,
+            table: table.name,
+          }).catch(() => null);
+          const rels = await invoke<Relation[]>('db_foreign_keys', {
+            sessionId: ws.sessionId,
+            database: dbName,
+          }).catch(() => [] as Relation[]);
+          patchWs(wsId, w => {
+            w.structure = st;
+            w.structureExtra = {
+              key: structureKey(dbName, table),
+              ddl,
+              relations: rels.filter(r => r.from_table === table.name || r.to_table === table.name),
+            };
+          });
+        } else {
+          const latestWs = workspaces.find(x => x.id === wsId) ?? ws;
+          const filter =
+            keepFilter && latestWs.filterApplied && latestWs.filterCol
+              ? { column: latestWs.filterCol, op: latestWs.filterOp, value: latestWs.filterVal }
+              : null;
+          const isRelational = !['redis', 'mongodb'].includes(latestWs.conn.engine.toLowerCase());
+          let sqlUsed = '';
+          let res: Result;
+          if (isRelational && (filter || latestWs.pageSize !== 200)) {
+            sqlUsed = buildFilterSelectSql(
+              latestWs.conn.engine,
+              schema,
+              table.name,
+              filter,
+              latestWs.pageSize,
+              nextOffset
+            );
+            res = await invoke<Result>('db_run', { sessionId: ws.sessionId, sql: sqlUsed });
+          } else {
+            const r = await invoke<{ sql: string; result: Result }>('db_preview', {
+              sessionId: ws.sessionId,
+              schema,
+              table: table.name,
+              offset: nextOffset,
+            });
+            sqlUsed = r.sql;
+            res = r.result;
+          }
+          // Muat struktur secara senyap untuk deteksi Primary Key saat inline edit; dimuat ulang bila kolom tabelnya berubah
+          const known = new Set(parseStructureMeta(latestWs.structure).map(c => c.name));
+          const st =
+            switchedTable || !latestWs.structure || !res.columns.every(c => known.has(c))
+              ? await invoke<Result>('db_columns', {
+                  sessionId: ws.sessionId,
+                  schema,
+                  table: table.name,
+                }).catch(() => null)
+              : latestWs.structure;
+          patchWs(wsId, w => {
+            w.sql = sqlUsed;
+            w.result = res;
+            w.resultOf = key;
+            w.loadedFilter = filter;
+            if (st) w.structure = st;
+            w.offset = nextOffset;
+            if (!w.filterCol && res.columns.length) w.filterCol = res.columns[0];
+          });
         }
-        // Muat struktur secara senyap untuk deteksi Primary Key saat inline edit
-        const st =
-          switchedTable || !latestWs.structure
-            ? await invoke<Result>('db_columns', {
-                sessionId: ws.sessionId,
-                schema,
-                table: table.name,
-              }).catch(() => null)
-            : latestWs.structure;
-        patchWs(wsId, w => {
-          w.sql = sqlUsed;
-          w.result = res;
-          if (st) w.structure = st;
-          w.offset = nextOffset;
-          if (!w.filterCol && res.columns.length) w.filterCol = res.columns[0];
-        });
-      }
+      });
     } catch (e) {
       onerror(errorText(e));
     } finally {
@@ -914,7 +1026,7 @@
 
   async function applyServerFilter(wsId: string) {
     const ws = workspaces.find(x => x.id === wsId);
-    if (!ws || !ws.selectedDb || !ws.selectedTable) return;
+    if (!ws || !ws.selectedDb || !ws.selectedTable || !(await discardOk(wsId))) return;
     patchWs(wsId, w => {
       w.filterApplied = !!w.filterCol;
     });
@@ -923,7 +1035,7 @@
 
   async function resetServerFilter(wsId: string) {
     const ws = workspaces.find(x => x.id === wsId);
-    if (!ws || !ws.selectedDb || !ws.selectedTable) return;
+    if (!ws || !ws.selectedDb || !ws.selectedTable || !(await discardOk(wsId))) return;
     patchWs(wsId, w => {
       w.filterVal = '';
       w.filterApplied = false;
@@ -932,10 +1044,27 @@
   }
 
   function startInlineEdit(wsId: string, rowIdx: number, colIdx: number, currentVal: string | null) {
+    if (isBinaryCell(currentVal)) {
+      onerror('Data biner ditampilkan tidak utuh, jadi tidak bisa disunting di sini.');
+      return;
+    }
     patchWs(wsId, w => {
+      if (w.busy) return; // baris sedang dimuat ulang
       w.editingCell = { rowIdx, colIdx, value: currentVal ?? '' };
       w.selectedRowIdx = rowIdx;
     });
+  }
+
+  const typeInCell = (wsId: string, value: string) =>
+    patchWs(wsId, w => {
+      if (w.editingCell) w.editingCell.value = value;
+    });
+
+  function cellKey(wsId: string, e: KeyboardEvent) {
+    if (e.key === 'Escape') patchWs(wsId, w => (w.editingCell = null));
+    else if (e.key === 'Enter' && !(e.shiftKey && e.currentTarget instanceof HTMLTextAreaElement)) saveInlineEdit(wsId, false);
+    else return;
+    e.preventDefault();
   }
 
   function saveInlineEdit(wsId: string, asNull = false) {
@@ -943,7 +1072,7 @@
       if (!w.editingCell || !w.result) return;
       const { rowIdx, colIdx, value } = w.editingCell;
       const orig = w.result.rows[rowIdx]?.[colIdx] ?? null;
-      const nextVal = asNull ? null : value;
+      const nextVal = asNull ? null : keepEol(orig ?? '', value);
       const rowEdits = { ...(w.pendingEdits[rowIdx] ?? {}) };
       if (nextVal === orig) {
         delete rowEdits[colIdx];
@@ -963,6 +1092,7 @@
 
   function toggleDeleteRow(wsId: string, rowIdx: number) {
     patchWs(wsId, w => {
+      if (w.busy) return;
       if (w.pendingDeletes.includes(rowIdx)) {
         w.pendingDeletes = w.pendingDeletes.filter(i => i !== rowIdx);
       } else {
@@ -984,8 +1114,9 @@
   }
 
   function buildPendingStatements(ws: WorkspaceTab): string[] {
-    if (!ws.result || !ws.selectedTable) return [];
-    const pkCols = findPrimaryKeyColumns(parseStructureMeta(ws.structure));
+    if (!ws.result || !ws.selectedTable || ws.resultOf !== structureKey(ws.selectedDb, ws.selectedTable)) return [];
+    const structure = parseStructureMeta(ws.structure);
+    const pkCols = findPrimaryKeyColumns(structure);
     const schema = ws.selectedTable.schema || ws.selectedDb || '';
     const stmts: string[] = [];
     for (const [rIdxStr, changes] of Object.entries(ws.pendingEdits)) {
@@ -993,7 +1124,7 @@
       if (ws.pendingDeletes.includes(rIdx)) continue;
       const orig = ws.result.rows[rIdx];
       if (!orig) continue;
-      const sql = buildUpdateSql(ws.conn.engine, schema, ws.selectedTable.name, ws.result.columns, orig, changes, pkCols);
+      const sql = buildUpdateSql(ws.conn.engine, schema, ws.selectedTable.name, ws.result.columns, orig, changes, pkCols, structure);
       if (sql) stmts.push(sql);
     }
     for (const rIdx of ws.pendingDeletes) {
@@ -1006,7 +1137,8 @@
 
   async function commitPendingChanges(wsId: string) {
     const ws = workspaces.find(x => x.id === wsId);
-    if (!ws || !ws.sessionId || !ws.selectedDb || !ws.selectedTable) return;
+    if (!ws || !ws.sessionId || !ws.selectedDb || !ws.selectedTable || ws.busy) return;
+    const { selectedDb: db, selectedTable: table } = ws;
     const stmts = buildPendingStatements(ws);
     if (!stmts.length) return;
     if (
@@ -1016,12 +1148,10 @@
       ))
     )
       return;
+    if (ws.busy) return;
     patchWs(wsId, w => (w.busy = true));
     try {
-      await invoke('db_use_database', { sessionId: ws.sessionId, database: ws.selectedDb }).catch(() => {});
-      for (const sql of stmts) {
-        await invoke<Result>('db_run', { sessionId: ws.sessionId, sql });
-      }
+      await onDb(ws.sessionId, db, () => runAtomic(ws.sessionId, stmts, true));
       previewSqlModal = null;
       patchWs(wsId, w => {
         w.pendingEdits = {};
@@ -1029,7 +1159,7 @@
         w.editingCell = null;
         w.busy = false;
       });
-      await openTable(wsId, ws.selectedDb, ws.selectedTable, 'browse', ws.offset, ws.filterApplied);
+      await openTable(wsId, db, table, 'browse', ws.offset, ws.filterApplied);
     } catch (e) {
       onerror(errorText(e));
       patchWs(wsId, w => (w.busy = false));
@@ -1065,19 +1195,17 @@
     e.preventDefault();
     if (!insertRowModal) return;
     const ws = workspaces.find(x => x.id === insertRowModal!.wsId);
-    if (!ws || !ws.sessionId) return;
+    if (!ws || !ws.sessionId || ws.busy) return;
     const schema = insertRowModal.table.schema || insertRowModal.db;
-    const sql = buildInsertSql(ws.conn.engine, schema, insertRowModal.table.name, insertRowModal.values);
+    const sql = buildInsertSql(ws.conn.engine, schema, insertRowModal.table.name, insertRowModal.values, insertRowModal.columns);
     if (!sql) {
       onerror('Isi minimal satu kolom untuk menambahkan baris baru.');
       return;
     }
     patchWs(ws.id, w => (w.busy = true));
     try {
-      await invoke('db_use_database', { sessionId: ws.sessionId, database: insertRowModal.db }).catch(() => {});
-      await invoke<Result>('db_run', { sessionId: ws.sessionId, sql });
-      const targetDb = insertRowModal.db;
-      const targetTable = insertRowModal.table;
+      const { db: targetDb, table: targetTable } = insertRowModal;
+      await onDb(ws.sessionId, targetDb, () => runAtomic(ws.sessionId, [sql], true));
       insertRowModal = null;
       patchWs(ws.id, w => (w.busy = false));
       await openTable(ws.id, targetDb, targetTable, 'browse', ws.offset, ws.filterApplied);
@@ -1210,7 +1338,7 @@
           ? toTsv(cols, rows)
           : fmt === 'json'
             ? toJsonRows(cols, rows)
-            : toSqlInsert(tableName, cols, rows);
+            : toSqlInsert(ws.conn.engine, tableName, cols, rows);
     try {
       await invoke('clipboard_write', { text: out });
     } catch {
@@ -1254,17 +1382,16 @@
       ))
     )
       return;
+    if (!(await discardOk(wsId, false)) || ws.busy) return;
     patchWs(wsId, w => {
       w.busy = true;
     });
     try {
-      if (ws.selectedDb) {
-        await invoke('db_use_database', { sessionId: ws.sessionId, database: ws.selectedDb }).catch(() => {});
-      }
-      const res = await invoke<Result>('db_run', { sessionId: ws.sessionId, sql: queryToRun });
+      const res = await onDb(ws.sessionId, ws.selectedDb, () => invoke<Result>('db_run', { sessionId: ws.sessionId, sql: queryToRun }));
       const at = new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
       patchWs(wsId, w => {
         w.result = res;
+        w.resultOf = '';
         w.explainWarning = false;
         w.sortCol = -1;
         w.resultFilter = '';
@@ -1288,6 +1415,7 @@
   }
 
   async function closeWorkspace(wsId: string) {
+    if (!(await discardOk(wsId))) return;
     const ws = workspaces.find(x => x.id === wsId);
     if (ws?.sessionId) {
       await invoke('db_disconnect', { sessionId: ws.sessionId }).catch(() => {});
@@ -1329,7 +1457,8 @@
     editRevealMaster = '';
     editRevealError = '';
     editRevealCopied = false;
-    editing = { ...c, password: undefined };
+    editingOriginal = { ...c, password: undefined };
+    editing = { ...editingOriginal };
   }
 
   async function revealDbPassword() {
@@ -1392,7 +1521,7 @@
         stripSecrets: canManageShareTeam && shareStripSecrets,
       });
       shareConn = null;
-      await syncTeamsNow().catch(() => {});
+      await sendTeamChanges(selectedShareTeam.id);
       await refresh();
     } catch (err) {
       onerror(errorText(err));
@@ -1402,6 +1531,11 @@
   }
 
   onMount(() => {
+    const kept = drafts.database as { editing: Conn; original: Conn | null } | null;
+    if (kept) {
+      ({ editing, original: editingOriginal } = kept);
+      drafts.database = null;
+    }
     void loadSavedQueries();
     void refresh();
     void invoke<TeamSummary[]>('teams_list')
@@ -1411,6 +1545,8 @@
   });
   onDestroy(() => {
     destroyed = true;
+    if (editing) drafts.database = { editing: { ...$state.snapshot(editing), password: undefined }, original: editingOriginal };
+    for (const w of workspaces) if (w.sql.trim()) drafts.sql.set(w.conn.id, w.sql);
     clearTimeout(editRevealTimer);
     for (const w of workspaces) {
       if (w.sessionId) void invoke('db_disconnect', { sessionId: w.sessionId }).catch(() => {});
@@ -1601,7 +1737,7 @@
               <button class="icon-button" title={showTree ? 'Sembunyikan pohon database' : 'Tampilkan pohon database'} onclick={() => (showTree = !showTree)}>
                 <PanelLeftClose size={16} />
               </button>
-              <button class="crumb-btn" onclick={() => patchWs(ws.id, w => { w.selectedTable = null; w.viewMode = 'overview'; })}>
+              <button class="crumb-btn" onclick={() => void showServer(ws.id)}>
                 <Server size={13} />{ws.conn.label || ws.conn.host}
               </button>
               {#if ws.selectedDb}
@@ -1629,7 +1765,7 @@
               <button
                 class:active={ws.viewMode === 'browse'}
                 disabled={!ws.selectedTable}
-                onclick={() => ws.selectedTable && ws.selectedDb && void openTable(ws.id, ws.selectedDb, ws.selectedTable, 'browse', ws.offset)}
+                onclick={() => ws.selectedTable && ws.selectedDb && void openTable(ws.id, ws.selectedDb, ws.selectedTable, 'browse', ws.offset, ws.filterApplied)}
               >
                 <Table2 size={13} />Jelajah
               </button>
@@ -1652,8 +1788,8 @@
           <!-- Inner Multi-Tab Bar (ala TablePlus / Navicat) -->
           {#if ws.openTables.length > 0}
             <div class="db-inner-tabs">
-              {#each ws.openTables as ot (`${ot.db}.${ot.table.name}`)}
-                {@const isCurrent = ws.selectedDb === ot.db && ws.selectedTable?.name === ot.table.name && ws.viewMode !== 'overview' && ws.viewMode !== 'sql'}
+              {#each ws.openTables as ot (structureKey(ot.db, ot.table))}
+                {@const isCurrent = structureKey(ws.selectedDb, ws.selectedTable) === structureKey(ot.db, ot.table) && ws.viewMode !== 'overview' && ws.viewMode !== 'sql'}
                 <div class="db-inner-tab" class:active={isCurrent}>
                   <button
                     class="db-inner-tab-btn"
@@ -1667,7 +1803,7 @@
                     class="icon-button"
                     style="width:18px;height:18px"
                     aria-label={`Tutup tab ${ot.table.name}`}
-                    onclick={() => closeOpenTableTab(ws.id, ot.db, ot.table.name)}
+                    onclick={() => void closeOpenTableTab(ws.id, ot.db, ot.table)}
                   >
                     <X size={11} />
                   </button>
@@ -2048,7 +2184,7 @@
               {@const shownItems = indexedFilteredSortedRows(ws)}
               {@const shownRows = shownItems.map(i => i.cells)}
               {@const pendingCount = pendingChangeCount(ws)}
-              {@const isEditableBrowse = ws.viewMode === 'browse' && !!ws.selectedTable && !ws.selectedTable.is_view && !['redis', 'mongodb'].includes(ws.conn.engine.toLowerCase())}
+              {@const isEditableBrowse = ws.viewMode === 'browse' && !!ws.selectedTable && ws.resultOf === structureKey(ws.selectedDb, ws.selectedTable) && !ws.selectedTable.is_view && !['redis', 'mongodb'].includes(ws.conn.engine.toLowerCase())}
               {@const inspectedRow = ws.selectedRowIdx >= 0 ? ws.result.rows[ws.selectedRowIdx] : null}
               <section class="panel results-panel">
                 <div class="section-heading" style="flex-wrap:wrap;gap:8px">
@@ -2183,22 +2319,22 @@
                               >
                                 {#if isEditing && ws.editingCell}
                                   <div class="inline-cell-editor">
-                                    <input
-                                      value={ws.editingCell.value}
-                                      oninput={e =>
-                                        patchWs(ws.id, w => {
-                                          if (w.editingCell) w.editingCell.value = e.currentTarget.value;
-                                        })}
-                                      onkeydown={e => {
-                                        if (e.key === 'Enter') {
-                                          e.preventDefault();
-                                          saveInlineEdit(ws.id, false);
-                                        } else if (e.key === 'Escape') {
-                                          e.preventDefault();
-                                          patchWs(ws.id, w => (w.editingCell = null));
-                                        }
-                                      }}
-                                    />
+                                    {#if /[\r\n]/.test(origCell ?? '') || /[\r\n]/.test(shownCell ?? '')}
+                                      <!-- Kotak satu baris membuang ganti baris -->
+                                      <textarea
+                                        rows="4"
+                                        title="Enter = selesai, Shift+Enter = baris baru"
+                                        value={ws.editingCell.value}
+                                        oninput={e => typeInCell(ws.id, e.currentTarget.value)}
+                                        onkeydown={e => cellKey(ws.id, e)}
+                                      ></textarea>
+                                    {:else}
+                                      <input
+                                        value={ws.editingCell.value}
+                                        oninput={e => typeInCell(ws.id, e.currentTarget.value)}
+                                        onkeydown={e => cellKey(ws.id, e)}
+                                      />
+                                    {/if}
                                     <button type="button" class="button small primary" onclick={() => saveInlineEdit(ws.id, false)}>✓</button>
                                     <button type="button" class="button small secondary" title="Setel NULL" onclick={() => saveInlineEdit(ws.id, true)}>NULL</button>
                                   </div>
@@ -2295,8 +2431,13 @@
                         aria-label="Baris per halaman"
                         style="width:76px;height:26px;font-size:11px;padding:0 6px"
                         value={ws.pageSize}
-                        onchange={e => {
-                          const nextSize = Number(e.currentTarget.value) || 200;
+                        onchange={async e => {
+                          const box = e.currentTarget;
+                          const nextSize = Number(box.value) || 200;
+                          if (ws.busy || !(await discardOk(ws.id))) {
+                            box.value = String(ws.pageSize);
+                            return;
+                          }
                           patchWs(ws.id, w => (w.pageSize = nextSize));
                           void openTable(ws.id, ws.selectedDb!, ws.selectedTable!, 'browse', 0, ws.filterApplied);
                         }}
@@ -3261,11 +3402,16 @@
     gap: 4px;
     min-width: 160px;
   }
-  .inline-cell-editor input {
+  .inline-cell-editor input,
+  .inline-cell-editor textarea {
     flex: 1;
     height: 24px;
     padding: 0 6px;
     font-size: 11.5px;
     font-family: Consolas, monospace;
+  }
+  .inline-cell-editor textarea {
+    height: auto;
+    min-width: 240px;
   }
 </style>

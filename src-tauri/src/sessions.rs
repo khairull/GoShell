@@ -346,6 +346,9 @@ pub async fn terminal_open(
                 .start_log(h.id, h.label, format!("{}:{}", h.hostname, h.port))
                 .ok()
         })
+        .inspect(|id| {
+            work.open_logs.lock().unwrap().insert(id.clone());
+        })
     } else {
         None
     };
@@ -513,7 +516,8 @@ pub async fn terminal_open(
         if let Some(work) = weak_work.upgrade() {
             work.terminals.lock().unwrap().remove(&event_id);
             if let Some(log_id) = log_id {
-                let _ = work.vault.finish_log(log_id, code);
+                let _ = work.vault.finish_log(log_id.clone(), code);
+                work.open_logs.lock().unwrap().remove(&log_id);
             }
         }
     });
