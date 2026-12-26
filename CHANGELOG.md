@@ -6,6 +6,9 @@ Seluruh perubahan penting untuk **GoShell Linux** (`id.my.elkhair.goshell`) dica
 
 ## [Belum dirilis]
 
+- Halaman unduhan Linux menampilkan AppImage beserta tanda tangannya bila keduanya ada di folder rilis
+  (`scripts/rilis-linux.mjs`, `scripts/landing-linux.html`).
+
 ## [0.9.0-linux] — 2026-12-26
 
 ### Baru — Sinkron Team: tanya dulu (`team.rs`, `lib/teamSync.ts`, `TeamSync*.svelte`)

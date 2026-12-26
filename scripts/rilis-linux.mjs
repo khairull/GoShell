@@ -7,6 +7,7 @@
 //   latest-linux.json          envelope {"manifest","signature"} yang dibaca updater aplikasi (src-tauri/src/updater.rs)
 //   index.html                 halaman unduhan folder rilis, dari templat scripts/landing-linux.html (nama paket, ukuran,
 //                              tanggal, kunci publik dan sidik jarinya diisi otomatis)
+//                              (AppImage ikut ditampilkan bila paket itu dan .sig-nya ada di folder yang sama)
 //   .htaccess                  `Options -Indexes` agar Apache tidak menampilkan daftar isi folder
 // Keduanya ditandatangani dengan kunci rilis Ed25519 yang sama dan namespace `goshell-release`, yaitu pemeriksaan
 // yang sama dengan core (`verify_release_signature`). Setelah ditulis, kedua tanda tangan diverifikasi ulang
@@ -17,6 +18,9 @@
 //   node scripts/rilis-linux.mjs --config release-config.json   # hasil "Ekspor konfigurasi rilis" di aplikasi
 //   tambahkan --verify-only untuk hanya memeriksa berkas rilis yang sudah ada, atau --landing-only untuk memeriksa lalu
 //   menulis ulang index.html dan .htaccess tanpa menandatangani ulang (tidak butuh passphrase; cukup --public-key).
+// AppImage (opsional) ditandatangani langsung, terpisah dari berkas .deb di atas, lalu halamannya ditulis ulang:
+//   ssh-keygen -Y sign -f /path/kunci-rilis -n goshell-release dist-deb/GoShell_<versi>_amd64.AppImage
+//   node scripts/rilis-linux.mjs --landing-only --public-key /path/kunci-rilis.pub
 // Pemeriksaan manual oleh pengguna:
 //   echo "goshell-release $(cat kunci-rilis.pub)" > allowed_signers
 //   ssh-keygen -Y verify -f allowed_signers -I goshell-release -n goshell-release -s SHA256SUMS-linux.txt.sig < SHA256SUMS-linux.txt
@@ -137,6 +141,26 @@ export function renderLanding(template, values) {
   return out;
 }
 
+/** Buang bagian `<!--APPIMAGE-->…<!--/APPIMAGE-->` dari templat, atau hanya penandanya bila AppImage ikut dirilis. */
+export function selectAppImage(template, include) {
+  return include
+    ? template.replace(/<!--\/?APPIMAGE-->\n?/g, '')
+    : template.replace(/<!--APPIMAGE-->[\s\S]*?<!--\/APPIMAGE-->\n?/g, '');
+}
+
+/** AppImage versi yang sama di `outDir`, bila ada beserta tanda tangannya. Tanda tangan yang salah menggagalkan rilis. */
+export function findAppImage({ deb, publicKey, outDir = dirname(deb), sshKeygen = defaultSshKeygen() }) {
+  const name = basename(deb).replace(/\.deb$/, '.AppImage');
+  const path = join(outDir, name);
+  if (!existsSync(path) || !existsSync(`${path}.sig`)) return null;
+  const bytes = readFileSync(path);
+  if (bytes.length < MIN_SIZE || bytes.subarray(0, 4).toString('latin1') !== '\x7fELF' || bytes.subarray(8, 11).toString('latin1') !== 'AI\x02') {
+    throw Error(`${name} bukan AppImage yang valid`);
+  }
+  verifySignature(sshKeygen, publicKey, bytes, readFileSync(`${path}.sig`, 'utf8'));
+  return { name, size: bytes.length, sigSize: statSync(`${path}.sig`).size };
+}
+
 /** Tulis `index.html` dan `.htaccess` untuk folder rilis, dari berkas rilis yang sudah ada di `outDir`. */
 export function writeLanding({ deb, publicKey, outDir = dirname(deb), date = new Date(), template = LANDING_TEMPLATE }) {
   const name = basename(deb);
@@ -144,7 +168,12 @@ export function writeLanding({ deb, publicKey, outDir = dirname(deb), date = new
   const size = (f) => formatSize(statSync(join(outDir, f)).size);
   const d = date instanceof Date ? date : new Date(date);
   const pad = (n) => String(n).padStart(2, '0');
-  const html = renderLanding(readFileSync(template, 'utf8'), {
+  const app = findAppImage({ deb, publicKey, outDir });
+  const html = renderLanding(selectAppImage(readFileSync(template, 'utf8').replace(/\r\n/g, '\n'), !!app), {
+    FILES: app ? 6 : 4,
+    APPIMAGE: app?.name ?? '',
+    APPIMAGE_SIZE: formatSize(app?.size ?? 0),
+    APPIMAGE_SIG_SIZE: formatSize(app?.sigSize ?? 0),
     VERSION: version,
     ARCH: target.slice('linux-'.length),
     DEB: name,

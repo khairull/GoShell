@@ -67,14 +67,20 @@ code{font-family:var(--mono);font-size:.86em;background:var(--bg2);border:1px so
 <p class="lead">Paket untuk Ubuntu 22.04+ dan Debian 12+ ({{ARCH}}). Setiap rilis ditandatangani dengan kunci Ed25519; aplikasi yang sudah terpasang memeriksa tanda tangan dan SHA-256 sebelum memasang pembaruan.</p>
 
 <div class="list">
-<div class="bar"><i></i><i></i><i></i><span>/linux/ · 4 file</span></div>
+<div class="bar"><i></i><i></i><i></i><span>/linux/ · {{FILES}} file</span></div>
 <table>
 <thead><tr><th>Nama</th><th class="ds">Keterangan</th><th class="sz">Ukuran</th><th class="dt">Diperbarui</th></tr></thead>
 <tbody>
 <tr><td class="n"><a class="u" href="../"><svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/></svg><span>../</span></a><small>Situs utama GoShell</small></td><td class="ds">Situs utama GoShell</td><td class="sz">—</td><td class="dt">—</td></tr>
 <tr><td class="n"><a class="d" href="{{DEB}}" download><svg viewBox="0 0 24 24"><path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="m3 8 9 5 9-5M12 13v8"/></svg><span>{{DEB}}</span></a><small>Paket Debian/Ubuntu</small></td><td class="ds">Paket Debian/Ubuntu — pasang dengan <code>apt</code></td><td class="sz">{{DEB_SIZE}}</td><td class="dt">{{DATE}}</td></tr>
+<!--APPIMAGE-->
+<tr><td class="n"><a class="d" href="{{APPIMAGE}}" download><svg viewBox="0 0 24 24"><path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="m3 8 9 5 9-5M12 13v8"/></svg><span>{{APPIMAGE}}</span></a><small>Portabel, distro lain</small></td><td class="ds">Portabel untuk Fedora, Arch, openSUSE, dan lainnya</td><td class="sz">{{APPIMAGE_SIZE}}</td><td class="dt">{{DATE}}</td></tr>
+<!--/APPIMAGE-->
 <tr><td class="n"><a class="s" href="SHA256SUMS-linux.txt"><svg viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/></svg><span>SHA256SUMS-linux.txt</span></a><small>Daftar checksum SHA-256</small></td><td class="ds">Daftar checksum SHA-256 paket</td><td class="sz">{{SUMS_SIZE}}</td><td class="dt">{{DATE}}</td></tr>
 <tr><td class="n"><a class="k" href="SHA256SUMS-linux.txt.sig"><svg viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"/><path d="m10.8 12.2 8.7-8.7M16 7l3 3M14 9l2 2"/></svg><span>SHA256SUMS-linux.txt.sig</span></a><small>Tanda tangan Ed25519 daftar checksum</small></td><td class="ds">Tanda tangan Ed25519 atas daftar checksum</td><td class="sz">{{SIG_SIZE}}</td><td class="dt">{{DATE}}</td></tr>
+<!--APPIMAGE-->
+<tr><td class="n"><a class="k" href="{{APPIMAGE}}.sig"><svg viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"/><path d="m10.8 12.2 8.7-8.7M16 7l3 3M14 9l2 2"/></svg><span>{{APPIMAGE}}.sig</span></a><small>Tanda tangan Ed25519 AppImage</small></td><td class="ds">Tanda tangan Ed25519 atas AppImage</td><td class="sz">{{APPIMAGE_SIG_SIZE}}</td><td class="dt">{{DATE}}</td></tr>
+<!--/APPIMAGE-->
 <tr><td class="n"><a class="j" href="latest-linux.json"><svg viewBox="0 0 24 24"><path d="M8 3H7a2 2 0 0 0-2 2v4a2 2 0 0 1-2 2 2 2 0 0 1 2 2v4a2 2 0 0 0 2 2h1M16 3h1a2 2 0 0 1 2 2v4a2 2 0 0 0 2 2 2 2 0 0 0-2 2v4a2 2 0 0 1-2 2h-1"/></svg><span>latest-linux.json</span></a><small>Manifest pembaruan otomatis</small></td><td class="ds">Manifest pembaruan otomatis (dibaca aplikasi, ditandatangani)</td><td class="sz">{{JSON_SIZE}}</td><td class="dt">{{DATE}}</td></tr>
 </tbody>
 </table>
@@ -84,6 +90,12 @@ code{font-family:var(--mono);font-size:.86em;background:var(--bg2);border:1px so
 <p class="sub">Unduh paket, lalu pasang dari folder tempat file disimpan. Dependensi diambil otomatis oleh <code>apt</code>.</p>
 <div class="code"><button class="cp" type="button">Salin</button><pre>sudo apt install ./{{DEB}}</pre></div>
 
+<!--APPIMAGE-->
+<p class="sub">Distro lain: AppImage dijalankan langsung tanpa dipasang. Bila muncul pesan tentang FUSE, pasang dulu paket <code>libfuse2</code>. Versi baru AppImage diunduh sendiri dari halaman ini.</p>
+<div class="code"><button class="cp" type="button">Salin</button><pre>chmod +x {{APPIMAGE}}
+./{{APPIMAGE}}</pre></div>
+
+<!--/APPIMAGE-->
 <h2>Verifikasi</h2>
 <p class="sub">Simpan ketiga file (paket, <code>SHA256SUMS-linux.txt</code>, dan <code>.sig</code>) dalam satu folder, lalu periksa tanda tangan dan checksum.</p>
 <div class="code"><button class="cp" type="button">Salin</button><pre><span class="c"># kunci publik rilis GoShell Linux</span>
@@ -91,6 +103,10 @@ echo 'goshell-release {{PUBKEY}}' &gt; allowed_signers
 ssh-keygen -Y verify -f allowed_signers -I goshell-release -n goshell-release -s SHA256SUMS-linux.txt.sig &lt; SHA256SUMS-linux.txt
 sha256sum -c SHA256SUMS-linux.txt</pre></div>
 <p class="sub">Hasil yang benar: <code>Good "goshell-release" signature</code> dan <code>{{DEB}}: OK</code>. Sidik jari kunci rilis: <span class="fp">{{FINGERPRINT}}</span></p>
+<!--APPIMAGE-->
+<p class="sub">AppImage punya tanda tangan sendiri. Dengan <code>allowed_signers</code> dari langkah di atas:</p>
+<div class="code"><button class="cp" type="button">Salin</button><pre>ssh-keygen -Y verify -f allowed_signers -I goshell-release -n goshell-release -s {{APPIMAGE}}.sig &lt; {{APPIMAGE}}</pre></div>
+<!--/APPIMAGE-->
 </div></main>
 
 <footer><div class="wrap">GoShell · Lisensi MIT · <a href="https://elkhair.my.id/kebijakan-privasi/#goshell-linux-macos">Kebijakan Privasi</a> · <a href="../">goshell.elkhair.my.id</a></div></footer>

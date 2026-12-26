@@ -86,6 +86,27 @@ test('rilis Linux: SHA256SUMS + manifest updater ditandatangani dan perubahan ap
     writeLanding({ deb, publicKey, date: new Date(2027, 0, 5) });
     assert.ok(readFileSync(join(dir, 'index.html'), 'utf8').includes('>2027-01-05<'));
 
+    // Tanpa AppImage bertanda tangan, halaman hanya menyebut .deb; dengan tanda tangan sah, AppImage ikut tampil
+    const app = join(dir, 'GoShell_0.8.3_amd64.AppImage');
+    const appBytes = Buffer.alloc(4096, 0x0d);
+    appBytes.write('\x7fELF', 0, 'latin1');
+    appBytes.write('AI\x02', 8, 'latin1');
+    writeFileSync(app, appBytes);
+    writeLanding({ deb, publicKey });
+    const without = readFileSync(join(dir, 'index.html'), 'utf8');
+    assert.ok(!without.includes('AppImage') && !without.includes('APPIMAGE') && without.includes('· 4 file'));
+    const s = spawnSync(ssh, ['-Y', 'sign', '-f', key, '-n', 'goshell-release', app], { encoding: 'utf8', windowsHide: true });
+    assert.equal(s.status, 0, s.stderr);
+    writeLanding({ deb, publicKey });
+    const withApp = readFileSync(join(dir, 'index.html'), 'utf8');
+    assert.ok(withApp.includes('href="GoShell_0.8.3_amd64.AppImage" download'));
+    assert.ok(withApp.includes('href="GoShell_0.8.3_amd64.AppImage.sig"'));
+    assert.ok(withApp.includes('· 6 file') && !withApp.includes('APPIMAGE') && !withApp.includes('{{'));
+    appBytes[3000] ^= 1;
+    writeFileSync(app, appBytes);
+    assert.throws(() => writeLanding({ deb, publicKey }), /Tanda tangan tidak valid/);
+    rmSync(app);
+
     // Kunci lain → ditolak
     const other = join(dir, 'kunci-lain');
     spawnSync(ssh, ['-q', '-t', 'ed25519', '-N', '', '-f', other], { windowsHide: true });
